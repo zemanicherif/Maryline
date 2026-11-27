@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "marylin-crm",
+      "runtimeExecutable": "cmd.exe",
+      "runtimeArgs": ["/c", "cd marylin-crm && npm run dev"],
+      "port": 3000
+    }
+  ]
+}

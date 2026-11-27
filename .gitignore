@@ -1,0 +1,11 @@
+node_modules/
+.next/
+out/
+build/
+.env*
+!.env.example
+*.db
+*.db-*
+.claude/settings.local.json
+npm-debug.log*
+.DS_Store
