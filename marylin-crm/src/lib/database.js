@@ -1,210 +1,1025 @@
-import { open } from 'sqlite'
-import sqlite3 from 'sqlite3'
+// MOCKED — in-memory database (replaces native sqlite/sqlite3 for AI Studio container)
+// Data persists for the lifetime of the Node.js process and resets on container sleep.
 
-// Initialisation de la base de données SQLite
-export async function initDatabase() {
-  const db = await open({
-    filename: './marylin-crm.db',
-    driver: sqlite3.Database
+import { TEAM_MEMBERS } from './team-directory'
+import {
+  TEAM_GENERAL_CHANNEL_ID,
+  buildTeamNotificationTargetIds,
+  computeTeamUnreadState,
+  getDirectChannelId,
+  isDirectChannelForMember,
+} from './crm-metrics'
+import { emitTeamChatEvent } from './team-chat-bus'
+import { generateVoiceWavDataUri } from './audio-utils'
+
+const SOURCE_VALUES = ['whatsapp', 'facebook_ads', 'instagram_reels', 'tiktok_reels', 'boutique']
+const STAGE_VALUES = [
+  'nouveau',
+  'a_contacter',
+  'discussion',
+  'commande_a_confirmer',
+  'commande_en_attente',
+  'gagne',
+  'perdu'
+]
+
+const STAGE_PROBABILITIES = {
+  nouveau: 10,
+  a_contacter: 20,
+  discussion: 40,
+  commande_a_confirmer: 60,
+  commande_en_attente: 80,
+  gagne: 100,
+  perdu: 0
+}
+
+function isoDaysOffset(days) {
+  return new Date(Date.now() + days * 86400000).toISOString()
+}
+
+function createInitialStore() {
+  const demoRows = [
+    ['Aminata Diallo', '+221 77 000 00 01', 'aminata.diallo@example.com', 'whatsapp', 'discussion', 45000, 1, 40, 'Robe en lin', 'M · bleu', 'Répondre sur les couleurs disponibles', 'Fatou', 'Dakar', 'Sénégal', 0, 5, 'Cliente fictive · préfère être contactée en fin de journée'],
+    ['Inès Koné', '+225 07 00 00 00 02', 'ines.kone@example.com', 'instagram_reels', 'a_contacter', 28000, 2, 20, 'Sac à main', 'Marron', 'Envoyer le catalogue des sacs', 'Aïcha', 'Abidjan', 'Côte d’Ivoire', 1, 9, 'Cliente fictive'],
+    ['Mariam Sarr', '+221 77 000 00 03', 'mariam.sarr@example.com', 'facebook_ads', 'commande_a_confirmer', 62000, 3, 60, 'Ensemble deux pièces', 'L · beige', 'Confirmer la taille et la livraison', 'Fatou', 'Dakar', 'Sénégal', 0, 4, 'Cliente fictive · livraison internationale à confirmer'],
+    ['Nadia Mensah', '+233 20 000 00 04', 'nadia.mensah@example.com', 'tiktok_reels', 'nouveau', 19000, 1, 10, 'Accessoires', 'Doré', 'Répondre à sa demande', 'Moussa', 'Accra', 'Ghana', 3, 18, 'Cliente fictive'],
+    ['Clara Martin', '+33 6 00 00 00 05', 'clara.martin@example.com', 'whatsapp', 'commande_en_attente', 85000, 9, 80, 'Robe de soirée', 'S · noir', 'Vérifier la disponibilité avant la commande', 'Aïcha', 'Paris', 'France', -2, 35, 'Cliente fictive · exemples de données uniquement'],
+    ['Binta Fall', '+221 77 000 00 06', 'binta.fall@example.com', 'boutique', 'gagne', 35000, 5, 100, 'Chemise', 'M · blanc', 'Commande remise en boutique', 'Moussa', 'Dakar', 'Sénégal', 0, -5, 'Commande fictive · vente de démonstration'],
+    ['Eva Traoré', '+225 07 00 00 00 07', 'eva.traore@example.com', 'instagram_reels', 'perdu', 22000, 16, 0, 'Sandales', '39 · camel', 'Taille indisponible', 'Fatou', 'Abidjan', 'Côte d’Ivoire', 0, -16, 'Prospect fictif · taille indisponible'],
+    ['Yasmin Ba', '+221 77 000 00 08', 'yasmin.ba@example.com', 'facebook_ads', 'discussion', 54000, 11, 40, 'Sac et portefeuille', 'Noir', 'Proposer les options de livraison', 'Aïcha', 'Thiès', 'Sénégal', -3, 12, 'Cliente fictive · à relancer'],
+    ['Khady Ndiaye', '+221 77 000 00 09', 'khady.ndiaye@example.com', 'boutique', 'gagne', 115000, 14, 100, 'Tailleur complet', 'M · écru', 'Client VIP · suivi nouvelle collection', 'MARYLINE', 'Dakar', 'Sénégal', 10, -10, 'Cliente fidèle de démonstration'],
+    ['Sonia Kouassi', '+225 05 00 00 00 10', 'sonia.k@example.com', 'whatsapp', 'commande_a_confirmer', 72000, 4, 60, 'Caftan brodé', 'L · vert sauge', 'Valider adresse de livraison express', 'MARYLINE', 'Abidjan', 'Côte d’Ivoire', 2, 24, 'Cliente fictive · commande sur mesure'],
+    ['Sira Ndiaye', '+221 77 000 00 11', 'sira.ndiaye@example.com', 'boutique', 'commande_en_attente', 130000, 45, 80, 'Ensemble brodé VIP', 'M · ivoire', 'Finaliser retouche atelier', 'Fatou', 'Dakar', 'Sénégal', 2, 6, 'Commande sur-mesure initiée au trimestre précédent', 2],
+    ['Awa Gueye', '+221 77 000 00 12', 'awa.gueye@example.com', 'whatsapp', 'gagne', 78000, 52, 100, 'Robe satinée', 'M · émeraude', 'Vente finalisée', 'Fatou', 'Dakar', 'Sénégal', 0, -48, 'Commande fictive · trimestre en cours'],
+    ['Oumou Diop', '+221 77 000 00 13', 'oumou.diop@example.com', 'boutique', 'gagne', 95000, 68, 100, 'Ensemble tailleur', 'L · sable', 'Livré en showroom', 'MARYLINE', 'Dakar', 'Sénégal', 0, -64, 'Commande fictive · trimestre en cours'],
+    ['Rokhaya Mbaye', '+221 77 000 00 14', 'rokhaya.m@example.com', 'facebook_ads', 'perdu', 34000, 74, 0, 'Sac cuir', 'Camel', 'Budget reporté', 'Aïcha', 'Saint-Louis', 'Sénégal', 0, -70, 'Prospect fictif · trimestre en cours'],
+    ['Salimata Cissé', '+225 07 00 00 00 15', 'salimata.c@example.com', 'instagram_reels', 'gagne', 142000, 148, 100, 'Caftan de gala', 'L · or', 'Vente finalisée', 'MARYLINE', 'Abidjan', 'Côte d’Ivoire', 0, -142, 'Commande fictive · bilan annuel'],
+    ['Dieynaba Sow', '+221 77 000 00 16', 'dieynaba.s@example.com', 'whatsapp', 'gagne', 68000, 218, 100, 'Chemise brodée', 'S · blanc', 'Vente finalisée', 'Moussa', 'Dakar', 'Sénégal', 0, -212, 'Commande fictive · bilan annuel']
+  ]
+
+  const crmLeads = demoRows.map(([nom, telephone, email, source, statut, montant, daysAgo, probabilite, produit, variante, prochaine_action, responsable, ville, pays, relanceOffset, closeOffset, notes, lastContactDaysAgo], index) => {
+    const createdAt = isoDaysOffset(-daysAgo)
+    const lastContactAt = isoDaysOffset(-(lastContactDaysAgo ?? daysAgo))
+    return {
+      id: index + 1,
+      nom,
+      telephone,
+      email,
+      source,
+      statut,
+      montant_potentiel: montant,
+      date_creation: createdAt,
+      date_maj: lastContactAt,
+      dernier_contact: lastContactAt,
+      prochaine_relance: isoDaysOffset(relanceOffset),
+      ville,
+      pays,
+      produit,
+      variante,
+      probabilite,
+      date_cloture_prevue: isoDaysOffset(closeOffset),
+      date_cloture: statut === 'gagne' || statut === 'perdu' ? isoDaysOffset(Math.max(-daysAgo + 2, closeOffset)) : null,
+      prochaine_action,
+      responsable,
+      notes,
+      raison_perte: statut === 'perdu' ? 'Taille indisponible' : '',
+      demo: 1
+    }
   })
 
-  // Création des tables une par une pour éviter les erreurs de syntaxe
-  await db.exec(`
-    CREATE TABLE IF NOT EXISTS leads (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      nom TEXT NOT NULL,
-      telephone TEXT UNIQUE,
-      email TEXT UNIQUE,
-      source TEXT NOT NULL CHECK(source IN ('facebook', 'whatsapp', 'walk-in')),
-      statut TEXT NOT NULL DEFAULT 'nouveau' CHECK(statut IN ('nouveau', 'interesse', 'essayage', 'achat', 'inactif')),
-      montant_potentiel REAL DEFAULT 0,
-      date_creation DATETIME DEFAULT CURRENT_TIMESTAMP,
-      date_maj DATETIME DEFAULT CURRENT_TIMESTAMP,
-      dernier_contact DATETIME,
-      notes TEXT
-    )
-  `)
-
-  await db.exec(`
-    CREATE TABLE IF NOT EXISTS crm_leads (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      nom TEXT DEFAULT '',
-      telephone TEXT DEFAULT '',
-      email TEXT DEFAULT '',
-      source TEXT NOT NULL,
-      statut TEXT NOT NULL DEFAULT 'nouveau',
-      montant_potentiel REAL DEFAULT 0,
-      date_creation TEXT DEFAULT CURRENT_TIMESTAMP,
-      date_maj TEXT DEFAULT CURRENT_TIMESTAMP,
-      dernier_contact TEXT,
-      prochaine_relance TEXT,
-      ville TEXT DEFAULT '',
-      pays TEXT DEFAULT '',
-      produit TEXT DEFAULT '',
-      variante TEXT DEFAULT '',
-      probabilite INTEGER DEFAULT 10,
-      date_cloture_prevue TEXT,
-      date_cloture TEXT,
-      prochaine_action TEXT DEFAULT '',
-      responsable TEXT DEFAULT '',
-      notes TEXT DEFAULT '',
-      raison_perte TEXT DEFAULT '',
-      demo INTEGER NOT NULL DEFAULT 0
-    )
-  `)
-
-  const columns = await db.all('PRAGMA table_info(crm_leads)')
-  const existingColumns = new Set(columns.map((column) => column.name))
-  const optionalColumns = {
-    probabilite: 'INTEGER DEFAULT 10',
-    date_cloture_prevue: 'TEXT',
-    date_cloture: 'TEXT',
-    prochaine_action: "TEXT DEFAULT ''"
+  return {
+    crmLeads,
+    nextLeadId: crmLeads.length + 1,
+    interactions: [
+      {
+        id: 1,
+        lead_id: 1,
+        type: 'message',
+        contenu: 'Envoi des photos de la robe en lin bleu et beige sur WhatsApp.',
+        date_interaction: isoDaysOffset(-1)
+      },
+      {
+        id: 2,
+        lead_id: 5,
+        type: 'appel',
+        contenu: 'Vérification des mensurations avant validation finale.',
+        date_interaction: isoDaysOffset(-9)
+      }
+    ],
+    nextInteractionId: 3,
+    payments: [],
+    nextPaymentId: 1,
+    inboxItems: [
+      {
+        id: 1,
+        type: 'message',
+        title: 'Nouvelle réponse WhatsApp · Aminata Diallo',
+        body: 'Bonjour Maryline, est-ce que la robe en lin existe aussi en écru taille M ?',
+        lead_id: 1,
+        lead_name: 'Aminata Diallo',
+        channel: 'WhatsApp',
+        unread: true,
+        archived: false,
+        created_at: isoDaysOffset(-0.04),
+      },
+      {
+        id: 2,
+        type: 'alert',
+        title: 'Relance urgente · Clara Martin',
+        body: 'Aucun contact depuis 9 jours sur la commande Robe de soirée (85 000 CFA).',
+        lead_id: 5,
+        lead_name: 'Clara Martin',
+        channel: 'Relance',
+        unread: true,
+        archived: false,
+        created_at: isoDaysOffset(-0.15),
+      },
+      {
+        id: 3,
+        type: 'order',
+        title: 'Commande à confirmer · Sonia Kouassi',
+        body: 'Adresse de livraison express à Abidjan reçue pour le Caftan brodé (72 000 CFA).',
+        lead_id: 10,
+        lead_name: 'Sonia Kouassi',
+        channel: 'WhatsApp',
+        unread: true,
+        archived: false,
+        created_at: isoDaysOffset(-0.3),
+      },
+      {
+        id: 4,
+        type: 'email',
+        title: 'E-mail reçu · Mariam Sarr',
+        body: 'Merci pour le guide des tailles, je souhaite réserver l’ensemble deux pièces pour vendredi.',
+        lead_id: 3,
+        lead_name: 'Mariam Sarr',
+        channel: 'E-mail',
+        unread: true,
+        archived: false,
+        created_at: isoDaysOffset(-0.6),
+      },
+      {
+        id: 5,
+        type: 'message',
+        title: 'Message Reels Instagram · Inès Koné',
+        body: 'Avez-vous d’autres coloris disponibles pour le sac à main marron ?',
+        lead_id: 2,
+        lead_name: 'Inès Koné',
+        channel: 'Instagram',
+        unread: false,
+        archived: false,
+        created_at: isoDaysOffset(-1.2),
+      },
+      {
+        id: 6,
+        type: 'alert',
+        title: 'Délai dépassé · Yasmin Ba',
+        body: 'Proposition de livraison en attente depuis 11 jours (54 000 CFA).',
+        lead_id: 8,
+        lead_name: 'Yasmin Ba',
+        channel: 'Relance',
+        unread: false,
+        archived: false,
+        created_at: isoDaysOffset(-2),
+      },
+    ],
+    nextInboxId: 7,
+    messageThreads: [
+      {
+        id: 1,
+        lead_id: 1,
+        contact_name: 'Aminata Diallo',
+        context: 'Robe en lin · M',
+        channel: 'whatsapp',
+        unread_count: 2,
+        updated_at: isoDaysOffset(-0.04),
+        messages: [
+          { id: 1, sender: 'client', author: 'Aminata Diallo', text: 'Bonjour Maryline ! J’ai vu votre robe en lin bleu sur le statut WhatsApp.', time: '14:12', created_at: isoDaysOffset(-0.2) },
+          { id: 2, sender: 'team', author: 'Fatou', text: 'Bonjour Aminata ! Elle est bien disponible en taille M à 45 000 CFA.', time: '14:18', created_at: isoDaysOffset(-0.15) },
+          { id: 3, sender: 'client', author: 'Aminata Diallo', text: 'Super, est-ce qu’elle existe aussi en écru ou beige pour ce week-end ?', time: '15:04', created_at: isoDaysOffset(-0.04) },
+        ],
+      },
+      {
+        id: 2,
+        lead_id: 10,
+        contact_name: 'Sonia Kouassi',
+        context: 'Caftan brodé · L',
+        channel: 'whatsapp',
+        unread_count: 1,
+        updated_at: isoDaysOffset(-0.12),
+        messages: [
+          { id: 1, sender: 'team', author: 'MARYLINE', text: 'Votre caftan brodé vert sauge est prêt pour l’expédition vers Abidjan.', time: 'Hier', created_at: isoDaysOffset(-1) },
+          { id: 2, sender: 'client', author: 'Sonia Kouassi', text: 'Parfait ! Pouvez-vous livrer à Cocody Riviera demain matin ?', time: '11:30', created_at: isoDaysOffset(-0.12) },
+        ],
+      },
+      {
+        id: 3,
+        lead_id: 2,
+        contact_name: 'Inès Koné',
+        context: 'Sac à main · Marron',
+        channel: 'instagram_reels',
+        unread_count: 1,
+        updated_at: isoDaysOffset(-0.5),
+        messages: [
+          { id: 1, sender: 'client', author: 'Inès Koné', text: 'Bonjour, j’adore le sac vu dans votre Reel d’hier ! Quel est le prix ?', time: 'Hier', created_at: isoDaysOffset(-1.1) },
+          { id: 2, sender: 'team', author: 'Aïcha', text: 'Merci Inès ! Le modèle en cuir marron est à 28 000 CFA. Souhaitez-vous voir les autres teintes ?', time: 'Hier', created_at: isoDaysOffset(-0.9) },
+          { id: 3, sender: 'client', author: 'Inès Koné', text: 'Oui s’il vous plaît, je veux bien les photos en camel et noir.', time: '09:45', created_at: isoDaysOffset(-0.5) },
+        ],
+      },
+      {
+        id: 4,
+        lead_id: 3,
+        contact_name: 'Mariam Sarr',
+        context: 'Ensemble deux pièces · L',
+        channel: 'facebook_ads',
+        unread_count: 0,
+        updated_at: isoDaysOffset(-1.4),
+        messages: [
+          { id: 1, sender: 'client', author: 'Mariam Sarr', text: 'Je souhaite commander l’ensemble beige en taille L avec livraison Dakar Plateau.', time: 'Il y a 2 j', created_at: isoDaysOffset(-2) },
+          { id: 2, sender: 'team', author: 'Fatou', text: 'Noté Mariam, je vous confirme le créneau de livraison aujourd’hui.', time: 'Hier', created_at: isoDaysOffset(-1.4) },
+        ],
+      },
+      {
+        id: 5,
+        lead_id: 4,
+        contact_name: 'Nadia Mensah',
+        context: 'Accessoires · Doré',
+        channel: 'tiktok_reels',
+        unread_count: 1,
+        updated_at: isoDaysOffset(-0.8),
+        messages: [
+          { id: 1, sender: 'client', author: 'Nadia Mensah', text: 'Livrez-vous à Accra pour le lot de boucles dorées ?', time: 'Hier', created_at: isoDaysOffset(-0.8) },
+        ],
+      },
+      {
+        id: 6,
+        lead_id: 9,
+        contact_name: 'Khady Ndiaye',
+        context: 'Client VIP · Tailleur',
+        channel: 'boutique',
+        unread_count: 0,
+        updated_at: isoDaysOffset(-3),
+        messages: [
+          { id: 1, sender: 'team', author: 'MARYLINE', text: 'Chère Khady, la capsule lin d’hiver arrive jeudi en showroom.', time: 'Il y a 3 j', created_at: isoDaysOffset(-3.2) },
+          { id: 2, sender: 'client', author: 'Khady Ndiaye', text: 'Merci Maryline, je passerai vendredi après-midi pour un essayage.', time: 'Il y a 3 j', created_at: isoDaysOffset(-3) },
+        ],
+      },
+    ],
+    nextThreadId: 7,
+    nextMessageId: 20,
+    emails: [
+      {
+        id: 1,
+        folder: 'inbox',
+        unread: true,
+        starred: true,
+        lead_id: 3,
+        from_name: 'Mariam Sarr',
+        from_email: 'mariam.sarr@example.com',
+        to_email: 'atelier@maryline.boutique',
+        subject: 'Confirmation taille L — Ensemble deux pièces beige',
+        preview: 'Bonjour Maryline, merci pour le tableau des mesures. La taille L correspond parfaitement…',
+        date_label: '09:20',
+        created_at: isoDaysOffset(-0.2),
+        messages: [
+          {
+            id: 1,
+            author: 'MARYLINE',
+            email: 'atelier@maryline.boutique',
+            date: 'Hier à 17:10',
+            body: 'Bonjour Mariam,\n\nVoici le guide des mesures pour l’ensemble deux pièces beige (62 000 CFA). N’hésitez pas à me confirmer votre taille afin de réserver votre pièce avant la fin de semaine.\n\nBien à vous,\nMaryline',
+          },
+          {
+            id: 2,
+            author: 'Mariam Sarr',
+            email: 'mariam.sarr@example.com',
+            date: 'Aujourd’hui à 09:20',
+            body: 'Bonjour Maryline,\n\nMerci pour le tableau des mesures. La taille L correspond parfaitement à mes mensurations. Pouvez-vous bloquer la pièce pour un essayage ou une livraison vendredi matin à Dakar Plateau ?\n\nMerci,\nMariam',
+          },
+        ],
+      },
+      {
+        id: 2,
+        folder: 'inbox',
+        unread: true,
+        starred: false,
+        lead_id: 5,
+        from_name: 'Clara Martin',
+        from_email: 'clara.martin@example.com',
+        to_email: 'atelier@maryline.boutique',
+        subject: 'Expédition Paris — Robe de soirée noire',
+        preview: 'Bonjour, je voulais m’assurer que le colis arrivera avant le 12 décembre pour mon événement…',
+        date_label: 'Hier',
+        created_at: isoDaysOffset(-1.1),
+        messages: [
+          {
+            id: 1,
+            author: 'Clara Martin',
+            email: 'clara.martin@example.com',
+            date: 'Hier à 18:45',
+            body: 'Bonjour,\n\nJe voulais m’assurer que la robe de soirée noire en taille S (85 000 CFA) arrivera bien à Paris avant le 12 décembre.\n\nMerci pour votre retour rapide,\nClara',
+          },
+        ],
+      },
+      {
+        id: 3,
+        folder: 'inbox',
+        unread: false,
+        starred: true,
+        lead_id: 9,
+        from_name: 'Khady Ndiaye',
+        from_email: 'khady.ndiaye@example.com',
+        to_email: 'atelier@maryline.boutique',
+        subject: 'Invitation avant-première Collection Lin',
+        preview: 'Avec grand plaisir ! Je viendrai avec ma sœur vendredi vers 16h30 au showroom…',
+        date_label: '25 nov.',
+        created_at: isoDaysOffset(-2.2),
+        messages: [
+          {
+            id: 1,
+            author: 'MARYLINE',
+            email: 'atelier@maryline.boutique',
+            date: '25 nov. à 10:00',
+            body: 'Chère Khady,\n\nNous ouvrons la présentation privée de la capsule Lin ce vendredi au showroom. Souhaitez-vous réserver un créneau d’essayage ?\n\nMaryline',
+          },
+          {
+            id: 2,
+            author: 'Khady Ndiaye',
+            email: 'khady.ndiaye@example.com',
+            date: '25 nov. à 14:15',
+            body: 'Avec grand plaisir ! Je viendrai avec ma sœur vendredi vers 16h30 au showroom.\n\nÀ très vite,\nKhady',
+          },
+        ],
+      },
+      {
+        id: 4,
+        folder: 'sent',
+        unread: false,
+        starred: false,
+        lead_id: 10,
+        from_name: 'MARYLINE',
+        from_email: 'atelier@maryline.boutique',
+        to_email: 'sonia.k@example.com',
+        subject: 'Devis sur mesure — Caftan brodé vert sauge',
+        preview: 'Bonjour Sonia, veuillez trouver le récapitulatif de votre commande sur mesure (72 000 CFA)…',
+        date_label: '24 nov.',
+        created_at: isoDaysOffset(-3.2),
+        messages: [
+          {
+            id: 1,
+            author: 'MARYLINE',
+            email: 'atelier@maryline.boutique',
+            date: '24 nov. à 11:20',
+            body: 'Bonjour Sonia,\n\nVeuillez trouver le récapitulatif de votre commande sur mesure pour le Caftan brodé vert sauge (72 000 CFA), livraison express vers Abidjan incluse.\n\nBien cordialement,\nMaryline',
+          },
+        ],
+      },
+      {
+        id: 5,
+        folder: 'drafts',
+        unread: false,
+        starred: false,
+        lead_id: 8,
+        from_name: 'MARYLINE',
+        from_email: 'atelier@maryline.boutique',
+        to_email: 'yasmin.ba@example.com',
+        subject: 'Relance — Options de livraison Thiès',
+        preview: 'Bonjour Yasmin, nous pouvons organiser la livraison de votre sac et portefeuille dès demain…',
+        date_label: 'Brouillon',
+        created_at: isoDaysOffset(-0.9),
+        messages: [
+          {
+            id: 1,
+            author: 'MARYLINE',
+            email: 'atelier@maryline.boutique',
+            date: 'Brouillon',
+            body: 'Bonjour Yasmin,\n\nNous pouvons organiser la livraison de votre sac et portefeuille noir à Thiès dès demain après-midi. Dites-moi si ce créneau vous convient.\n\nMaryline',
+          },
+        ],
+      },
+    ],
+    nextEmailId: 6,
+    meetings: [
+      {
+        id: 1,
+        title: 'Essayage privé · Robe en lin',
+        lead_id: 1,
+        lead_name: 'Aminata Diallo',
+        type: 'Essayage showroom',
+        location: 'Showroom Plateau, Dakar',
+        date: isoDaysOffset(0).slice(0, 10),
+        start_time: '16:30',
+        end_time: '17:15',
+        owner: 'Fatou',
+        status: 'confirmé',
+        notes: 'Préparer les coloris bleu et écru en taille M.',
+      },
+      {
+        id: 2,
+        title: 'Appel vidéo mensurations · Caftan brodé',
+        lead_id: 10,
+        lead_name: 'Sonia Kouassi',
+        type: 'Appel vidéo',
+        location: 'WhatsApp Vidéo',
+        date: isoDaysOffset(0).slice(0, 10),
+        start_time: '11:00',
+        end_time: '11:30',
+        owner: 'MARYLINE',
+        status: 'planifié',
+        notes: 'Vérifier longueur manche et adresse de livraison Abidjan.',
+      },
+      {
+        id: 3,
+        title: 'Présentation Capsule Lin VIP',
+        lead_id: 9,
+        lead_name: 'Khady Ndiaye',
+        type: 'Essayage showroom',
+        location: 'Showroom Plateau, Dakar',
+        date: isoDaysOffset(1).slice(0, 10),
+        start_time: '16:00',
+        end_time: '17:00',
+        owner: 'MARYLINE',
+        status: 'confirmé',
+        notes: 'Cliente VIP · prévoir accueil café et nouvelle sélection tailleurs.',
+      },
+      {
+        id: 4,
+        title: 'Validation livraison internationale',
+        lead_id: 5,
+        lead_name: 'Clara Martin',
+        type: 'Appel client',
+        location: 'Téléphone / WhatsApp',
+        date: isoDaysOffset(2).slice(0, 10),
+        start_time: '10:30',
+        end_time: '11:00',
+        owner: 'Aïcha',
+        status: 'planifié',
+        notes: 'Confirmer expédition DHL vers Paris avant le 12 décembre.',
+      },
+      {
+        id: 5,
+        title: 'Essayage Ensemble deux pièces',
+        lead_id: 3,
+        lead_name: 'Mariam Sarr',
+        type: 'Essayage showroom',
+        location: 'Showroom Plateau, Dakar',
+        date: isoDaysOffset(3).slice(0, 10),
+        start_time: '14:30',
+        end_time: '15:15',
+        owner: 'Fatou',
+        status: 'planifié',
+        notes: 'Taille L beige mise de côté.',
+      },
+    ],
+    nextMeetingId: 6,
+    notes: [
+      {
+        id: 1,
+        title: 'Préférences clientes VIP · Capsule Lin',
+        category: 'Collection',
+        lead_id: 9,
+        lead_name: 'Khady Ndiaye',
+        author: 'MARYLINE',
+        pinned: true,
+        updated_at: isoDaysOffset(-0.3),
+        content: 'Khady privilégie les coupes fluides écru et vert sauge en taille M.\n\nÀ prévoir pour le rendez-vous de vendredi :\n- Tailleur lin écru\n- Caftan brodé nouvelle série\n- Échantillons ceinture tressée',
+      },
+      {
+        id: 2,
+        title: 'Guide mensurations · Caftan brodé Abidjan',
+        category: 'Sur mesure',
+        lead_id: 10,
+        lead_name: 'Sonia Kouassi',
+        author: 'MARYLINE',
+        pinned: true,
+        updated_at: isoDaysOffset(-1),
+        content: 'Longueur épaule-cheville : 142 cm.\nTour de taille ajusté avec ceinture amovible.\nExpédition express DHL prévue sous 48h après validation finale.',
+      },
+      {
+        id: 3,
+        title: 'Script de réponse Instagram Reels — Sacs à main',
+        category: 'Vente',
+        lead_id: 2,
+        lead_name: 'Inès Koné',
+        author: 'Aïcha',
+        pinned: false,
+        updated_at: isoDaysOffset(-1.5),
+        content: 'Toujours envoyer les 3 photos (marron, camel, noir) + délai d’expédition vers Abidjan (72h) dès le premier échange.',
+      },
+      {
+        id: 4,
+        title: 'Checklist relance paniers en attente',
+        category: 'Rendez-vous',
+        lead_id: 5,
+        lead_name: 'Clara Martin',
+        author: 'Aïcha',
+        pinned: false,
+        updated_at: isoDaysOffset(-2.4),
+        content: 'Relancer Clara Martin et Yasmin Ba avant 17h avec proposition de livraison sécurisée et photo du stock réel.',
+      },
+    ],
+    nextNoteId: 5,
+    whiteboards: [
+      {
+        id: 1,
+        title: 'Planche Collection Lin · Décembre',
+        description: 'Organisation visuelle des pièces phares et associations tenues',
+        updated_at: isoDaysOffset(-0.2),
+        items: [
+          { id: 'n1', kind: 'sticky', x: 60, y: 60, w: 230, color: '#FEF3C7', title: 'Focus Capsule Lin', text: 'Mettre en avant la robe en lin bleu & écru sur WhatsApp et Reels cette semaine.' },
+          { id: 'n2', kind: 'lead', x: 340, y: 60, w: 240, color: '#FFFFFF', lead_id: 1, title: 'Aminata Diallo', text: 'Robe en lin · 45 000 CFA · Échange en cours' },
+          { id: 'n3', kind: 'lead', x: 340, y: 215, w: 240, color: '#FFFFFF', lead_id: 10, title: 'Sonia Kouassi', text: 'Caftan brodé · 72 000 CFA · À confirmer' },
+          { id: 'n4', kind: 'sticky', x: 630, y: 60, w: 250, color: '#DCFCE7', title: 'Objectif semaine', text: 'Convertir 3 essayages showroom + sécuriser 2 livraisons Abidjan / Paris.' },
+          { id: 'n5', kind: 'frame', x: 630, y: 235, w: 290, color: '#EEF2FF', title: 'Idées Reels & Stories', text: '1. Avant/Après retouche atelier · 2. Zoom matière lin naturel · 3. Essayage cliente VIP' },
+        ],
+        paths: [],
+      },
+      {
+        id: 2,
+        title: 'Parcours Cliente VIP & Fidélisation',
+        description: 'Étapes clés de l’accueil showroom à la remise de commande',
+        updated_at: isoDaysOffset(-2),
+        items: [
+          { id: 'v1', kind: 'sticky', x: 70, y: 70, w: 220, color: '#FCE7F3', title: '1. Accueil WhatsApp', text: 'Réponse sous 15 min avec photo portée et tarif transparent en CFA.' },
+          { id: 'v2', kind: 'sticky', x: 340, y: 70, w: 220, color: '#E0F2FE', title: '2. Essayage ou Visio', text: 'Proposer un créneau showroom ou appel vidéo rapide.' },
+          { id: 'v3', kind: 'sticky', x: 610, y: 70, w: 220, color: '#FEF3C7', title: '3. Suivi J+7', text: 'Message de satisfaction + invitation avant-première capsule.' },
+        ],
+        paths: [],
+      },
+    ],
+    nextWhiteboardId: 3,
+    products: [
+      {
+        id: 1,
+        sku: 'ML-ROB-01',
+        name: 'Robe en lin fluide',
+        category: 'Robes',
+        price: 45000,
+        stock: 9,
+        variants: 'S, M, L · Bleu glacier, Écru, Beige',
+        description: 'Coupe portefeuille légère en lin naturel respirant, confectionnée à l’atelier Plateau.',
+        active: true,
+        updated_at: isoDaysOffset(-0.5),
+      },
+      {
+        id: 2,
+        sku: 'ML-CAF-02',
+        name: 'Caftan brodé vert sauge',
+        category: 'Caftans',
+        price: 72000,
+        stock: 3,
+        variants: 'M, L, XL · Vert sauge, Ivoire',
+        description: 'Broderie artisanale fine au col et aux poignets avec ceinture tressée assortie.',
+        active: true,
+        updated_at: isoDaysOffset(-0.8),
+      },
+      {
+        id: 3,
+        sku: 'ML-ENS-03',
+        name: 'Ensemble deux pièces lin',
+        category: 'Ensembles',
+        price: 62000,
+        stock: 6,
+        variants: 'S, M, L · Beige sable, Blanc cassé',
+        description: 'Veste structurée courte et pantalon fluide taille haute.',
+        active: true,
+        updated_at: isoDaysOffset(-1.4),
+      },
+      {
+        id: 4,
+        sku: 'ML-SAC-04',
+        name: 'Sac à main cuir grainé',
+        category: 'Maroquinerie',
+        price: 28000,
+        stock: 11,
+        variants: 'Unique · Marron cognac, Camel, Noir',
+        description: 'Bandoulière amovible et fermoir laiton doré brossé.',
+        active: true,
+        updated_at: isoDaysOffset(-2),
+      },
+      {
+        id: 5,
+        sku: 'ML-ROB-05',
+        name: 'Robe de soirée satin',
+        category: 'Robes',
+        price: 85000,
+        stock: 2,
+        variants: 'S, M · Noir profond, Émeraude',
+        description: 'Drapé asymétrique et tombé fluide pour cérémonies et galas.',
+        active: true,
+        updated_at: isoDaysOffset(-2.6),
+      },
+      {
+        id: 6,
+        sku: 'ML-ENS-06',
+        name: 'Tailleur complet écru',
+        category: 'Ensembles',
+        price: 115000,
+        stock: 4,
+        variants: 'S, M, L · Écru naturel',
+        description: 'Pièce signature showroom avec finitions doublées main.',
+        active: true,
+        updated_at: isoDaysOffset(-3.2),
+      },
+      {
+        id: 7,
+        sku: 'ML-ACC-07',
+        name: 'Parure & sandales dorées',
+        category: 'Accessoires',
+        price: 19000,
+        stock: 1,
+        variants: '37–41 · Doré, Camel',
+        description: 'Sandales tressées et boucles coordonnées pour tenue d’été.',
+        active: true,
+        updated_at: isoDaysOffset(-4),
+      },
+    ],
+    nextProductId: 8,
+    orders: [
+      {
+        id: 1,
+        order_number: 'CMD-2026-101',
+        lead_id: 1,
+        customer_name: 'Aminata Diallo',
+        customer_phone: '+221 77 000 00 01',
+        channel: 'whatsapp',
+        delivery_method: 'Showroom Plateau, Dakar',
+        status: 'en_preparation',
+        expected_date: isoDaysOffset(1).slice(0, 10),
+        created_at: isoDaysOffset(-0.3),
+        notes: 'Préparer les coloris bleu et écru pour essayage.',
+        items: [
+          { product_id: 1, product_name: 'Robe en lin fluide', variant: 'M · bleu', qty: 1, unit_price: 45000 },
+        ],
+        total: 45000,
+      },
+      {
+        id: 2,
+        order_number: 'CMD-2026-102',
+        lead_id: 10,
+        customer_name: 'Sonia Kouassi',
+        customer_phone: '+225 05 00 00 00 10',
+        channel: 'whatsapp',
+        delivery_method: 'Coursier Abidjan Cocody',
+        status: 'retouche',
+        expected_date: isoDaysOffset(2).slice(0, 10),
+        created_at: isoDaysOffset(-1),
+        notes: 'Ourlet ajusté à 142 cm avant expédition.',
+        items: [
+          { product_id: 2, product_name: 'Caftan brodé vert sauge', variant: 'L · vert sauge', qty: 1, unit_price: 72000 },
+        ],
+        total: 72000,
+      },
+      {
+        id: 3,
+        order_number: 'CMD-2026-103',
+        lead_id: 3,
+        customer_name: 'Mariam Sarr',
+        customer_phone: '+221 77 000 00 03',
+        channel: 'facebook_ads',
+        delivery_method: 'Showroom Plateau, Dakar',
+        status: 'en_preparation',
+        expected_date: isoDaysOffset(3).slice(0, 10),
+        created_at: isoDaysOffset(-1.5),
+        notes: 'Retrait en boutique vendredi.',
+        items: [
+          { product_id: 3, product_name: 'Ensemble deux pièces lin', variant: 'L · beige', qty: 1, unit_price: 62000 },
+        ],
+        total: 62000,
+      },
+      {
+        id: 4,
+        order_number: 'CMD-2026-104',
+        lead_id: 5,
+        customer_name: 'Clara Martin',
+        customer_phone: '+33 6 00 00 00 05',
+        channel: 'whatsapp',
+        delivery_method: 'DHL Express Paris',
+        status: 'expediee',
+        expected_date: isoDaysOffset(4).slice(0, 10),
+        created_at: isoDaysOffset(-3),
+        notes: 'Suivi DHL communiqué par WhatsApp.',
+        items: [
+          { product_id: 5, product_name: 'Robe de soirée satin', variant: 'S · noir', qty: 1, unit_price: 85000 },
+        ],
+        total: 85000,
+      },
+      {
+        id: 5,
+        order_number: 'CMD-2026-105',
+        lead_id: 9,
+        customer_name: 'Khady Ndiaye',
+        customer_phone: '+221 77 000 00 09',
+        channel: 'boutique',
+        delivery_method: 'Showroom Plateau, Dakar',
+        status: 'livree',
+        expected_date: isoDaysOffset(-4).slice(0, 10),
+        created_at: isoDaysOffset(-6),
+        notes: 'Cliente VIP · remise en main propre.',
+        items: [
+          { product_id: 6, product_name: 'Tailleur complet écru', variant: 'M · écru', qty: 1, unit_price: 115000 },
+        ],
+        total: 115000,
+      },
+      {
+        id: 6,
+        order_number: 'CMD-2026-106',
+        lead_id: 6,
+        customer_name: 'Binta Fall',
+        customer_phone: '+221 77 000 00 06',
+        channel: 'boutique',
+        delivery_method: 'Vente comptoir Dakar',
+        status: 'livree',
+        expected_date: isoDaysOffset(-5).slice(0, 10),
+        created_at: isoDaysOffset(-7),
+        notes: 'Payée en boutique.',
+        items: [
+          { product_id: 4, product_name: 'Sac à main cuir grainé', variant: 'Marron', qty: 1, unit_price: 28000 },
+          { product_id: 7, product_name: 'Parure & sandales dorées', variant: 'Doré', qty: 1, unit_price: 19000 },
+        ],
+        total: 47000,
+      },
+    ],
+    nextOrderId: 7,
+    settings: {
+      boutique_name: 'MARYLINE',
+      boutique_subtitle: 'Atelier & Showroom Dakar',
+      currency: 'CFA',
+      default_owner: 'MARYLINE',
+      followup_alert_days: 7,
+      whatsapp_autoreply: true,
+      inbox_sound: false,
+      email_signature: 'Maryline · Atelier & Showroom Plateau, Dakar',
+    },
+    integrations: [
+      {
+        id: 'n8n',
+        name: 'Webhook n8n · Capture Leads',
+        category: 'Automatisation',
+        description: 'Réception et dédoublonnage automatique des prospects entrants via POST /api/webhook/n8n.',
+        endpoint: '/api/webhook/n8n',
+        connected: true,
+        events_count: 142,
+        last_sync: isoDaysOffset(-0.08),
+      },
+      {
+        id: 'whatsapp',
+        name: 'WhatsApp Business',
+        category: 'Messagerie directe',
+        description: 'Synchronisation des statuts, réponses rapides et notifications de commandes.',
+        endpoint: 'Canal WhatsApp Showroom',
+        connected: true,
+        events_count: 89,
+        last_sync: isoDaysOffset(-0.04),
+      },
+      {
+        id: 'facebook_ads',
+        name: 'Meta Ads · Formulaires',
+        category: 'Acquisition',
+        description: 'Remontée des prospects issus des campagnes sponsorisées Facebook & Instagram.',
+        endpoint: 'Meta Lead Ads Sync',
+        connected: true,
+        events_count: 37,
+        last_sync: isoDaysOffset(-0.5),
+      },
+      {
+        id: 'instagram_reels',
+        name: 'Instagram Reels Shopping',
+        category: 'Social Commerce',
+        description: 'Conversion des messages privés sur vos vidéos Reels en fiches prospects.',
+        endpoint: 'Instagram DM Bridge',
+        connected: true,
+        events_count: 54,
+        last_sync: isoDaysOffset(-0.2),
+      },
+    ],
+    supportTickets: [
+      {
+        id: 1,
+        subject: 'Synchroniser les nouveaux coloris Lin sur WhatsApp',
+        category: 'Catalogue',
+        priority: 'normale',
+        status: 'ouvert',
+        author: 'Fatou',
+        created_at: isoDaysOffset(-0.5),
+        description: 'Ajouter les photos du coloris vert sauge et écru dans les modèles de réponses rapides.',
+      },
+      {
+        id: 2,
+        subject: 'Vérifier le tarif DHL Paris pour commandes > 80 000 CFA',
+        category: 'Livraison',
+        priority: 'haute',
+        status: 'ouvert',
+        author: 'Aïcha',
+        created_at: isoDaysOffset(-1.2),
+        description: 'Mettre à jour la grille d’expédition internationale avant la collection de décembre.',
+      },
+      {
+        id: 3,
+        subject: 'Export mensuel des ventes gagnées en CFA',
+        category: 'Comptabilité',
+        priority: 'basse',
+        status: 'resolu',
+        author: 'MARYLINE',
+        created_at: isoDaysOffset(-4),
+        description: 'L’export CSV depuis la vue Prospects inclut désormais toutes les colonnes nécessaires.',
+      },
+    ],
+    nextTicketId: 4,
+    workers: TEAM_MEMBERS.map((member) => ({
+      ...member,
+      specialties: Array.isArray(member.specialties) ? [...member.specialties] : [],
+      assignedLeadNames: Array.isArray(member.assignedLeadNames) ? [...member.assignedLeadNames] : [],
+      active: true,
+    })),
+    nextWorkerId: TEAM_MEMBERS.length + 1,
+    ...createInitialTeamChatState(),
   }
-  for (const [name, definition] of Object.entries(optionalColumns)) {
-    if (!existingColumns.has(name)) {
-      await db.exec(`ALTER TABLE crm_leads ADD COLUMN ${name} ${definition}`)
-    }
-  }
-
-  await db.run(`
-    DELETE FROM crm_leads
-    WHERE demo = 1
-      AND id NOT IN (
-        SELECT MIN(id) FROM crm_leads WHERE demo = 1 GROUP BY telephone
-      )
-  `)
-
-  await db.run(`
-    UPDATE crm_leads
-    SET date_cloture = date_creation
-    WHERE demo = 1 AND statut IN ('gagne', 'perdu') AND date_cloture IS NULL
-  `)
-
-  await db.run(`
-    UPDATE crm_leads
-    SET
-      probabilite = CASE statut
-        WHEN 'nouveau' THEN 10
-        WHEN 'a_contacter' THEN 20
-        WHEN 'discussion' THEN 40
-        WHEN 'commande_a_confirmer' THEN 60
-        WHEN 'commande_en_attente' THEN 80
-        WHEN 'gagne' THEN 100
-        WHEN 'perdu' THEN 0
-      END,
-      date_cloture_prevue = COALESCE(date_cloture_prevue, datetime('now', '+7 days')),
-      prochaine_action = CASE
-        WHEN prochaine_action = '' THEN COALESCE(produit, 'Reprendre contact avec la cliente')
-        ELSE prochaine_action
-      END
-    WHERE demo = 1
-  `)
-
-  const crmLeadCount = await db.get('SELECT COUNT(*) AS count FROM crm_leads')
-  if (crmLeadCount.count === 0) {
-    const examples = [
-      ['Aminata Diallo', '+221 77 000 00 01', 'whatsapp', 'discussion', 45000, 1, 40, 'Robe en lin', 'M · bleu', 'Répondre sur les couleurs disponibles', 'Fatou', 'Cliente fictive · préfère être contactée en fin de journée'],
-      ['Inès Koné', '+225 07 00 00 00 02', 'instagram_reels', 'a_contacter', 28000, 2, 20, 'Sac à main', 'Marron', 'Envoyer le catalogue des sacs', 'Aïcha', 'Cliente fictive'],
-      ['Mariam Sarr', '+221 77 000 00 03', 'facebook_ads', 'commande_a_confirmer', 62000, 3, 60, 'Ensemble deux pièces', 'L · beige', 'Confirmer la taille et la livraison', 'Fatou', 'Cliente fictive · livraison internationale à confirmer'],
-      ['Nadia Mensah', '+233 20 000 00 04', 'tiktok_reels', 'nouveau', 19000, 1, 10, 'Accessoires', 'Doré', 'Répondre à sa demande', 'Moussa', 'Cliente fictive'],
-      ['Clara Martin', '+33 6 00 00 00 05', 'whatsapp', 'commande_en_attente', 85000, 9, 80, 'Robe de soirée', 'S · noir', 'Vérifier la disponibilité avant la commande', 'Aïcha', 'Cliente fictive · exemples de données uniquement'],
-      ['Binta Fall', '+221 77 000 00 06', 'boutique', 'gagne', 35000, 5, 100, 'Chemise', 'M · blanc', 'Commande remise en boutique', 'Moussa', 'Commande fictive · vente de démonstration'],
-      ['Eva Traoré', '+225 07 00 00 00 07', 'instagram_reels', 'perdu', 22000, 16, 0, 'Sandales', '39 · camel', 'Taille indisponible', 'Fatou', 'Prospect fictif · taille indisponible'],
-      ['Yasmin Ba', '+221 77 000 00 08', 'facebook_ads', 'discussion', 54000, 11, 40, 'Sac et portefeuille', 'Noir', 'Proposer les options de livraison', 'Aïcha', 'Cliente fictive · à relancer']
-    ]
-
-    for (const [nom, telephone, source, statut, montant, daysAgo, probabilite, produit, variante, prochaine_action, responsable, notes] of examples) {
-      await db.run(
-        `INSERT INTO crm_leads
-          (nom, telephone, source, statut, montant_potentiel, probabilite,
-           date_creation, dernier_contact, prochaine_relance, date_cloture_prevue,
-           date_cloture, produit, variante, prochaine_action, responsable, notes, demo)
-         VALUES (?, ?, ?, ?, ?, ?, datetime('now', ?), datetime('now', ?),
-           datetime('now', '+1 day'), datetime('now', '+7 days'),
-           CASE WHEN ? IN ('gagne', 'perdu') THEN datetime('now', ?) ELSE NULL END,
-           ?, ?, ?, ?, ?, 1)`,
-        [nom, telephone, source, statut, montant, probabilite, `-${daysAgo} days`, `-${daysAgo} days`, statut, `-${daysAgo} days`, produit, variante, prochaine_action, responsable, notes]
-      )
-    }
-  }
-
-  await db.exec(`
-    CREATE TABLE IF NOT EXISTS interactions (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      lead_id INTEGER NOT NULL,
-      type TEXT NOT NULL CHECK(type IN ('appel', 'message', 'email', 'rendez-vous')),
-      contenu TEXT,
-      date_interaction DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
-    )
-  `)
-
-  await db.exec(`
-    CREATE TABLE IF NOT EXISTS paiements (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      lead_id INTEGER NOT NULL,
-      montant REAL NOT NULL,
-      devise TEXT DEFAULT 'FCFA',
-      date_paiement DATETIME DEFAULT CURRENT_TIMESTAMP,
-      type_paiement TEXT,
-      reference TEXT,
-      FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
-    )
-  `)
-
-  // Index
-  await db.exec(`CREATE INDEX IF NOT EXISTS idx_leads_telephone ON leads(telephone)`)
-  await db.exec(`CREATE INDEX IF NOT EXISTS idx_leads_email ON leads(email)`)
-  await db.exec(`CREATE INDEX IF NOT EXISTS idx_leads_statut ON leads(statut)`)
-  await db.exec(`CREATE INDEX IF NOT EXISTS idx_leads_source ON leads(source)`)
-
-  // Trigger pour mettre à jour date_maj automatiquement
-  await db.exec(`
-    CREATE TRIGGER IF NOT EXISTS update_leads_date_maj
-    AFTER UPDATE ON leads
-    FOR EACH ROW
-    BEGIN
-      UPDATE leads SET date_maj = CURRENT_TIMESTAMP WHERE id = NEW.id;
-    END
-  `)
-
-  // Trigger pour marquer comme inactif après 7 jours sans contact
-  await db.exec(`
-    CREATE TRIGGER IF NOT EXISTS check_inactivity
-    AFTER UPDATE ON leads
-    FOR EACH ROW
-    WHEN NEW.dernier_contact IS NOT NULL
-      AND DATE('now') > DATE(NEW.dernier_contact, '+7 days')
-      AND NEW.statut IN ('nouveau', 'interesse', 'essayage')
-    BEGIN
-      UPDATE leads SET statut = 'inactif' WHERE id = NEW.id;
-    END
-  `)
-
-  return db
 }
 
-// Connexion à la base de données
-let dbPromise = null
+function createInitialTeamChatState() {
+  const membersById = Object.fromEntries(TEAM_MEMBERS.map((m) => [m.id, m]))
+  const makeMsg = (id, channelId, senderId, recipientId, text, offsetDays) => {
+    const sender = membersById[senderId] || TEAM_MEMBERS[0]
+    return {
+      id,
+      channelId,
+      senderId: sender.id,
+      senderName: sender.name,
+      senderShortName: sender.shortName,
+      senderRole: sender.role,
+      senderGradient: sender.gradient,
+      recipientId: recipientId || null,
+      text,
+      createdAt: isoDaysOffset(offsetDays),
+    }
+  }
+
+  const teamMessages = [
+    makeMsg(
+      1,
+      TEAM_GENERAL_CHANNEL_ID,
+      'fatou',
+      null,
+      'Bonjour toute l’équipe ! Le portant Capsule Lin (bleu glacier & écru) est prêt au showroom pour les essayages de cet après-midi.',
+      -0.18
+    ),
+    makeMsg(
+      2,
+      TEAM_GENERAL_CHANNEL_ID,
+      'aicha',
+      null,
+      'Point logistique Abidjan : le départ coursier est calé à 15h30, prévenez-moi ici si un autre colis doit partir aujourd’hui.',
+      -0.11
+    ),
+    makeMsg(
+      3,
+      TEAM_GENERAL_CHANNEL_ID,
+      'moussa',
+      null,
+      'Inventaire mis à jour : il reste 2 robes de soirée satin noir et 3 caftans brodés vert sauge en rayon.',
+      -0.06
+    ),
+    makeMsg(
+      4,
+      getDirectChannelId('fatou', 'maryline'),
+      'fatou',
+      'maryline',
+      'Maryline, Aminata Diallo vient de répondre : elle souhaite bloquer la robe en lin écru taille M jusqu’à 17h. Je valide la réservation ?',
+      -0.05
+    ),
+    makeMsg(
+      5,
+      getDirectChannelId('aicha', 'maryline'),
+      'aicha',
+      'maryline',
+      'Maryline, Clara Martin demande la confirmation du délai DHL express vers Paris avant midi pour sa robe de soirée.',
+      -0.03
+    ),
+    makeMsg(
+      6,
+      getDirectChannelId('moussa', 'maryline'),
+      'moussa',
+      'maryline',
+      'Bonjour Maryline, le coffret VIP de Khady Ndiaye est préparé et étiqueté au showroom Plateau.',
+      -0.4
+    ),
+    {
+      id: 7,
+      channelId: TEAM_GENERAL_CHANNEL_ID,
+      senderId: 'maryline',
+      senderName: 'Maryline Diop',
+      senderShortName: 'Maryline',
+      senderRole: 'Propriétaire & Fondatrice',
+      senderGradient: 'linear-gradient(135deg, #EEF2FF 0%, #E0E7FF 100%)',
+      recipientId: null,
+      type: 'audio',
+      audioUrl: generateVoiceWavDataUri(10, 190),
+      duration: 10,
+      text: '🎤 Message vocal · Consignes prioritaires essayages & livraisons du jour',
+      createdAt: isoDaysOffset(-0.25),
+    },
+  ]
+
+  const teamNotifications = [
+    {
+      id: 1,
+      messageId: 2,
+      channelId: TEAM_GENERAL_CHANNEL_ID,
+      senderId: 'aicha',
+      senderName: 'Aïcha Traoré',
+      recipientId: 'maryline',
+      title: 'Canal général · Aïcha Traoré',
+      preview: 'Point logistique Abidjan : le départ coursier est calé à 15h30...',
+      createdAt: teamMessages[1].createdAt,
+      read: false,
+    },
+    {
+      id: 2,
+      messageId: 3,
+      channelId: TEAM_GENERAL_CHANNEL_ID,
+      senderId: 'moussa',
+      senderName: 'Moussa Ndiaye',
+      recipientId: 'maryline',
+      title: 'Canal général · Moussa Ndiaye',
+      preview: 'Inventaire mis à jour : il reste 2 robes de soirée satin noir...',
+      createdAt: teamMessages[2].createdAt,
+      read: false,
+    },
+    {
+      id: 3,
+      messageId: 4,
+      channelId: getDirectChannelId('fatou', 'maryline'),
+      senderId: 'fatou',
+      senderName: 'Fatou Sow',
+      recipientId: 'maryline',
+      title: 'Message direct · Fatou Sow',
+      preview: 'Maryline, Aminata Diallo vient de répondre : elle souhaite bloquer la robe en lin...',
+      createdAt: teamMessages[3].createdAt,
+      read: false,
+    },
+    {
+      id: 4,
+      messageId: 5,
+      channelId: getDirectChannelId('aicha', 'maryline'),
+      senderId: 'aicha',
+      senderName: 'Aïcha Traoré',
+      recipientId: 'maryline',
+      title: 'Message direct · Aïcha Traoré',
+      preview: 'Maryline, Clara Martin demande la confirmation du délai DHL express vers Paris...',
+      createdAt: teamMessages[4].createdAt,
+      read: false,
+    },
+  ]
+
+  return {
+    teamMessages,
+    nextTeamMessageId: teamMessages.length + 1,
+    teamNotifications,
+    nextTeamNotificationId: teamNotifications.length + 1,
+  }
+}
+
+function getStore() {
+  if (!globalThis.__marylinCrmStore) {
+    globalThis.__marylinCrmStore = createInitialStore()
+  }
+  if (!Array.isArray(globalThis.__marylinCrmStore.workers)) {
+    globalThis.__marylinCrmStore.workers = TEAM_MEMBERS.map((member) => ({
+      ...member,
+      specialties: Array.isArray(member.specialties) ? [...member.specialties] : [],
+      assignedLeadNames: Array.isArray(member.assignedLeadNames) ? [...member.assignedLeadNames] : [],
+      active: true,
+    }))
+    globalThis.__marylinCrmStore.nextWorkerId = TEAM_MEMBERS.length + 1
+  }
+  if (!Array.isArray(globalThis.__marylinCrmStore.teamMessages)) {
+    Object.assign(globalThis.__marylinCrmStore, createInitialTeamChatState())
+  }
+  return globalThis.__marylinCrmStore
+}
+
+export const db = {
+  prepare: () => ({
+    get: () => null,
+    all: () => [],
+    run: () => ({ changes: 0 })
+  })
+}
+
+export async function initDatabase() {
+  return getStore()
+}
+
 export async function getDb() {
-  if (!dbPromise) {
-    dbPromise = initDatabase().catch((error) => {
-      dbPromise = null
-      throw error
-    })
-  }
-  return dbPromise
+  return getStore()
 }
 
-// Fonctions utilitaires
 export async function createLead(leadData) {
-  const db = await getDb()
+  const store = getStore()
 
-  const sourceValues = ['whatsapp', 'facebook_ads', 'instagram_reels', 'tiktok_reels', 'boutique']
-  const stageValues = ['nouveau', 'a_contacter', 'discussion', 'commande_a_confirmer', 'commande_en_attente', 'gagne', 'perdu']
-  if (!sourceValues.includes(leadData.source)) throw new Error('Source de prospect invalide')
-  if (leadData.statut && !stageValues.includes(leadData.statut)) throw new Error('Étape de vente invalide')
+  if (!SOURCE_VALUES.includes(leadData.source)) throw new Error('Source de prospect invalide')
+  if (leadData.statut && !STAGE_VALUES.includes(leadData.statut)) throw new Error('Étape de vente invalide')
 
   const fields = [
     'nom', 'telephone', 'email', 'source', 'statut', 'montant_potentiel',
@@ -214,87 +1029,106 @@ export async function createLead(leadData) {
   ]
   const normalizedPhone = (leadData.telephone || '').replace(/\D/g, '')
   const normalizedEmail = (leadData.email || '').trim().toLowerCase()
-  const candidates = await db.all('SELECT * FROM crm_leads WHERE demo = 0')
-  const existing = candidates.find((candidate) => {
-    const candidatePhone = (candidate.telephone || '').replace(/\D/g, '')
-    const candidateEmail = (candidate.email || '').trim().toLowerCase()
-    return (normalizedPhone && candidatePhone === normalizedPhone) ||
-      (normalizedEmail && candidateEmail === normalizedEmail)
-  })
+  const existing = store.crmLeads
+    .filter((candidate) => candidate.demo === 0)
+    .find((candidate) => {
+      const candidatePhone = (candidate.telephone || '').replace(/\D/g, '')
+      const candidateEmail = (candidate.email || '').trim().toLowerCase()
+      return (normalizedPhone && candidatePhone === normalizedPhone) ||
+        (normalizedEmail && candidateEmail === normalizedEmail)
+    })
 
   if (existing) {
+    const now = new Date().toISOString()
     const updates = fields.filter((field) => leadData[field] !== undefined && leadData[field] !== '')
     if (updates.length > 0) {
-      await db.run(
-        `UPDATE crm_leads SET ${updates.map((field) => `${field} = ?`).join(', ')},
-          dernier_contact = CURRENT_TIMESTAMP, date_maj = CURRENT_TIMESTAMP WHERE id = ?`,
-        [...updates.map((field) => leadData[field]), existing.id]
-      )
+      for (const field of updates) {
+        existing[field] = field === 'montant_potentiel' || field === 'probabilite'
+          ? Number(leadData[field]) || 0
+          : leadData[field]
+      }
+      existing.dernier_contact = now
+      existing.date_maj = now
     }
     return existing.id
-  } else {
-    if (!leadData.telephone && !leadData.email) throw new Error('Un téléphone ou un e-mail est requis')
-
-    const result = await db.run(
-      `INSERT INTO crm_leads
-        (nom, telephone, email, source, statut, montant_potentiel, probabilite,
-         date_cloture_prevue, prochaine_action, dernier_contact, prochaine_relance,
-         ville, pays, produit, variante, responsable, notes, raison_perte, date_cloture)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, ?, ?, ?,
-         CASE WHEN ? IN ('gagne', 'perdu') THEN CURRENT_TIMESTAMP ELSE NULL END)`,
-      [
-        leadData.nom || '', leadData.telephone || '', leadData.email || '',
-        leadData.source, leadData.statut || 'nouveau',
-        Number(leadData.montant_potentiel) || 0, Number(leadData.probabilite ?? ({
-          nouveau: 10, a_contacter: 20, discussion: 40,
-          commande_a_confirmer: 60, commande_en_attente: 80,
-          gagne: 100, perdu: 0
-        }[leadData.statut || 'nouveau'])),
-        leadData.date_cloture_prevue || null, leadData.prochaine_action || '',
-        leadData.prochaine_relance || null,
-        leadData.ville || '', leadData.pays || '', leadData.produit || '',
-        leadData.variante || '', leadData.responsable || '',
-        leadData.notes || '', leadData.raison_perte || '',
-        leadData.statut || 'nouveau'
-      ]
-    )
-    return result.lastID
   }
+
+  if (!leadData.telephone && !leadData.email) throw new Error('Un téléphone ou un e-mail est requis')
+
+  const now = new Date().toISOString()
+  const statut = leadData.statut || 'nouveau'
+  const id = store.nextLeadId++
+  const newLead = {
+    id,
+    nom: leadData.nom || '',
+    telephone: leadData.telephone || '',
+    email: leadData.email || '',
+    source: leadData.source,
+    statut,
+    montant_potentiel: Number(leadData.montant_potentiel) || 0,
+    probabilite: Number(leadData.probabilite ?? STAGE_PROBABILITIES[statut]),
+    date_cloture_prevue: leadData.date_cloture_prevue || null,
+    prochaine_action: leadData.prochaine_action || '',
+    date_creation: now,
+    date_maj: now,
+    dernier_contact: now,
+    prochaine_relance: leadData.prochaine_relance || isoDaysOffset(2),
+    ville: leadData.ville || '',
+    pays: leadData.pays || '',
+    produit: leadData.produit || '',
+    variante: leadData.variante || '',
+    responsable: leadData.responsable || 'MARYLINE',
+    notes: leadData.notes || '',
+    raison_perte: leadData.raison_perte || '',
+    date_cloture: statut === 'gagne' || statut === 'perdu' ? now : null,
+    demo: 0
+  }
+
+  store.crmLeads.push(newLead)
+  return id
 }
 
 export async function getLeads(filters = {}) {
-  const db = await getDb()
-  let query = 'SELECT * FROM crm_leads WHERE 1=1'
-  const params = []
+  const store = getStore()
+  let results = store.crmLeads.slice()
 
   if (filters.source) {
-    query += ' AND source = ?'
-    params.push(filters.source)
+    results = results.filter((lead) => lead.source === filters.source)
   }
 
   if (filters.statut) {
-    query += ' AND statut = ?'
-    params.push(filters.statut)
+    results = results.filter((lead) => lead.statut === filters.statut)
   }
 
   if (filters.search) {
-    query += ' AND (nom LIKE ? OR telephone LIKE ? OR email LIKE ?)'
-    const searchTerm = `%${filters.search}%`
-    params.push(searchTerm, searchTerm, searchTerm)
+    const term = String(filters.search).toLowerCase()
+    results = results.filter((lead) =>
+      (lead.nom || '').toLowerCase().includes(term) ||
+      (lead.telephone || '').toLowerCase().includes(term) ||
+      (lead.email || '').toLowerCase().includes(term)
+    )
   }
 
-  query += ' ORDER BY demo DESC, date_creation DESC'
+  results.sort((a, b) => {
+    if (a.demo !== b.demo) return a.demo - b.demo
+    return String(b.date_creation).localeCompare(String(a.date_creation))
+  })
 
-  return db.all(query, params)
+  return results
 }
 
 export async function getLeadById(id) {
-  const db = await getDb()
-  return db.get('SELECT * FROM crm_leads WHERE id = ?', [id])
+  const store = getStore()
+  const numericId = Number(id)
+  return store.crmLeads.find((lead) => lead.id === numericId) || null
 }
 
 export async function updateLead(id, updates) {
-  const db = await getDb()
+  const store = getStore()
+  const numericId = Number(id)
+  const lead = store.crmLeads.find((item) => item.id === numericId)
+  if (!lead) return
+
   const allowedFields = [
     'nom', 'telephone', 'email', 'source', 'statut', 'montant_potentiel',
     'probabilite', 'date_cloture_prevue', 'prochaine_action',
@@ -302,130 +1136,963 @@ export async function updateLead(id, updates) {
     'responsable', 'notes', 'raison_perte'
   ]
   const fields = Object.keys(updates).filter((key) => allowedFields.includes(key))
-  if (updates.statut && updates.probabilite === undefined) fields.push('probabilite')
-  if (fields.length === 0) throw new Error('Aucune information modifiable fournie')
-  const sourceValues = ['whatsapp', 'facebook_ads', 'instagram_reels', 'tiktok_reels', 'boutique']
-  const stageValues = ['nouveau', 'a_contacter', 'discussion', 'commande_a_confirmer', 'commande_en_attente', 'gagne', 'perdu']
-  if (updates.source && !sourceValues.includes(updates.source)) throw new Error('Source de prospect invalide')
-  if (updates.statut && !stageValues.includes(updates.statut)) throw new Error('Étape de vente invalide')
-  const stageProbabilities = {
-    nouveau: 10, a_contacter: 20, discussion: 40,
-    commande_a_confirmer: 60, commande_en_attente: 80,
-    gagne: 100, perdu: 0
+  if (updates.statut && updates.probabilite === undefined && !fields.includes('probabilite')) {
+    fields.push('probabilite')
   }
-  const values = fields.map((field) => {
+  if (fields.length === 0 && !updates.touchContact) {
+    throw new Error('Aucune information modifiable fournie')
+  }
+  if (updates.source && !SOURCE_VALUES.includes(updates.source)) throw new Error('Source de prospect invalide')
+  if (updates.statut && !STAGE_VALUES.includes(updates.statut)) throw new Error('Étape de vente invalide')
+
+  for (const field of fields) {
     if (field === 'probabilite' && updates.probabilite === undefined && updates.statut) {
-      return stageProbabilities[updates.statut]
+      lead.probabilite = STAGE_PROBABILITIES[updates.statut]
+    } else if (field === 'montant_potentiel' || field === 'probabilite') {
+      lead[field] = Number(updates[field]) || 0
+    } else {
+      lead[field] = updates[field]
     }
-    return updates[field]
-  })
+  }
 
-  const setClause = fields.map(field => `${field} = ?`).join(', ')
-
-  await db.run(
-    `UPDATE crm_leads SET ${setClause}, dernier_contact = CURRENT_TIMESTAMP,
-      date_maj = CURRENT_TIMESTAMP,
-      date_cloture = CASE
-        WHEN ? IN ('gagne', 'perdu') THEN COALESCE(date_cloture, CURRENT_TIMESTAMP)
-        WHEN ? IS NOT NULL THEN NULL
-        ELSE date_cloture
-      END
-      WHERE id = ?`,
-    [...values, updates.statut || null, updates.statut || null, id]
-  )
+  const now = new Date().toISOString()
+  lead.dernier_contact = now
+  lead.date_maj = now
+  if (updates.touchContact && !updates.prochaine_relance) {
+    lead.prochaine_relance = isoDaysOffset(3)
+  }
+  if (updates.statut) {
+    if (updates.statut === 'gagne' || updates.statut === 'perdu') {
+      lead.date_cloture = lead.date_cloture || now
+    } else {
+      lead.date_cloture = null
+    }
+  }
 }
 
 export async function deleteLead(id) {
-  const db = await getDb()
-  await db.run('DELETE FROM crm_leads WHERE id = ? AND demo = 0', [id])
+  const store = getStore()
+  const numericId = Number(id)
+  store.crmLeads = store.crmLeads.filter((lead) => !(lead.id === numericId && lead.demo === 0))
 }
 
 export async function getLeadStats() {
-  const db = await getDb()
+  const store = getStore()
+  const leads = store.crmLeads
+  const nowMs = Date.now()
+  const dayMs = 86400000
 
-  const stats = await db.get(`
-    SELECT
-      COUNT(*) as total,
-      SUM(CASE WHEN statut NOT IN ('gagne', 'perdu') THEN 1 ELSE 0 END) as ouverts,
-      SUM(CASE WHEN statut = 'gagne' THEN 1 ELSE 0 END) as gagne,
-      SUM(CASE WHEN statut = 'perdu' THEN 1 ELSE 0 END) as perdu,
-      SUM(CASE WHEN statut = 'nouveau' THEN 1 ELSE 0 END) as nouveaux,
-      SUM(CASE WHEN statut = 'commande_en_attente' THEN 1 ELSE 0 END) as commandes_en_attente,
-      SUM(CASE WHEN statut = 'gagne' THEN montant_potentiel ELSE 0 END) as chiffre_affaires,
-      SUM(CASE WHEN statut NOT IN ('gagne', 'perdu') THEN montant_potentiel ELSE 0 END) as pipeline,
-      SUM(CASE WHEN statut NOT IN ('gagne', 'perdu')
-        THEN montant_potentiel * COALESCE(probabilite, 0) / 100.0 ELSE 0 END) as pondere,
-      SUM(CASE WHEN statut NOT IN ('gagne', 'perdu')
-        AND julianday('now') - julianday(COALESCE(dernier_contact, date_creation)) >= 7
-        THEN 1 ELSE 0 END) as alerte
-    FROM crm_leads
-  `)
+  let ouverts = 0
+  let gagne = 0
+  let perdu = 0
+  let nouveaux = 0
+  let commandes_en_attente = 0
+  let chiffre_affaires = 0
+  let pipeline = 0
+  let pondere = 0
+  let alerte = 0
 
-  const conversion = await db.get(`
-    SELECT
-      COUNT(CASE WHEN statut = 'gagne' THEN 1 END) as gagne,
-      COUNT(CASE WHEN statut IN ('gagne', 'perdu') THEN 1 END) as clos,
-      AVG(CASE WHEN statut = 'gagne' AND date_cloture IS NOT NULL
-        THEN julianday(date_cloture) - julianday(date_creation) END) as jours_signature
-    FROM crm_leads
-    WHERE date_cloture IS NULL OR julianday(date_cloture) >= julianday('now', '-90 days')
-  `)
+  let gagne90 = 0
+  let clos90 = 0
+  let totalSignatureDays = 0
+  let signatureCount = 0
+
+  for (const lead of leads) {
+    const isClosed = lead.statut === 'gagne' || lead.statut === 'perdu'
+    const amount = Number(lead.montant_potentiel) || 0
+    const prob = Number(lead.probabilite ?? 0)
+
+    if (!isClosed) {
+      ouverts++
+      pipeline += amount
+      pondere += (amount * prob) / 100
+      const lastTouch = new Date(lead.dernier_contact || lead.date_creation).getTime()
+      if (!Number.isNaN(lastTouch) && (nowMs - lastTouch) / dayMs >= 7) {
+        alerte++
+      }
+    }
+    if (lead.statut === 'gagne') {
+      gagne++
+      chiffre_affaires += amount
+    }
+    if (lead.statut === 'perdu') perdu++
+    if (lead.statut === 'nouveau') nouveaux++
+    if (lead.statut === 'commande_en_attente') commandes_en_attente++
+
+    const closeTime = lead.date_cloture ? new Date(lead.date_cloture).getTime() : null
+    const inLast90Days = closeTime === null || (!Number.isNaN(closeTime) && (nowMs - closeTime) / dayMs <= 90)
+    if (inLast90Days) {
+      if (lead.statut === 'gagne') {
+        gagne90++
+        clos90++
+        if (closeTime !== null) {
+          const createTime = new Date(lead.date_creation).getTime()
+          if (!Number.isNaN(createTime)) {
+            totalSignatureDays += Math.max(1, (closeTime - createTime) / dayMs)
+            signatureCount++
+          }
+        }
+      } else if (lead.statut === 'perdu') {
+        clos90++
+      }
+    }
+  }
 
   return {
-    total: stats.total || 0,
-    ouverts: stats.ouverts || 0,
-    gagne: stats.gagne || 0,
-    perdu: stats.perdu || 0,
-    nouveaux: stats.nouveaux || 0,
-    commandes_en_attente: stats.commandes_en_attente || 0,
-    chiffre_affaires: stats.chiffre_affaires || 0,
-    pipeline: stats.pipeline || 0,
-    pondere: stats.pondere || 0,
-    alerte: stats.alerte || 0,
-    taux_conversion: conversion.clos ? conversion.gagne * 100 / conversion.clos : 0,
-    gagnes_90_jours: conversion.gagne || 0,
-    fermes_90_jours: conversion.clos || 0,
-    jours_signature: Math.round(conversion.jours_signature || 0)
+    total: leads.length,
+    ouverts,
+    gagne,
+    perdu,
+    nouveaux,
+    commandes_en_attente,
+    chiffre_affaires,
+    pipeline,
+    pondere,
+    alerte,
+    taux_conversion: clos90 ? (gagne90 * 100) / clos90 : 0,
+    gagnes_90_jours: gagne90,
+    fermes_90_jours: clos90,
+    jours_signature: signatureCount ? Math.round(totalSignatureDays / signatureCount) : 0
   }
 }
 
 export async function addInteraction(leadId, interactionData) {
-  const db = await getDb()
-
-  // Ajouter l'interaction
-  const result = await db.run(
-    `INSERT INTO interactions (lead_id, type, contenu, date_interaction)
-    VALUES (?, ?, ?, ?)`,
-    [leadId, interactionData.type, interactionData.contenu, interactionData.date_interaction || new Date()]
-  )
-
-  // Mettre à jour le dernier contact du lead
-  await db.run(
-    `UPDATE leads SET dernier_contact = ?, date_maj = CURRENT_TIMESTAMP WHERE id = ?`,
-    [new Date(), leadId]
-  )
-
-  return result.lastID
+  const store = getStore()
+  const now = new Date().toISOString()
+  const id = store.nextInteractionId++
+  store.interactions.push({
+    id,
+    lead_id: Number(leadId),
+    type: interactionData.type,
+    contenu: interactionData.contenu || '',
+    date_interaction: interactionData.date_interaction || now
+  })
+  const lead = store.crmLeads.find((item) => item.id === Number(leadId))
+  if (lead) {
+    lead.dernier_contact = now
+    lead.date_maj = now
+  }
+  return id
 }
 
 export async function getInteractions(leadId) {
-  const db = await getDb()
-  return db.all('SELECT * FROM interactions WHERE lead_id = ? ORDER BY date_interaction DESC', [leadId])
+  const store = getStore()
+  return store.interactions
+    .filter((item) => item.lead_id === Number(leadId))
+    .sort((a, b) => String(b.date_interaction).localeCompare(String(a.date_interaction)))
 }
 
 export async function addPayment(leadId, paymentData) {
-  const db = await getDb()
-
-  const result = await db.run(
-    `INSERT INTO paiements (lead_id, montant, devise, date_paiement, type_paiement, reference)
-    VALUES (?, ?, ?, ?, ?, ?)`,
-    [leadId, paymentData.montant, paymentData.devise || 'FCFA', paymentData.date_paiement || new Date(), paymentData.type_paiement, paymentData.reference]
-  )
-
-  return result.lastID
+  const store = getStore()
+  const id = store.nextPaymentId++
+  store.payments.push({
+    id,
+    lead_id: Number(leadId),
+    montant: Number(paymentData.montant) || 0,
+    devise: paymentData.devise || 'FCFA',
+    date_paiement: paymentData.date_paiement || new Date().toISOString(),
+    type_paiement: paymentData.type_paiement || '',
+    reference: paymentData.reference || ''
+  })
+  return id
 }
 
 export async function getPayments(leadId) {
-  const db = await getDb()
-  return db.all('SELECT * FROM paiements WHERE lead_id = ? ORDER BY date_paiement DESC', [leadId])
+  const store = getStore()
+  return store.payments
+    .filter((item) => item.lead_id === Number(leadId))
+    .sort((a, b) => String(b.date_paiement).localeCompare(String(a.date_paiement)))
+}
+
+export async function getWorkspaceCounts() {
+  const store = getStore()
+  const nowMs = Date.now()
+  const dayMs = 86400000
+  const overdueTasks = store.crmLeads.filter((lead) => {
+    if (lead.statut === 'gagne' || lead.statut === 'perdu') return false
+    const lastTouch = new Date(lead.dernier_contact || lead.date_creation).getTime()
+    return !Number.isNaN(lastTouch) && (nowMs - lastTouch) / dayMs >= 7
+  }).length
+
+  const teamUnreadByMember = {}
+  for (const w of store.workers) {
+    teamUnreadByMember[w.id] = computeTeamUnreadState(store.teamNotifications, w.id).totalUnread
+  }
+
+  return {
+    inboxUnread: store.inboxItems.filter((item) => item.unread && !item.archived).length,
+    teamUnread: teamUnreadByMember.maryline || 0,
+    teamUnreadByMember,
+    messagesUnread: store.messageThreads.reduce((sum, t) => sum + (Number(t.unread_count) || 0), 0),
+    emailsUnread: store.emails.filter((e) => e.folder === 'inbox' && e.unread).length,
+    meetingsUpcoming: store.meetings.filter((m) => m.status !== 'annulé' && m.status !== 'terminé').length,
+    notesCount: store.notes.length,
+    whiteboardsCount: store.whiteboards.length,
+    overdueTasks,
+    leadCount: store.crmLeads.length,
+    productsCount: store.products.length,
+    lowStockCount: store.products.filter((p) => (Number(p.stock) || 0) <= 3).length,
+    ordersActive: store.orders.filter((o) => o.status !== 'livree' && o.status !== 'annulee').length,
+    openTickets: store.supportTickets.filter((t) => t.status !== 'resolu').length,
+  }
+}
+
+// --- Inbox ---
+export async function getInboxItems() {
+  const store = getStore()
+  return store.inboxItems
+    .slice()
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+}
+
+export async function updateInboxItem(id, updates) {
+  const store = getStore()
+  if (id === 'all' && updates.markAllRead) {
+    for (const item of store.inboxItems) {
+      if (!item.archived) item.unread = false
+    }
+    return getInboxItems()
+  }
+  const item = store.inboxItems.find((entry) => entry.id === Number(id))
+  if (!item) return null
+  if (updates.unread !== undefined) item.unread = Boolean(updates.unread)
+  if (updates.archived !== undefined) item.archived = Boolean(updates.archived)
+  return item
+}
+
+// --- Messages ---
+export async function getMessageThreads() {
+  const store = getStore()
+  return store.messageThreads
+    .slice()
+    .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
+}
+
+export async function sendMessageToThread(threadId, { text, author = 'Maryline' }) {
+  const store = getStore()
+  const thread = store.messageThreads.find((t) => t.id === Number(threadId))
+  if (!thread) throw new Error('Conversation introuvable')
+  const cleanText = String(text || '').trim()
+  if (!cleanText) throw new Error('Le message ne peut pas être vide')
+  const now = new Date().toISOString()
+  const message = {
+    id: store.nextMessageId++,
+    sender: 'team',
+    author,
+    text: cleanText,
+    time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+    created_at: now,
+  }
+  thread.messages.push(message)
+  thread.unread_count = 0
+  thread.updated_at = now
+  if (thread.lead_id) {
+    const lead = store.crmLeads.find((l) => l.id === thread.lead_id)
+    if (lead) {
+      lead.dernier_contact = now
+      lead.date_maj = now
+    }
+  }
+  return thread
+}
+
+export async function markThreadRead(threadId) {
+  const store = getStore()
+  const thread = store.messageThreads.find((t) => t.id === Number(threadId))
+  if (!thread) return null
+  thread.unread_count = 0
+  return thread
+}
+
+export async function createMessageThread({ contact_name, lead_id = null, channel = 'whatsapp', context = '', initial_text = '' }) {
+  const store = getStore()
+  const now = new Date().toISOString()
+  const cleanName = String(contact_name || '').trim()
+  if (!cleanName) throw new Error('Nom du contact requis')
+  const thread = {
+    id: store.nextThreadId++,
+    lead_id: lead_id ? Number(lead_id) : null,
+    contact_name: cleanName,
+    context: String(context || '').trim() || 'Nouvelle conversation',
+    channel,
+    unread_count: 0,
+    updated_at: now,
+    messages: initial_text.trim()
+      ? [{
+          id: store.nextMessageId++,
+          sender: 'team',
+          author: 'Maryline',
+          text: initial_text.trim(),
+          time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+          created_at: now,
+        }]
+      : [],
+  }
+  store.messageThreads.unshift(thread)
+  return thread
+}
+
+// --- Emails ---
+export async function getEmails() {
+  const store = getStore()
+  return store.emails
+    .slice()
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+}
+
+export async function createOrSendEmail({ to_email, subject, body, lead_id = null, folder = 'sent', from_name = 'MARYLINE' }) {
+  const store = getStore()
+  const cleanTo = String(to_email || '').trim()
+  const cleanSubject = String(subject || '').trim()
+  const cleanBody = String(body || '').trim()
+  if (!cleanTo || !cleanSubject || !cleanBody) {
+    throw new Error('Destinataire, objet et message sont requis')
+  }
+  const now = new Date().toISOString()
+  const email = {
+    id: store.nextEmailId++,
+    folder,
+    unread: false,
+    starred: false,
+    lead_id: lead_id ? Number(lead_id) : null,
+    from_name,
+    from_email: 'atelier@maryline.boutique',
+    to_email: cleanTo,
+    subject: cleanSubject,
+    preview: cleanBody.replace(/\s+/g, ' ').slice(0, 96),
+    date_label: folder === 'drafts' ? 'Brouillon' : "Aujourd'hui",
+    created_at: now,
+    messages: [
+      {
+        id: 1,
+        author: from_name,
+        email: 'atelier@maryline.boutique',
+        date: folder === 'drafts' ? 'Brouillon' : "Aujourd'hui",
+        body: cleanBody,
+      },
+    ],
+  }
+  store.emails.unshift(email)
+  return email
+}
+
+export async function updateEmailItem(id, updates) {
+  const store = getStore()
+  const email = store.emails.find((e) => e.id === Number(id))
+  if (!email) return null
+  if (updates.unread !== undefined) email.unread = Boolean(updates.unread)
+  if (updates.starred !== undefined) email.starred = Boolean(updates.starred)
+  if (updates.folder) email.folder = updates.folder
+  if (updates.replyBody) {
+    const cleanReply = String(updates.replyBody).trim()
+    if (!cleanReply) throw new Error('Le message de réponse est vide')
+    const now = new Date().toISOString()
+    email.messages.push({
+      id: email.messages.length + 1,
+      author: 'MARYLINE',
+      email: 'atelier@maryline.boutique',
+      date: "Aujourd'hui",
+      body: cleanReply,
+    })
+    email.preview = cleanReply.replace(/\s+/g, ' ').slice(0, 96)
+    email.date_label = "Aujourd'hui"
+    email.created_at = now
+    email.unread = false
+  }
+  return email
+}
+
+// --- Meetings ---
+export async function getMeetings() {
+  const store = getStore()
+  return store.meetings
+    .slice()
+    .sort((a, b) => `${a.date} ${a.start_time}`.localeCompare(`${b.date} ${b.start_time}`))
+}
+
+export async function createMeeting(data) {
+  const store = getStore()
+  const title = String(data.title || '').trim()
+  if (!title) throw new Error('Titre du rendez-vous requis')
+  const meeting = {
+    id: store.nextMeetingId++,
+    title,
+    lead_id: data.lead_id ? Number(data.lead_id) : null,
+    lead_name: String(data.lead_name || '').trim(),
+    type: data.type || 'Essayage showroom',
+    location: String(data.location || '').trim() || 'Showroom Plateau, Dakar',
+    date: data.date || isoDaysOffset(0).slice(0, 10),
+    start_time: data.start_time || '15:00',
+    end_time: data.end_time || '15:45',
+    owner: data.owner || 'MARYLINE',
+    status: data.status || 'planifié',
+    notes: String(data.notes || '').trim(),
+  }
+  store.meetings.push(meeting)
+  return meeting
+}
+
+export async function updateMeeting(id, updates) {
+  const store = getStore()
+  const meeting = store.meetings.find((m) => m.id === Number(id))
+  if (!meeting) return null
+  for (const key of ['title', 'lead_id', 'lead_name', 'type', 'location', 'date', 'start_time', 'end_time', 'owner', 'status', 'notes']) {
+    if (updates[key] !== undefined) meeting[key] = updates[key]
+  }
+  return meeting
+}
+
+export async function deleteMeeting(id) {
+  const store = getStore()
+  store.meetings = store.meetings.filter((m) => m.id !== Number(id))
+}
+
+// --- Notes ---
+export async function getNotes() {
+  const store = getStore()
+  return store.notes
+    .slice()
+    .sort((a, b) => {
+      if (a.pinned !== b.pinned) return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)
+      return String(b.updated_at).localeCompare(String(a.updated_at))
+    })
+}
+
+export async function createNote(data) {
+  const store = getStore()
+  const now = new Date().toISOString()
+  const note = {
+    id: store.nextNoteId++,
+    title: String(data.title || '').trim() || 'Note sans titre',
+    category: data.category || 'Vente',
+    lead_id: data.lead_id ? Number(data.lead_id) : null,
+    lead_name: String(data.lead_name || '').trim(),
+    author: data.author || 'MARYLINE',
+    pinned: Boolean(data.pinned),
+    updated_at: now,
+    content: String(data.content || ''),
+  }
+  store.notes.unshift(note)
+  return note
+}
+
+export async function updateNote(id, updates) {
+  const store = getStore()
+  const note = store.notes.find((n) => n.id === Number(id))
+  if (!note) return null
+  for (const key of ['title', 'category', 'lead_id', 'lead_name', 'pinned', 'content']) {
+    if (updates[key] !== undefined) note[key] = updates[key]
+  }
+  note.updated_at = new Date().toISOString()
+  return note
+}
+
+export async function deleteNote(id) {
+  const store = getStore()
+  store.notes = store.notes.filter((n) => n.id !== Number(id))
+}
+
+// --- Whiteboards ---
+export async function getWhiteboards() {
+  const store = getStore()
+  return store.whiteboards
+    .slice()
+    .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
+}
+
+export async function createWhiteboard(data) {
+  const store = getStore()
+  const now = new Date().toISOString()
+  const board = {
+    id: store.nextWhiteboardId++,
+    title: String(data.title || '').trim() || 'Nouveau tableau',
+    description: String(data.description || '').trim() || 'Espace de création et planification visuelle',
+    updated_at: now,
+    items: Array.isArray(data.items) ? data.items : [],
+    paths: Array.isArray(data.paths) ? data.paths : [],
+  }
+  store.whiteboards.unshift(board)
+  return board
+}
+
+export async function updateWhiteboard(id, updates) {
+  const store = getStore()
+  const board = store.whiteboards.find((b) => b.id === Number(id))
+  if (!board) return null
+  if (updates.title !== undefined) board.title = String(updates.title).trim() || board.title
+  if (updates.description !== undefined) board.description = String(updates.description)
+  if (Array.isArray(updates.items)) board.items = updates.items
+  if (Array.isArray(updates.paths)) board.paths = updates.paths
+  board.updated_at = new Date().toISOString()
+  return board
+}
+
+export async function deleteWhiteboard(id) {
+  const store = getStore()
+  if (store.whiteboards.length <= 1) return
+  store.whiteboards = store.whiteboards.filter((b) => b.id !== Number(id))
+}
+
+// --- Products Catalog ---
+export async function getProducts() {
+  const store = getStore()
+  return store.products
+    .slice()
+    .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
+}
+
+export async function createProduct(data) {
+  const store = getStore()
+  const name = String(data.name || '').trim()
+  if (!name) throw new Error('Le nom du produit est requis')
+  const price = Math.max(0, Number(data.price) || 0)
+  const stock = Math.max(0, Number(data.stock) || 0)
+  const id = store.nextProductId++
+  const product = {
+    id,
+    sku: String(data.sku || '').trim() || `ML-ART-${String(id).padStart(2, '0')}`,
+    name,
+    category: data.category || 'Robes',
+    price,
+    stock,
+    variants: String(data.variants || '').trim() || 'S, M, L',
+    description: String(data.description || '').trim(),
+    active: data.active !== false,
+    updated_at: new Date().toISOString(),
+  }
+  store.products.unshift(product)
+  return product
+}
+
+export async function updateProduct(id, updates) {
+  const store = getStore()
+  const product = store.products.find((p) => p.id === Number(id))
+  if (!product) return null
+  if (updates.name !== undefined) product.name = String(updates.name).trim() || product.name
+  if (updates.sku !== undefined) product.sku = String(updates.sku).trim() || product.sku
+  if (updates.category !== undefined) product.category = updates.category
+  if (updates.price !== undefined) product.price = Math.max(0, Number(updates.price) || 0)
+  if (updates.stock !== undefined) product.stock = Math.max(0, Number(updates.stock) || 0)
+  if (updates.variants !== undefined) product.variants = String(updates.variants)
+  if (updates.description !== undefined) product.description = String(updates.description)
+  if (updates.active !== undefined) product.active = Boolean(updates.active)
+  product.updated_at = new Date().toISOString()
+  return product
+}
+
+export async function deleteProduct(id) {
+  const store = getStore()
+  store.products = store.products.filter((p) => p.id !== Number(id))
+}
+
+// --- Boutique Orders ---
+export async function getOrders() {
+  const store = getStore()
+  return store.orders
+    .slice()
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+}
+
+export async function createOrder(data) {
+  const store = getStore()
+  const customerName = String(data.customer_name || '').trim()
+  if (!customerName) throw new Error('Le nom de la cliente est requis')
+  const rawItems = Array.isArray(data.items) ? data.items : []
+  if (rawItems.length === 0) throw new Error('Ajoutez au moins un article à la commande')
+
+  const items = rawItems.map((item) => {
+    const catalogProduct = item.product_id ? store.products.find((p) => p.id === Number(item.product_id)) : null
+    const qty = Math.max(1, Number(item.qty) || 1)
+    const unitPrice = item.unit_price !== undefined ? Math.max(0, Number(item.unit_price) || 0) : (catalogProduct?.price || 0)
+    if (catalogProduct) {
+      catalogProduct.stock = Math.max(0, (Number(catalogProduct.stock) || 0) - qty)
+      catalogProduct.updated_at = new Date().toISOString()
+    }
+    return {
+      product_id: catalogProduct ? catalogProduct.id : null,
+      product_name: catalogProduct ? catalogProduct.name : String(item.product_name || 'Article boutique'),
+      variant: String(item.variant || '').trim() || 'Standard',
+      qty,
+      unit_price: unitPrice,
+    }
+  })
+
+  const total = items.reduce((sum, it) => sum + it.qty * it.unit_price, 0)
+  const id = store.nextOrderId++
+  const now = new Date().toISOString()
+  const order = {
+    id,
+    order_number: `CMD-2026-${100 + id}`,
+    lead_id: data.lead_id ? Number(data.lead_id) : null,
+    customer_name: customerName,
+    customer_phone: String(data.customer_phone || '').trim(),
+    channel: data.channel || 'whatsapp',
+    delivery_method: String(data.delivery_method || '').trim() || 'Showroom Plateau, Dakar',
+    status: data.status || 'en_preparation',
+    expected_date: data.expected_date || isoDaysOffset(2).slice(0, 10),
+    created_at: now,
+    notes: String(data.notes || '').trim(),
+    items,
+    total,
+  }
+  store.orders.unshift(order)
+  return order
+}
+
+export async function updateOrder(id, updates) {
+  const store = getStore()
+  const order = store.orders.find((o) => o.id === Number(id))
+  if (!order) return null
+  for (const key of ['status', 'delivery_method', 'expected_date', 'notes', 'customer_phone']) {
+    if (updates[key] !== undefined) order[key] = updates[key]
+  }
+  return order
+}
+
+export async function deleteOrder(id) {
+  const store = getStore()
+  store.orders = store.orders.filter((o) => o.id !== Number(id))
+}
+
+// --- Settings, Integrations & Support ---
+export async function getSettings() {
+  return { ...getStore().settings }
+}
+
+export async function updateSettings(updates) {
+  const store = getStore()
+  for (const key of ['boutique_name', 'boutique_subtitle', 'currency', 'default_owner', 'email_signature']) {
+    if (updates[key] !== undefined) store.settings[key] = String(updates[key]).trim() || store.settings[key]
+  }
+  if (updates.followup_alert_days !== undefined) {
+    store.settings.followup_alert_days = Math.max(1, Math.min(60, Number(updates.followup_alert_days) || 7))
+  }
+  if (updates.whatsapp_autoreply !== undefined) store.settings.whatsapp_autoreply = Boolean(updates.whatsapp_autoreply)
+  if (updates.inbox_sound !== undefined) store.settings.inbox_sound = Boolean(updates.inbox_sound)
+  return { ...store.settings }
+}
+
+export async function getIntegrations() {
+  return getStore().integrations.map((item) => ({ ...item }))
+}
+
+export async function updateIntegration(id, updates) {
+  const store = getStore()
+  const item = store.integrations.find((i) => i.id === id)
+  if (!item) return null
+  if (updates.connected !== undefined) item.connected = Boolean(updates.connected)
+  item.last_sync = new Date().toISOString()
+  return { ...item }
+}
+
+export async function triggerIntegrationSync(id) {
+  const store = getStore()
+  const item = store.integrations.find((i) => i.id === id)
+  if (!item) return null
+  item.connected = true
+  item.events_count = (Number(item.events_count) || 0) + 1
+  item.last_sync = new Date().toISOString()
+  return { ...item }
+}
+
+export async function getSupportTickets() {
+  return getStore().supportTickets
+    .slice()
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+}
+
+export async function createSupportTicket(data) {
+  const store = getStore()
+  const subject = String(data.subject || '').trim()
+  if (!subject) throw new Error('Le sujet du ticket est requis')
+  const ticket = {
+    id: store.nextTicketId++,
+    subject,
+    category: data.category || 'Boutique',
+    priority: data.priority || 'normale',
+    status: 'ouvert',
+    author: String(data.author || 'MARYLINE').trim() || 'MARYLINE',
+    created_at: new Date().toISOString(),
+    description: String(data.description || '').trim(),
+  }
+  store.supportTickets.unshift(ticket)
+  return ticket
+}
+
+export async function updateSupportTicket(id, updates) {
+  const store = getStore()
+  const ticket = store.supportTickets.find((t) => t.id === Number(id))
+  if (!ticket) return null
+  if (updates.status !== undefined) ticket.status = updates.status
+  if (updates.priority !== undefined) ticket.priority = updates.priority
+  return ticket
+}
+
+// --- Workers / Team Directory ---
+const WORKER_GRADIENTS = [
+  'linear-gradient(135deg, #EEF2FF 0%, #E0E7FF 100%)',
+  'linear-gradient(135deg, #DCFCE7 0%, #BBF7D0 100%)',
+  'linear-gradient(135deg, #FCE7F3 0%, #FBCFE8 100%)',
+  'linear-gradient(135deg, #FEF3C7 0%, #FDE68A 100%)',
+  'linear-gradient(135deg, #E0F2FE 0%, #BAE6FD 100%)',
+]
+
+export async function getWorkers() {
+  const store = getStore()
+  return store.workers.map((worker) => ({
+    ...worker,
+    specialties: Array.isArray(worker.specialties) ? [...worker.specialties] : [],
+  }))
+}
+
+export async function createWorker(data) {
+  const store = getStore()
+  const firstName = String(data.firstName || '').trim()
+  const lastName = String(data.lastName || '').trim()
+  const fullName = String(data.name || `${firstName} ${lastName}`.trim()).trim()
+  if (!firstName && !fullName) {
+    throw new Error('Le prénom du collaborateur est requis')
+  }
+  const resolvedFirstName = firstName || fullName.split(/\s+/)[0]
+  const resolvedLastName = lastName || fullName.split(/\s+/).slice(1).join(' ')
+  const slugBase = resolvedFirstName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || `agent-${store.nextWorkerId}`
+  let id = slugBase
+  let suffix = 2
+  while (store.workers.some((w) => w.id === id)) {
+    id = `${slugBase}-${suffix++}`
+  }
+
+  const space = data.space === 'proprietaire' ? 'proprietaire' : 'commercial'
+  const specialties = Array.isArray(data.specialties)
+    ? data.specialties.map((s) => String(s).trim()).filter(Boolean)
+    : String(data.specialties || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+
+  const worker = {
+    id,
+    firstName: resolvedFirstName,
+    lastName: resolvedLastName,
+    name: fullName || `${resolvedFirstName} ${resolvedLastName}`.trim(),
+    shortName: resolvedFirstName,
+    role: String(data.role || '').trim() || (space === 'proprietaire' ? 'Propriétaire' : 'Agent commercial'),
+    space,
+    spaceLabel: space === 'proprietaire' ? 'Espace Propriétaire' : 'Espace Commercial',
+    title: String(data.title || '').trim() || 'Suivi commercial & relation client',
+    email: String(data.email || '').trim() || `${slugBase}@maryline.boutique`,
+    phone: String(data.phone || '').trim() || '+221 77 000 00 00',
+    location: String(data.location || '').trim() || 'Showroom Dakar Plateau',
+    workHours: String(data.workHours || '').trim() || '09:00 – 18:30',
+    monthlyTargetCfa: Math.max(0, Number(data.monthlyTargetCfa) || 700000),
+    bio: String(data.bio || '').trim() || 'Collaborateur commercial rattaché à la maison MARYLINE.',
+    specialties: specialties.length > 0 ? specialties : ['Suivi clients', 'Relances WhatsApp'],
+    assignedLeadNames: [],
+    avatarColor: space === 'proprietaire' ? '#4F46E5' : '#059669',
+    gradient: WORKER_GRADIENTS[(store.nextWorkerId++) % WORKER_GRADIENTS.length],
+    badge: space === 'proprietaire' ? 'Propriétaire & Direction' : 'Agent Commercial',
+    active: true,
+  }
+
+  store.workers.push(worker)
+  return worker
+}
+
+export async function updateWorker(id, updates) {
+  const store = getStore()
+  const worker = store.workers.find((w) => w.id === String(id))
+  if (!worker) return null
+
+  if (updates.firstName !== undefined) {
+    const clean = String(updates.firstName).trim()
+    if (clean) {
+      worker.firstName = clean
+      worker.shortName = clean
+    }
+  }
+  if (updates.lastName !== undefined) {
+    worker.lastName = String(updates.lastName).trim()
+  }
+  if (updates.firstName !== undefined || updates.lastName !== undefined) {
+    worker.name = `${worker.firstName} ${worker.lastName}`.trim()
+  } else if (updates.name !== undefined && String(updates.name).trim()) {
+    worker.name = String(updates.name).trim()
+  }
+  if (updates.role !== undefined && String(updates.role).trim()) worker.role = String(updates.role).trim()
+  if (updates.space !== undefined) {
+    worker.space = updates.space === 'proprietaire' ? 'proprietaire' : 'commercial'
+    worker.spaceLabel = worker.space === 'proprietaire' ? 'Espace Propriétaire' : 'Espace Commercial'
+    worker.badge = worker.space === 'proprietaire' ? 'Propriétaire & Direction' : 'Agent Commercial'
+  }
+  if (updates.title !== undefined) worker.title = String(updates.title).trim() || worker.title
+  if (updates.email !== undefined) worker.email = String(updates.email).trim() || worker.email
+  if (updates.phone !== undefined) worker.phone = String(updates.phone).trim() || worker.phone
+  if (updates.location !== undefined) worker.location = String(updates.location).trim() || worker.location
+  if (updates.workHours !== undefined) worker.workHours = String(updates.workHours).trim() || worker.workHours
+  if (updates.monthlyTargetCfa !== undefined) {
+    worker.monthlyTargetCfa = Math.max(0, Number(updates.monthlyTargetCfa) || 0)
+  }
+  if (updates.bio !== undefined) worker.bio = String(updates.bio).trim()
+  if (updates.specialties !== undefined) {
+    worker.specialties = Array.isArray(updates.specialties)
+      ? updates.specialties.map((s) => String(s).trim()).filter(Boolean)
+      : String(updates.specialties || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+  }
+
+  return { ...worker }
+}
+
+// --- Internal Team Chat & In-Site Notifications ---
+export async function getTeamChatSnapshot(memberId = 'maryline') {
+  const store = getStore()
+  const cleanMember = String(memberId || 'maryline').trim().toLowerCase()
+  const members = await getWorkers()
+
+  const visibleMessages = store.teamMessages
+    .filter((msg) => msg.channelId === TEAM_GENERAL_CHANNEL_ID || isDirectChannelForMember(msg.channelId, cleanMember))
+    .slice()
+    .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
+
+  const memberNotifications = store.teamNotifications
+    .filter((n) => String(n.recipientId || '').toLowerCase() === cleanMember)
+    .slice()
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+
+  const unreadState = computeTeamUnreadState(store.teamNotifications, cleanMember)
+
+  return {
+    activeMemberId: cleanMember,
+    members,
+    messages: visibleMessages,
+    notifications: memberNotifications,
+    unreadState,
+  }
+}
+
+export async function sendTeamChatMessage({ senderId, channelId, recipientId, text, type = 'text', audioUrl = null, duration = 0 }) {
+  const store = getStore()
+  const cleanSenderId = String(senderId || '').trim().toLowerCase()
+  const cleanText = String(text || '').trim()
+  if (!cleanText && !audioUrl) throw new Error('Le message ne peut pas être vide')
+
+  const sender = store.workers.find((w) => w.id === cleanSenderId)
+  if (!sender) throw new Error('Expéditeur introuvable dans l’équipe')
+
+  let resolvedChannelId = TEAM_GENERAL_CHANNEL_ID
+  let resolvedRecipientId = null
+
+  if (channelId && channelId !== TEAM_GENERAL_CHANNEL_ID) {
+    const cleanRecipientId = String(recipientId || '').trim().toLowerCase()
+    const targetId = cleanRecipientId || (isDirectChannelForMember(channelId, cleanSenderId)
+      ? channelId.slice(3).split('::').find((id) => id !== cleanSenderId)
+      : '')
+    if (!targetId) throw new Error('Destinataire requis pour un message direct')
+    const recipient = store.workers.find((w) => w.id === targetId)
+    if (!recipient) throw new Error('Agent commercial destinataire introuvable')
+    resolvedRecipientId = recipient.id
+    resolvedChannelId = getDirectChannelId(sender.id, recipient.id)
+  } else if (recipientId && String(recipientId).trim().toLowerCase() !== 'all') {
+    const recipient = store.workers.find((w) => w.id === String(recipientId).trim().toLowerCase())
+    if (!recipient) throw new Error('Agent commercial destinataire introuvable')
+    resolvedRecipientId = recipient.id
+    resolvedChannelId = getDirectChannelId(sender.id, recipient.id)
+  }
+
+  const now = new Date().toISOString()
+  const resolvedText = cleanText || (type === 'audio' ? '🎤 Message vocal' : '')
+  const message = {
+    id: store.nextTeamMessageId++,
+    channelId: resolvedChannelId,
+    senderId: sender.id,
+    senderName: sender.name,
+    senderShortName: sender.shortName || sender.firstName || sender.name,
+    senderRole: sender.role,
+    senderGradient: sender.gradient,
+    recipientId: resolvedRecipientId,
+    type: type === 'audio' ? 'audio' : 'text',
+    audioUrl: type === 'audio' ? (audioUrl || generateVoiceWavDataUri(duration || 4, 180)) : null,
+    duration: Math.max(1, Number(duration) || 4),
+    text: resolvedText,
+    createdAt: now,
+  }
+  store.teamMessages.push(message)
+
+  const targetIds = buildTeamNotificationTargetIds({
+    channelId: resolvedChannelId,
+    senderId: sender.id,
+    recipientId: resolvedRecipientId,
+    members: store.workers,
+  })
+
+  const preview = cleanText.length > 90 ? `${cleanText.slice(0, 87)}...` : cleanText
+  const createdNotifications = targetIds.map((targetId) => {
+    const notif = {
+      id: store.nextTeamNotificationId++,
+      messageId: message.id,
+      channelId: resolvedChannelId,
+      senderId: sender.id,
+      senderName: sender.name,
+      recipientId: targetId,
+      title: resolvedChannelId === TEAM_GENERAL_CHANNEL_ID
+        ? `Canal général · ${sender.name}`
+        : `Message direct · ${sender.name}`,
+      preview,
+      createdAt: now,
+      read: false,
+    }
+    store.teamNotifications.unshift(notif)
+    return notif
+  })
+
+  emitTeamChatEvent('message:created', {
+    message,
+    notifications: createdNotifications,
+  })
+
+  return {
+    message,
+    notifications: createdNotifications,
+  }
+}
+
+export async function markTeamChannelRead({ memberId, channelId, notificationId, markAllRead = false }) {
+  const store = getStore()
+  const cleanMember = String(memberId || '').trim().toLowerCase()
+  if (!cleanMember) throw new Error('Identifiant du collaborateur requis')
+
+  let updatedCount = 0
+  for (const notif of store.teamNotifications) {
+    if (String(notif.recipientId || '').toLowerCase() !== cleanMember || notif.read) continue
+    if (markAllRead) {
+      notif.read = true
+      updatedCount++
+    } else if (notificationId !== undefined && Number(notif.id) === Number(notificationId)) {
+      notif.read = true
+      updatedCount++
+    } else if (channelId && notif.channelId === channelId) {
+      notif.read = true
+      updatedCount++
+    }
+  }
+
+  const unreadState = computeTeamUnreadState(store.teamNotifications, cleanMember)
+  if (updatedCount > 0) {
+    emitTeamChatEvent('notifications:read', {
+      memberId: cleanMember,
+      channelId: channelId || null,
+      notificationId: notificationId || null,
+      markAllRead: Boolean(markAllRead),
+      unreadState,
+    })
+  }
+
+  return unreadState
 }

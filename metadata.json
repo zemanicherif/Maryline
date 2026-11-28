@@ -1,0 +1,8 @@
+{
+  "name": "MARYLINE · CRM Commercial",
+  "description": "CRM commercial avec assistant IA Gemini pour le suivi des prospects, commandes et équipe commerciale.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

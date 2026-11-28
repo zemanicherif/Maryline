@@ -1,73 +1,37 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/router'
 import CrmShell from '../components/CrmShell'
+import {
+  DownloadIcon,
+  KanbanIcon,
+  PlusIcon,
+  SearchIcon,
+  SlidersIcon,
+  TableIcon,
+  TrendIcon,
+  WhatsappIcon,
+} from '../components/Icons'
+import { LeadDetailDrawer, LeadEditorModal } from '../components/LeadModal'
+import WhatsappFollowUpModal from '../components/WhatsappFollowUpModal'
+import {
+  SOURCES,
+  STAGE_PROBABILITIES,
+  STAGES,
+  computeTabCounts,
+  computeTableTotals,
+  daysSince,
+  filterLeads,
+  formatCfa,
+  formatRelativeActivity,
+  formatShortDate,
+  getAvatarGradient,
+  getInitials,
+  getSourceMeta,
+  getStageMeta,
+  groupForecastLeads,
+} from '../lib/crm-metrics'
 
-const stages = [
-  { value: 'nouveau', label: 'Nouveau', tone: 'blue' },
-  { value: 'a_contacter', label: 'À contacter', tone: 'violet' },
-  { value: 'discussion', label: 'Échange en cours', tone: 'amber' },
-  { value: 'commande_a_confirmer', label: 'Commande à confirmer', tone: 'orange' },
-  { value: 'commande_en_attente', label: 'Commande en attente', tone: 'pink' },
-  { value: 'gagne', label: 'Gagné', tone: 'green' },
-  { value: 'perdu', label: 'Perdu', tone: 'gray' }
-]
-
-const stageProbabilities = {
-  nouveau: 10,
-  a_contacter: 20,
-  discussion: 40,
-  commande_a_confirmer: 60,
-  commande_en_attente: 80,
-  gagne: 100,
-  perdu: 0
-}
-
-const sources = [
-  { value: 'whatsapp', label: 'WhatsApp' },
-  { value: 'facebook_ads', label: 'Publicité Facebook' },
-  { value: 'instagram_reels', label: 'Reels Instagram' },
-  { value: 'tiktok_reels', label: 'Reels TikTok' },
-  { value: 'boutique', label: 'Boutique' }
-]
-
-const emptyLead = {
-  nom: '',
-  telephone: '',
-  email: '',
-  source: 'whatsapp',
-  statut: 'nouveau',
-  montant_potentiel: '',
-  probabilite: 10,
-  date_cloture_prevue: '',
-  prochaine_action: '',
-  produit: '',
-  variante: '',
-  ville: '',
-  pays: '',
-  responsable: 'Moi',
-  prochaine_relance: '',
-  notes: '',
-  raison_perte: ''
-}
-
-function formatCfa(value) {
-  return `${Number(value || 0).toLocaleString('fr-FR')} CFA`
-}
-
-function formatDate(value) {
-  if (!value) return '—'
-  const date = new Date(value.includes('T') ? value : `${value.replace(' ', 'T')}Z`)
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })
-}
-
-function daysSince(value) {
-  if (!value) return null
-  const date = new Date(value.includes('T') ? value : `${value.replace(' ', 'T')}Z`)
-  if (Number.isNaN(date.getTime())) return null
-  return Math.max(0, Math.floor((Date.now() - date.getTime()) / 86400000))
-}
-
-const tableColumns = [
+const TABLE_COLUMNS = [
   { key: 'client', label: 'Client' },
   { key: 'stage', label: 'Étape' },
   { key: 'value', label: 'Montant' },
@@ -77,44 +41,42 @@ const tableColumns = [
   { key: 'nextStep', label: 'Prochaine action' },
   { key: 'source', label: 'Source' },
   { key: 'owner', label: 'Responsable' },
-  { key: 'activity', label: 'Dernière activité' }
+  { key: 'activity', label: 'Dernière activité' },
 ]
 
-export default function LeadsPage() {
+export default function LeadsWorkspacePage() {
   const router = useRouter()
   const [leads, setLeads] = useState([])
   const [stats, setStats] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const [tab, setTab] = useState('ouverts')
+  const [layout, setLayout] = useState('table')
   const [search, setSearch] = useState('')
   const [sourceFilter, setSourceFilter] = useState('all')
   const [stageFilter, setStageFilter] = useState('all')
-  const [tab, setTab] = useState('ouverts')
-  const [layout, setLayout] = useState('table')
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [editingLead, setEditingLead] = useState(null)
-  const [form, setForm] = useState(emptyLead)
-  const [saving, setSaving] = useState(false)
-  const [notice, setNotice] = useState('')
   const [selectedIds, setSelectedIds] = useState([])
   const [showViewMenu, setShowViewMenu] = useState(false)
-  const [visibleColumns, setVisibleColumns] = useState(tableColumns.map((column) => column.key))
+  const [visibleColumns, setVisibleColumns] = useState(TABLE_COLUMNS.map((c) => c.key))
+
+  const [drawerLead, setDrawerLead] = useState(null)
+  const [whatsappLead, setWhatsappLead] = useState(null)
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editingLead, setEditingLead] = useState(null)
 
   async function loadData() {
-    setLoading(true)
     setError('')
     try {
-      const [leadsResponse, statsResponse] = await Promise.all([
-        fetch('/api/leads'),
-        fetch('/api/stats')
-      ])
-      if (!leadsResponse.ok || !statsResponse.ok) throw new Error('Impossible de charger les prospects.')
-      const leadsData = await leadsResponse.json()
-      const statsData = await statsResponse.json()
+      const [leadsRes, statsRes] = await Promise.all([fetch('/api/leads'), fetch('/api/stats')])
+      if (!leadsRes.ok || !statsRes.ok) throw new Error('Impossible de charger les prospects.')
+      const leadsData = await leadsRes.json()
+      const statsData = await statsRes.json()
       setLeads(leadsData.leads || [])
       setStats(statsData)
-    } catch (loadError) {
-      setError(loadError.message)
+    } catch (err) {
+      setError(err.message)
     } finally {
       setLoading(false)
     }
@@ -129,362 +91,751 @@ export default function LeadsPage() {
     if (router.query.view === 'relances') setTab('relances')
     else if (router.query.view === 'gagne') setTab('gagne')
     else if (router.query.view === 'tous') setTab('tous')
-    else setTab('ouverts')
-  }, [router.isReady, router.query.view])
+    else if (router.query.view === 'perdu') setTab('perdu')
 
-  const tabs = [
-    { key: 'ouverts', label: 'Ouverts', count: stats?.ouverts ?? 0 },
-    { key: 'moi', label: 'Mes leads', count: leads.filter((lead) => ['MARYLINE', 'Moi'].includes(lead.responsable) && !['gagne', 'perdu'].includes(lead.statut)).length },
-    { key: 'gagne', label: 'Gagnés', count: stats?.gagne ?? 0 },
-    { key: 'perdu', label: 'Perdus', count: stats?.perdu ?? 0 },
-    { key: 'tous', label: 'Tous', count: stats?.total ?? 0 }
-  ]
+    if (router.query.layout === 'kanban' || router.query.layout === 'forecast') {
+      setLayout(router.query.layout)
+    }
+    if (typeof router.query.source === 'string') {
+      setSourceFilter(router.query.source)
+    }
+    if (typeof router.query.search === 'string') {
+      setSearch(router.query.search)
+    }
+    if (router.query.new === '1') {
+      setEditingLead(null)
+      setEditorOpen(true)
+    }
+    if (router.query.lead && leads.length > 0) {
+      const target = leads.find((l) => String(l.id) === String(router.query.lead))
+      if (target) setDrawerLead(target)
+    }
+  }, [router.isReady, router.query, leads.length])
 
-  const visibleLeads = useMemo(() => {
-    const term = search.trim().toLocaleLowerCase('fr')
-    return leads.filter((lead) => {
-      if (tab === 'ouverts' && ['gagne', 'perdu'].includes(lead.statut)) return false
-      if (tab === 'moi' && (!['MARYLINE', 'Moi'].includes(lead.responsable) || ['gagne', 'perdu'].includes(lead.statut))) return false
-      if (tab === 'gagne' && lead.statut !== 'gagne') return false
-      if (tab === 'perdu' && lead.statut !== 'perdu') return false
-      if (tab === 'relances' && (['gagne', 'perdu'].includes(lead.statut) || (daysSince(lead.dernier_contact || lead.date_creation) ?? 0) < 7)) return false
-      if (sourceFilter !== 'all' && lead.source !== sourceFilter) return false
-      if (stageFilter !== 'all' && lead.statut !== stageFilter) return false
-      if (term && ![lead.nom, lead.telephone, lead.email, lead.produit, lead.pays].some((value) => value?.toLocaleLowerCase('fr').includes(term))) return false
-      return true
-    })
-  }, [leads, search, sourceFilter, stageFilter, tab])
+  const tabCounts = useMemo(() => computeTabCounts(leads), [leads])
+  const visibleLeads = useMemo(
+    () => filterLeads(leads, { tab, sourceFilter, stageFilter, search }),
+    [leads, tab, sourceFilter, stageFilter, search]
+  )
+  const tableTotals = useMemo(() => computeTableTotals(visibleLeads), [visibleLeads])
+  const forecastGroups = useMemo(() => groupForecastLeads(visibleLeads), [visibleLeads])
+  const columns = TABLE_COLUMNS.filter((col) => visibleColumns.includes(col.key))
 
-  function openCreate() {
-    setEditingLead(null)
-    setForm({ ...emptyLead })
-    setError('')
-    setDialogOpen(true)
+  function showToast(msg) {
+    setNotice(msg)
+    window.setTimeout(() => setNotice(''), 3200)
   }
 
-  function openEdit(lead) {
-    setEditingLead(lead)
-    setForm({
-      ...emptyLead,
-      ...lead,
-      montant_potentiel: lead.montant_potentiel ?? '',
-      probabilite: lead.probabilite ?? stageProbabilities[lead.statut] ?? 10,
-      date_cloture_prevue: lead.date_cloture_prevue ? lead.date_cloture_prevue.slice(0, 10) : '',
-      prochaine_relance: lead.prochaine_relance ? lead.prochaine_relance.slice(0, 10) : ''
-    })
-    setError('')
-    setDialogOpen(true)
-  }
-
-  async function saveLead(event) {
-    event.preventDefault()
-    setSaving(true)
-    setError('')
+  async function handleQuickUpdate(id, updates) {
     try {
-      const response = await fetch(editingLead ? `/api/leads/${editingLead.id}` : '/api/leads', {
-        method: editingLead ? 'PUT' : 'POST',
+      const res = await fetch(`/api/leads/${id}`, {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, montant_potentiel: Number(form.montant_potentiel) || 0 })
+        body: JSON.stringify(updates),
       })
-      const result = await response.json()
-      if (!response.ok) throw new Error(result.error || 'La sauvegarde a échoué.')
-      setDialogOpen(false)
-      setNotice(editingLead ? 'Prospect mis à jour.' : 'Prospect ajouté.')
+      if (!res.ok) throw new Error('Mise à jour impossible.')
       await loadData()
-      window.setTimeout(() => setNotice(''), 3500)
-    } catch (saveError) {
-      setError(saveError.message)
-    } finally {
-      setSaving(false)
+      const refreshed = await fetch(`/api/leads/${id}`)
+      if (refreshed.ok && drawerLead?.id === id) {
+        setDrawerLead(await refreshed.json())
+      }
+      showToast('Prospect mis à jour.')
+    } catch (err) {
+      setError(err.message)
     }
   }
 
-  async function deleteLead(lead) {
+  async function handleBulkStage(newStage) {
+    if (selectedIds.length === 0) return
+    await Promise.all(
+      selectedIds.map((id) =>
+        fetch(`/api/leads/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ statut: newStage }),
+        })
+      )
+    )
+    setSelectedIds([])
+    await loadData()
+    showToast(`${selectedIds.length} prospect(s) mis à jour.`)
+  }
+
+  async function handleDelete(lead) {
     if (lead.demo) return
-    if (!window.confirm(`Supprimer le prospect ${lead.nom || lead.telephone} ?`)) return
-    try {
-      const response = await fetch(`/api/leads/${lead.id}`, { method: 'DELETE' })
-      if (!response.ok) throw new Error('La suppression a échoué.')
-      setNotice('Prospect supprimé.')
+    const res = await fetch(`/api/leads/${lead.id}`, { method: 'DELETE' })
+    if (res.ok) {
+      setDrawerLead(null)
       await loadData()
-      window.setTimeout(() => setNotice(''), 3500)
-    } catch (deleteError) {
-      setError(deleteError.message)
+      showToast('Prospect supprimé.')
     }
   }
 
-  function exportLeads() {
-    const csvValue = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`
+  function exportCsv(list = visibleLeads) {
+    const csvValue = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
     const headings = ['Client', 'Téléphone', 'E-mail', 'Étape', 'Montant CFA', 'Probabilité', 'Commande prévue', 'Article', 'Variante', 'Prochaine action', 'Source', 'Responsable', 'Dernière activité']
-    const rows = visibleLeads.map((lead) => [
-      lead.nom, lead.telephone, lead.email, stages.find((stage) => stage.value === lead.statut)?.label,
-      lead.montant_potentiel, lead.probabilite, lead.date_cloture_prevue, lead.produit,
-      lead.variante, lead.prochaine_action, sources.find((source) => source.value === lead.source)?.label,
-      lead.responsable, lead.dernier_contact
+    const rows = list.map((l) => [
+      l.nom,
+      l.telephone,
+      l.email,
+      getStageMeta(l.statut).label,
+      l.montant_potentiel,
+      l.probabilite,
+      l.date_cloture_prevue,
+      l.produit,
+      l.variante,
+      l.prochaine_action,
+      getSourceMeta(l.source).label,
+      l.responsable,
+      l.dernier_contact,
     ])
     const csv = `\uFEFF${[headings, ...rows].map((row) => row.map(csvValue).join(';')).join('\r\n')}`
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = 'prospects-maryline.csv'
-    anchor.click()
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'prospects-maryline.csv'
+    a.click()
     URL.revokeObjectURL(url)
   }
 
-  function toggleSelection(id) {
-    setSelectedIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id])
+  const allVisibleSelected = visibleLeads.length > 0 && visibleLeads.every((l) => selectedIds.includes(l.id))
+  const toggleAllVisible = () => {
+    const ids = visibleLeads.map((l) => l.id)
+    setSelectedIds((cur) =>
+      ids.every((id) => cur.includes(id)) ? cur.filter((id) => !ids.includes(id)) : [...new Set([...cur, ...ids])]
+    )
   }
 
-  function toggleAllVisible() {
-    const ids = visibleLeads.map((lead) => lead.id)
-    setSelectedIds((current) => ids.every((id) => current.includes(id))
-      ? current.filter((id) => !ids.includes(id))
-      : [...new Set([...current, ...ids])])
-  }
-
-  const allVisibleSelected = visibleLeads.length > 0 && visibleLeads.every((lead) => selectedIds.includes(lead.id))
-  const weightedTotal = stats?.pondere ?? leads
-    .filter((lead) => !['gagne', 'perdu'].includes(lead.statut))
-    .reduce((total, lead) => total + Number(lead.montant_potentiel || 0) * (Number(lead.probabilite ?? stageProbabilities[lead.statut]) / 100), 0)
-  const forecastGroups = useMemo(() => {
-    const groups = new Map()
-    visibleLeads
-      .filter((lead) => !['gagne', 'perdu'].includes(lead.statut))
-      .forEach((lead) => {
-        const key = lead.date_cloture_prevue
-          ? lead.date_cloture_prevue.slice(0, 7)
-          : 'sans-date'
-        if (!groups.has(key)) groups.set(key, [])
-        groups.get(key).push(lead)
-      })
-    return [...groups.entries()].sort(([first], [second]) => first.localeCompare(second))
-  }, [visibleLeads])
-  const columns = tableColumns.filter((column) => visibleColumns.includes(column.key))
+  const tabs = [
+    { key: 'ouverts', label: 'Ouverts', count: tabCounts.ouverts },
+    { key: 'moi', label: 'Mes leads', count: tabCounts.moi },
+    { key: 'gagne', label: 'Gagnés', count: tabCounts.gagne },
+    { key: 'perdu', label: 'Perdus', count: tabCounts.perdu },
+    { key: 'relances', label: 'Relances', count: tabCounts.relances },
+    { key: 'tous', label: 'Tous', count: tabCounts.tous },
+  ]
 
   return (
     <CrmShell
-      active={tab === 'relances' ? 'relances' : tab === 'gagne' && router.query.view === 'gagne' ? 'customers' : 'leads'}
-      leadCount={stats?.total ?? 0}
+      active="leads"
+      breadcrumb="Prospects"
+      leadCount={stats?.total ?? leads.length}
+      overdueCount={stats?.alerte ?? 0}
+      workspaceCounts={stats?.workspaceCounts}
+      leads={leads}
+      onNewLead={() => {
+        setEditingLead(null)
+        setEditorOpen(true)
+      }}
+      onSelectLead={(lead) => setDrawerLead(lead)}
     >
-      <div className="crm-page">
-        <div className="crm-page-heading">
-          <div>
-            <div className="crm-eyebrow">SUIVI COMMERCIAL</div>
-            <h1>Prospects</h1>
-          </div>
+      {/* Sub-header Tabs & View Controls (Exact Accordee /leads Toolbar) */}
+      <div className="px-4 md:px-6 min-h-[48px] py-2 liquid-glass-bar flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 overflow-x-auto" role="tablist" aria-label="Filtrer les prospects">
+          {tabs.map((item) => {
+            const activeTab = tab === item.key
+            return (
+              <button
+                key={item.key}
+                type="button"
+                role="tab"
+                aria-selected={activeTab}
+                onClick={() => setTab(item.key)}
+                className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 accordee-transition ${
+                  activeTab ? 'liquid-glass-nav-active text-slate-950' : 'text-slate-700 hover:text-slate-950 hover:bg-white/45'
+                }`}
+              >
+                <span>{item.label}</span>
+                <span className="font-mono-num text-[11.5px] text-slate-500">{item.count}</span>
+              </button>
+            )
+          })}
         </div>
 
-        <section className="crm-panel crm-leads-panel crm-view-panel">
-          <div className="crm-tabs-row">
-            <div className="crm-tabs" role="tablist" aria-label="Filtrer les prospects">
-              {tabs.map((item) => (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === item.key}
-                  key={item.key}
-                  className={`crm-tab${tab === item.key ? ' is-selected' : ''}`}
-                  onClick={() => setTab(item.key)}
-                >
-                  {item.label}<span className="crm-tab-count">{item.count}</span>
-                </button>
-              ))}
-            </div>
-            <div className="crm-view-actions">
-              <div className="crm-layout-switch" role="group" aria-label="Disposition">
-                <button type="button" className={layout === 'table' ? 'is-selected' : ''} onClick={() => setLayout('table')} aria-label="Vue tableau" title="Tableau">▤</button>
-                <button type="button" className={layout === 'kanban' ? 'is-selected' : ''} onClick={() => setLayout('kanban')} aria-label="Vue pipeline" title="Kanban">▦</button>
-                <button type="button" className={layout === 'forecast' ? 'is-selected' : ''} onClick={() => setLayout('forecast')} aria-label="Vue prévisionnelle" title="Prévision">↗</button>
-              </div>
-              <div className="crm-view-menu-wrap">
-                <button type="button" className="crm-toolbar-button" aria-expanded={showViewMenu} onClick={() => setShowViewMenu((open) => !open)}>Modifier la vue</button>
-                {showViewMenu && (
-                  <div className="crm-view-menu">
-                    <strong>Colonnes visibles</strong>
-                    {tableColumns.map((column) => (
-                      <label key={column.key}>
-                        <input
-                          type="checkbox"
-                          checked={visibleColumns.includes(column.key)}
-                          onChange={() => setVisibleColumns((current) => current.includes(column.key)
-                            ? current.filter((key) => key !== column.key)
-                            : [...current, column.key])}
-                        />
-                        {column.label}
-                      </label>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <button type="button" className="crm-toolbar-button" onClick={exportLeads}>Exporter</button>
-              <button type="button" className="crm-primary-button crm-new-lead-button" onClick={openCreate}><span>＋</span> Nouveau prospect</button>
-            </div>
-          </div>
-        </section>
-
-        <section className="crm-metrics crm-metrics-four" aria-label="Résumé du pipeline">
-          <article className="crm-metric-card">
-            <div className="crm-metric-top"><span>Pipeline ouvert</span></div>
-            <strong className="crm-metric-value">{formatCfa(stats?.pipeline)}</strong>
-            <span className="crm-metric-detail">{stats?.ouverts ?? 0} prospects ouverts</span>
-          </article>
-          <article className="crm-metric-card">
-            <div className="crm-metric-top"><span>Pondéré</span></div>
-            <strong className="crm-metric-value">{formatCfa(weightedTotal)}</strong>
-            <span className="crm-metric-detail">Montant × probabilité</span>
-          </article>
-          <article className="crm-metric-card">
-            <div className="crm-metric-top"><span>Taux de signature</span></div>
-            <strong className="crm-metric-value">{Math.round(stats?.taux_conversion ?? 0)} %</strong>
-            <span className="crm-metric-detail">{stats?.gagnes_90_jours ?? 0} sur {stats?.fermes_90_jours ?? 0} clos sur 90 jours</span>
-          </article>
-          <article className="crm-metric-card">
-            <div className="crm-metric-top"><span>Délai avant signature</span></div>
-            <strong className="crm-metric-value">{stats?.jours_signature ?? 0} jours</strong>
-            <span className="crm-metric-detail">Moyenne des commandes gagnées</span>
-          </article>
-        </section>
-
-        <section className="crm-panel crm-leads-panel crm-table-panel">
-          <div className="crm-toolbar">
-            <label className="crm-search">
-              <span aria-hidden="true">⌕</span>
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher un nom, téléphone, article…" />
-            </label>
-            <select value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value)} aria-label="Filtrer par source">
-              <option value="all">Toutes les sources</option>
-              {sources.map((source) => <option key={source.value} value={source.value}>{source.label}</option>)}
-            </select>
-            <select value={stageFilter} onChange={(event) => setStageFilter(event.target.value)} aria-label="Filtrer par étape">
-              <option value="all">Toutes les étapes</option>
-              {stages.map((stage) => <option key={stage.value} value={stage.value}>{stage.label}</option>)}
-            </select>
-            <span className="crm-result-count">{selectedIds.length ? `${selectedIds.length} sélectionné${selectedIds.length > 1 ? 's' : ''}` : `${visibleLeads.length} résultats`}</span>
-          </div>
-
-          {stats?.alerte > 0 && tab !== 'relances' && (
-            <button type="button" className="crm-stale-banner" onClick={() => setTab('relances')}>
-              <span className="crm-stale-mark">!</span>
-              <span><strong>{stats.alerte} prospect{stats.alerte > 1 ? 's' : ''} sans nouvelles depuis 7 jours ou plus</strong><small>Ouvrir les relances à faire</small></span>
-              <span className="crm-banner-arrow">→</span>
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="inline-flex p-0.5 rounded-xl liquid-glass-pill" role="group" aria-label="Disposition">
+            <button
+              type="button"
+              onClick={() => setLayout('table')}
+              aria-pressed={layout === 'table'}
+              aria-label="Vue tableau"
+              title="Tableau"
+              className={`p-1.5 rounded-lg accordee-transition ${layout === 'table' ? 'liquid-glass-nav-active text-slate-950' : 'text-slate-600 hover:text-slate-950'}`}
+            >
+              <TableIcon className="w-3.5 h-3.5" />
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => setLayout('kanban')}
+              aria-pressed={layout === 'kanban'}
+              aria-label="Vue Kanban"
+              title="Kanban"
+              className={`p-1.5 rounded-lg accordee-transition ${layout === 'kanban' ? 'liquid-glass-nav-active text-slate-950' : 'text-slate-600 hover:text-slate-950'}`}
+            >
+              <KanbanIcon className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setLayout('forecast')}
+              aria-pressed={layout === 'forecast'}
+              aria-label="Vue prévision"
+              title="Prévision"
+              className={`p-1.5 rounded-lg accordee-transition ${layout === 'forecast' ? 'liquid-glass-nav-active text-slate-950' : 'text-slate-600 hover:text-slate-950'}`}
+            >
+              <TrendIcon className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
-          {error && !dialogOpen && <div className="crm-inline-error" role="alert">{error}</div>}
-          {notice && <div className="crm-toast" role="status">{notice}</div>}
-          {loading ? (
-            <div className="crm-empty-state">Chargement des prospects…</div>
-          ) : layout === 'table' ? <div className="crm-table-scroll">
-              <table className="crm-table">
-                <thead>
-                  <tr>
-                    <th className="crm-select-column"><input type="checkbox" aria-label="Sélectionner tous les prospects visibles" checked={allVisibleSelected} onChange={toggleAllVisible} /></th>
-                    <th className="crm-row-number-column">N°</th>
-                    {columns.map((column) => <th key={column.key}>{column.label}</th>)}
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleLeads.map((lead) => {
-                    const stage = stages.find((item) => item.value === lead.statut) || stages[0]
-                    const idleDays = daysSince(lead.dernier_contact || lead.date_creation)
-                    const probability = Number(lead.probabilite ?? stageProbabilities[lead.statut] ?? 0)
-                    return (
-                      <tr key={lead.id} onDoubleClick={() => openEdit(lead)}>
-                        <td className="crm-select-column"><input type="checkbox" aria-label={`Sélectionner ${lead.nom || 'ce prospect'}`} checked={selectedIds.includes(lead.id)} onChange={() => toggleSelection(lead.id)} /></td>
-                        <td className="crm-row-number-column">{String(visibleLeads.indexOf(lead) + 1).padStart(2, '0')}</td>
-                        {columns.map((column) => {
-                          if (column.key === 'client') return <td key={column.key}><button type="button" className="crm-person-cell" onClick={() => openEdit(lead)}><span className="crm-person-avatar">{(lead.nom || lead.telephone || '?').slice(0, 1).toUpperCase()}</span><span><strong>{lead.nom || 'Nom à compléter'}</strong>{lead.demo ? <em>Exemple fictif</em> : null}</span></button></td>
-                          if (column.key === 'stage') return <td key={column.key}><span className={`crm-stage-badge tone-${stage.tone}`}><i />{stage.label}</span></td>
-                          if (column.key === 'value') return <td key={column.key} className="crm-amount">{formatCfa(lead.montant_potentiel)}</td>
-                          if (column.key === 'probability') return <td key={column.key}><span className="crm-probability"><span><i style={{ width: `${probability}%` }} /></span>{probability} %</span></td>
-                          if (column.key === 'expectedClose') return <td key={column.key} className="crm-table-main">{formatDate(lead.date_cloture_prevue)}</td>
-                          if (column.key === 'contact') return <td key={column.key}><span className="crm-table-main">{lead.nom || '—'}</span><small className="crm-table-sub">{lead.telephone || lead.email || 'Contact à compléter'}{lead.pays ? ` · ${lead.pays}` : ''}</small></td>
-                          if (column.key === 'nextStep') return <td key={column.key}><span className="crm-table-main">{lead.prochaine_action || lead.produit || (lead.prochaine_relance ? `Relancer le ${formatDate(lead.prochaine_relance)}` : 'À planifier')}</span><small className="crm-table-sub">{lead.produit && lead.prochaine_action ? lead.produit : lead.variante || ''}</small></td>
-                          if (column.key === 'source') return <td key={column.key}><span className={`crm-source source-${lead.source}`}>{sources.find((item) => item.value === lead.source)?.label || lead.source}</span></td>
-                          if (column.key === 'owner') return <td key={column.key}><span className="crm-owner"><span className="crm-owner-dot">{(lead.responsable || '?').slice(0, 1)}</span>{lead.responsable || 'À attribuer'}</span></td>
-                          return <td key={column.key}><span className={idleDays >= 7 && !['gagne', 'perdu'].includes(lead.statut) ? 'crm-last-activity is-stale' : 'crm-last-activity'}>{idleDays >= 7 && !['gagne', 'perdu'].includes(lead.statut) ? `Sans nouvelles depuis ${idleDays} j` : formatDate(lead.dernier_contact || lead.date_creation)}</span></td>
-                        })}
-                        <td><div className="crm-row-actions"><button type="button" onClick={() => openEdit(lead)} aria-label="Modifier le prospect">···</button>{!lead.demo && <button type="button" onClick={() => deleteLead(lead)} aria-label="Supprimer le prospect">×</button>}</div></td>
-                      </tr>
-                    )
-                  })}
-                  {visibleLeads.length === 0 && <tr><td colSpan={columns.length + 3}><div className="crm-empty-state">{tab === 'relances' ? 'Aucune relance en retard. Bonne nouvelle !' : 'Aucun prospect pour ces filtres.'}</div></td></tr>}
-                </tbody>
-              </table>
-            </div> : layout === 'kanban' ? <div className="crm-kanban-scroll">
-              <div className="crm-kanban">
-                {stages.map((stage) => {
-                  const stageLeads = visibleLeads.filter((lead) => lead.statut === stage.value)
-                  return (
-                    <section className="crm-kanban-column" key={stage.value}>
-                      <header><span className={`crm-stage-badge tone-${stage.tone}`}><i />{stage.label}</span><span className="crm-kanban-count">{stageLeads.length}</span></header>
-                      {stageLeads.map((lead) => (
-                        <button type="button" className="crm-kanban-card" key={lead.id} onClick={() => openEdit(lead)}>
-                          <span className="crm-kanban-card-top"><strong>{lead.nom || 'Nom à compléter'}</strong>{lead.demo && <em>Exemple</em>}</span>
-                          <small>{lead.produit || lead.telephone || 'Demande à compléter'}</small>
-                          <span className="crm-kanban-card-bottom"><span>{sources.find((item) => item.value === lead.source)?.label || lead.source}</span><strong>{formatCfa(lead.montant_potentiel)}</strong></span>
-                        </button>
-                      ))}
-                    </section>
-                  )
-                })}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowViewMenu((prev) => !prev)}
+              aria-expanded={showViewMenu}
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg liquid-glass-pill text-[12px] font-medium text-slate-800 whitespace-nowrap shrink-0 accordee-transition"
+            >
+              <SlidersIcon className="w-3.5 h-3.5 text-slate-600" />
+              <span>Colonnes</span>
+            </button>
+            {showViewMenu && (
+              <div className="absolute right-0 mt-1.5 w-52 liquid-glass-modal rounded-xl p-3 z-30 space-y-1.5">
+                <div className="text-[11.5px] font-semibold text-slate-900 pb-1 border-b border-white/75">
+                  Colonnes visibles
+                </div>
+                {TABLE_COLUMNS.map((col) => (
+                  <label key={col.key} className="flex items-center gap-2 text-[12.5px] text-gray-700 py-0.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={visibleColumns.includes(col.key)}
+                      onChange={() =>
+                        setVisibleColumns((cur) =>
+                          cur.includes(col.key) ? cur.filter((k) => k !== col.key) : [...cur, col.key]
+                        )
+                      }
+                      className="rounded border-gray-300 accent-gray-900"
+                    />
+                    <span>{col.label}</span>
+                  </label>
+                ))}
               </div>
-            </div> : <div className="crm-forecast">
-              {forecastGroups.map(([period, periodLeads]) => {
-                const weighted = periodLeads.reduce((total, lead) => total + Number(lead.montant_potentiel || 0) * Number(lead.probabilite ?? stageProbabilities[lead.statut] ?? 0) / 100, 0)
-                const title = period === 'sans-date'
-                  ? 'Date prévue à définir'
-                  : new Date(`${period}-01T00:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })
-                return (
-                  <section key={period} className="crm-forecast-group">
-                    <div className="crm-forecast-heading"><div><strong>{title}</strong><span>{periodLeads.length} commande{periodLeads.length === 1 ? '' : 's'} potentielles</span></div><strong>{formatCfa(weighted)} pondéré</strong></div>
-                    {periodLeads.map((lead) => (
-                      <button type="button" className="crm-forecast-row" key={lead.id} onClick={() => openEdit(lead)}>
-                        <span className="crm-person-avatar">{(lead.nom || lead.telephone || '?').slice(0, 1).toUpperCase()}</span>
-                        <span className="crm-recent-name"><strong>{lead.nom || 'Nom à compléter'}</strong><small>{lead.produit || lead.telephone || 'Demande à compléter'}</small></span>
-                        <span className={`crm-stage-badge tone-${stages.find((stage) => stage.value === lead.statut)?.tone || 'blue'}`}><i />{stages.find((stage) => stage.value === lead.statut)?.label}</span>
-                        <strong>{formatCfa(lead.montant_potentiel * (lead.probabilite ?? stageProbabilities[lead.statut] ?? 0) / 100)}</strong>
-                      </button>
-                    ))}
-                  </section>
-                )
-              })}
-              {forecastGroups.length === 0 && <div className="crm-empty-state">Aucun prospect à prévoir pour cette vue.</div>}
-            </div>}
-        </section>
-        <p className="crm-demo-note">Les exemples sont fictifs et modifiables. Les données de démonstration sont identifiées et ne peuvent pas être supprimées.</p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => exportCsv(visibleLeads)}
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg liquid-glass-pill text-[12px] font-medium text-slate-800 whitespace-nowrap shrink-0 accordee-transition"
+          >
+            <DownloadIcon className="w-3.5 h-3.5 text-slate-600" />
+            <span>Exporter</span>
+          </button>
+        </div>
       </div>
 
-      {dialogOpen && (
-        <div className="crm-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setDialogOpen(false) }}>
-          <form className="crm-modal" onSubmit={saveLead}>
-            <div className="crm-modal-heading"><div><div className="crm-eyebrow">{editingLead ? 'FICHE PROSPECT' : 'NOUVELLE DEMANDE'}</div><h2>{editingLead ? 'Modifier le prospect' : 'Ajouter un prospect'}</h2></div><button type="button" className="crm-modal-close" onClick={() => setDialogOpen(false)} aria-label="Fermer">×</button></div>
-            {error && <div className="crm-inline-error" role="alert">{error}</div>}
-            <div className="crm-form-grid">
-              <label>Nom du client<input value={form.nom} onChange={(event) => setForm({ ...form, nom: event.target.value })} placeholder="Facultatif si inconnu" /></label>
-              <label>Téléphone / WhatsApp<input value={form.telephone} onChange={(event) => setForm({ ...form, telephone: event.target.value })} placeholder="+221…" /></label>
-              <label>E-mail<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="facultatif" /></label>
-              <label>Source<select value={form.source} onChange={(event) => setForm({ ...form, source: event.target.value })}>{sources.map((source) => <option key={source.value} value={source.value}>{source.label}</option>)}</select></label>
-              <label>Étape de vente<select value={form.statut} onChange={(event) => setForm({ ...form, statut: event.target.value, probabilite: stageProbabilities[event.target.value] })}>{stages.map((stage) => <option key={stage.value} value={stage.value}>{stage.label}</option>)}</select></label>
-              <label>Montant estimé (CFA)<input type="number" min="0" step="1" value={form.montant_potentiel} onChange={(event) => setForm({ ...form, montant_potentiel: event.target.value })} placeholder="0" /></label>
-              <label>Probabilité (%)<input type="number" min="0" max="100" step="5" value={form.probabilite} onChange={(event) => setForm({ ...form, probabilite: Number(event.target.value) })} /></label>
-              <label>Date prévue de commande<input type="date" value={form.date_cloture_prevue || ''} onChange={(event) => setForm({ ...form, date_cloture_prevue: event.target.value })} /></label>
-              <label>Article / catégorie<input value={form.produit} onChange={(event) => setForm({ ...form, produit: event.target.value })} placeholder="Ex. robe, sac…" /></label>
-              <label>Taille / couleur<input value={form.variante} onChange={(event) => setForm({ ...form, variante: event.target.value })} placeholder="Si connu" /></label>
-              <label>Prochaine action<input value={form.prochaine_action} onChange={(event) => setForm({ ...form, prochaine_action: event.target.value })} placeholder="Ex. confirmer la taille" /></label>
-              <label>Pays<input value={form.pays} onChange={(event) => setForm({ ...form, pays: event.target.value })} placeholder="Pays de livraison" /></label>
-              <label>Ville<input value={form.ville} onChange={(event) => setForm({ ...form, ville: event.target.value })} placeholder="Facultatif" /></label>
-              <label>Responsable<input value={form.responsable} onChange={(event) => setForm({ ...form, responsable: event.target.value })} placeholder="Nom de la personne" /></label>
-              <label>Prochaine relance<input type="date" value={form.prochaine_relance || ''} onChange={(event) => setForm({ ...form, prochaine_relance: event.target.value })} /></label>
-              {form.statut === 'perdu' && <label>Motif de perte<input value={form.raison_perte} onChange={(event) => setForm({ ...form, raison_perte: event.target.value })} placeholder="Ex. taille indisponible" /></label>}
-              <label className="crm-form-wide">Notes<textarea rows="3" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder="Préférences, demande ou prochaine étape…" /></label>
-            </div>
-            {!form.telephone.trim() && !form.email.trim() && <p className="crm-form-hint">Un numéro de téléphone ou une adresse e-mail est nécessaire pour enregistrer le prospect.</p>}
-            <div className="crm-modal-actions"><button type="button" className="crm-secondary-button" onClick={() => setDialogOpen(false)}>Annuler</button><button type="submit" className="crm-primary-button" disabled={saving || (!form.telephone.trim() && !form.email.trim())}>{saving ? 'Enregistrement…' : editingLead ? 'Enregistrer' : 'Créer le prospect'}</button></div>
-          </form>
+      {/* Attached 4-Column Pipeline Summary Strip (Liquid Glass) */}
+      <section aria-label="Résumé du pipeline" className="grid grid-cols-2 lg:grid-cols-4 border-b border-white/75 bg-white/20 backdrop-blur-lg">
+        <div className="px-5 py-3.5 border-b lg:border-b-0 border-r border-white/65">
+          <div className="text-[11.5px] font-medium text-slate-600">Pipeline ouvert</div>
+          <div className="mt-1 text-[20px] font-semibold font-mono-num tracking-tight text-slate-900">
+            {formatCfa(stats?.pipeline)}
+          </div>
+          <div className="mt-0.5 text-[11.5px] text-slate-500 tabular-nums">
+            {stats?.ouverts ?? 0} prospects ouverts
+          </div>
+        </div>
+        <div className="px-5 py-3.5 border-b lg:border-b-0 lg:border-r border-white/65">
+          <div className="text-[11.5px] font-medium text-slate-600">Pondéré</div>
+          <div className="mt-1 text-[20px] font-semibold font-mono-num tracking-tight text-slate-900">
+            {formatCfa(stats?.pondere)}
+          </div>
+          <div className="mt-0.5 text-[11.5px] text-slate-500">Montant × probabilité</div>
+        </div>
+        <div className="px-5 py-3.5 border-r border-white/65">
+          <div className="text-[11.5px] font-medium text-slate-600">Taux de signature</div>
+          <div className="mt-1 text-[20px] font-semibold font-mono-num tracking-tight text-slate-900">
+            {Math.round(stats?.taux_conversion ?? 0)}%
+          </div>
+          <div className="mt-0.5 text-[11.5px] text-slate-500 tabular-nums">
+            {stats?.gagnes_90_jours ?? 0} sur {stats?.fermes_90_jours ?? 0} clos sur 90 jours
+          </div>
+        </div>
+        <div className="px-5 py-3.5">
+          <div className="text-[11.5px] font-medium text-slate-600">Délai avant signature</div>
+          <div className="mt-1 text-[20px] font-semibold font-mono-num tracking-tight text-slate-900">
+            {stats?.jours_signature ?? 0} jours
+          </div>
+          <div className="mt-0.5 text-[11.5px] text-slate-500">Moyenne des commandes gagnées</div>
+        </div>
+      </section>
+
+      {/* Search & Filter Toolbar */}
+      <div className="px-4 md:px-6 py-2.5 border-b border-white/75 bg-white/15 backdrop-blur-md flex flex-wrap items-center gap-2.5">
+        <label className="flex-1 min-w-[200px] flex items-center gap-2 h-8 px-2.5 rounded-lg liquid-glass-input focus-within:border-white">
+          <SearchIcon className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Rechercher un nom, téléphone, article, pays…"
+            className="w-full text-[12.5px] text-slate-900 placeholder:text-slate-500 outline-none bg-transparent"
+          />
+        </label>
+        <select
+          value={sourceFilter}
+          onChange={(e) => setSourceFilter(e.target.value)}
+          aria-label="Filtrer par source"
+          className="h-8 px-2.5 rounded-lg liquid-glass-input text-[12.5px] text-slate-800 outline-none"
+        >
+          <option value="all">Toutes les sources</option>
+          {SOURCES.map((s) => (
+            <option key={s.value} value={s.value}>{s.label}</option>
+          ))}
+        </select>
+        <select
+          value={stageFilter}
+          onChange={(e) => setStageFilter(e.target.value)}
+          aria-label="Filtrer par étape"
+          className="h-8 px-2.5 rounded-lg liquid-glass-input text-[12.5px] text-slate-800 outline-none"
+        >
+          <option value="all">Toutes les étapes</option>
+          {STAGES.map((s) => (
+            <option key={s.value} value={s.value}>{s.label}</option>
+          ))}
+        </select>
+        <span className="text-[12px] font-mono-num text-slate-700 ml-auto">
+          {visibleLeads.length} résultat{visibleLeads.length > 1 ? 's' : ''}
+        </span>
+      </div>
+
+      {error && (
+        <div className="mx-6 mt-3 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[12.5px]" role="alert">
+          {error}
         </div>
       )}
+
+      {/* Main Content Area: Table / Kanban / Forecast */}
+      {loading ? (
+        <div className="p-10 text-center text-[13px] text-gray-400">Chargement des prospects…</div>
+      ) : layout === 'table' ? (
+        <div className="flex-1 flex flex-col justify-between overflow-x-auto accordee-scroll">
+          <table className="w-full min-w-[900px] border-collapse text-left">
+            <thead>
+              <tr className="border-b border-slate-900/[0.06] bg-white/35 text-[11px] font-medium text-gray-500">
+                <th className="w-7 pl-3 pr-1 py-2.5">
+                  <input
+                    type="checkbox"
+                    aria-label="Sélectionner tous les prospects visibles"
+                    checked={allVisibleSelected}
+                    onChange={toggleAllVisible}
+                    className="rounded border-gray-300 accent-gray-900 cursor-pointer"
+                  />
+                </th>
+                <th className="w-6 px-1 py-2.5 font-mono-num">#</th>
+                {columns.map((col) => (
+                  <th key={col.key} className="px-1.5 py-2.5 whitespace-nowrap">
+                    {col.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/60 text-[12.5px]">
+              {visibleLeads.map((lead, idx) => {
+                const stage = getStageMeta(lead.statut)
+                const source = getSourceMeta(lead.source)
+                const idleDays = daysSince(lead.dernier_contact || lead.date_creation) ?? 0
+                const probability = Number(lead.probabilite ?? STAGE_PROBABILITIES[lead.statut] ?? 0)
+                const isStale = idleDays >= 7 && lead.statut !== 'gagne' && lead.statut !== 'perdu'
+
+                return (
+                  <tr
+                    key={lead.id}
+                    onClick={() => setDrawerLead(lead)}
+                    className="hover:bg-white/40 cursor-pointer accordee-transition"
+                  >
+                    <td className="pl-3 pr-1 py-2.5" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Sélectionner ${lead.nom || lead.telephone}`}
+                        checked={selectedIds.includes(lead.id)}
+                        onChange={() =>
+                          setSelectedIds((cur) =>
+                            cur.includes(lead.id) ? cur.filter((v) => v !== lead.id) : [...cur, lead.id]
+                          )
+                        }
+                        className="rounded border-gray-300 accent-gray-900 cursor-pointer"
+                      />
+                    </td>
+                    <td className="px-1 py-2.5 font-mono-num text-[11.5px] text-gray-400">
+                      {idx + 1}
+                    </td>
+                    {columns.map((col) => {
+                      if (col.key === 'client') {
+                        return (
+                          <td key={col.key} className="px-1.5 py-2.5 whitespace-nowrap">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="w-6 h-6 rounded-md flex items-center justify-center text-[10px] font-semibold text-gray-900 shrink-0"
+                                style={{ background: getAvatarGradient(lead.nom || lead.telephone) }}
+                              >
+                                {getInitials(lead.nom, lead.telephone)}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="font-medium text-gray-900 leading-tight">{lead.nom || 'Nom à compléter'}</div>
+                                {lead.produit && (
+                                  <div className="text-[11px] text-gray-400 leading-tight truncate max-w-[115px]">{lead.produit}</div>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                        )
+                      }
+                      if (col.key === 'stage') {
+                        return (
+                          <td key={col.key} className="px-1.5 py-2.5 whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5 text-[12px]">
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: stage.color }}
+                                aria-hidden="true"
+                              />
+                              <span className="font-medium text-gray-800">{stage.label}</span>
+                              {isStale && (
+                                <span className="text-[10.5px] font-medium text-amber-700 bg-amber-50 border border-amber-200/70 rounded px-1 py-0.5 leading-none">
+                                  {idleDays}j
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                        )
+                      }
+                      if (col.key === 'value') {
+                        return (
+                          <td key={col.key} className="px-1.5 py-2.5 whitespace-nowrap font-mono-num font-medium text-gray-900">
+                            {formatCfa(lead.montant_potentiel)}
+                          </td>
+                        )
+                      }
+                      if (col.key === 'probability') {
+                        return (
+                          <td key={col.key} className="px-1.5 py-2.5 whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5 font-mono-num text-[11.5px] text-gray-700">
+                              <span className="w-8 h-1.5 rounded-full bg-gray-200/70 overflow-hidden inline-block">
+                                <span
+                                  className="block h-full rounded-full bg-[#2563EB]"
+                                  style={{ width: `${probability}%` }}
+                                />
+                              </span>
+                              <span>{probability}%</span>
+                            </div>
+                          </td>
+                        )
+                      }
+                      if (col.key === 'expectedClose') {
+                        return (
+                          <td key={col.key} className="px-1.5 py-2.5 whitespace-nowrap text-gray-600">
+                            {formatShortDate(lead.date_cloture_prevue)}
+                          </td>
+                        )
+                      }
+                      if (col.key === 'contact') {
+                        return (
+                          <td key={col.key} className="px-1.5 py-2.5 whitespace-nowrap">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-gray-900 leading-tight">{lead.telephone || lead.email || '—'}</div>
+                                {lead.pays && <div className="text-[11px] text-gray-400 leading-tight">{lead.pays}</div>}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setWhatsappLead(lead)
+                                }}
+                                aria-label={`Relance WhatsApp pour ${lead.nom || lead.telephone}`}
+                                title="Relance WhatsApp en un clic"
+                                className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 text-emerald-700 shrink-0 accordee-transition"
+                              >
+                                <WhatsappIcon className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )
+                      }
+                      if (col.key === 'nextStep') {
+                        return (
+                          <td key={col.key} className="px-1.5 py-2.5 max-w-[115px] truncate text-gray-600">
+                            {lead.prochaine_action || 'À planifier'}
+                          </td>
+                        )
+                      }
+                      if (col.key === 'source') {
+                        return (
+                          <td key={col.key} className="px-1.5 py-2.5 whitespace-nowrap text-gray-700">
+                            {source.short}
+                          </td>
+                        )
+                      }
+                      if (col.key === 'owner') {
+                        return (
+                          <td key={col.key} className="px-1.5 py-2.5 whitespace-nowrap text-gray-700">
+                            {lead.responsable || 'À attribuer'}
+                          </td>
+                        )
+                      }
+                      return (
+                        <td
+                          key={col.key}
+                          className={`px-1.5 py-2.5 whitespace-nowrap ${isStale ? 'text-amber-700 font-medium' : 'text-gray-500'}`}
+                        >
+                          {formatRelativeActivity(lead.dernier_contact || lead.date_creation)}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                )
+              })}
+              {visibleLeads.length === 0 && (
+                <tr>
+                  <td colSpan={columns.length + 2} className="py-12 text-center text-[13px] text-gray-500">
+                    <p>{tab === 'relances' ? 'Aucune relance en retard.' : 'Aucun prospect pour ces filtres.'}</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingLead(null)
+                        setEditorOpen(true)
+                      }}
+                      className="mt-3 inline-flex items-center gap-1.5 h-8 px-3 rounded-lg liquid-glass-btn-primary text-white text-[12px] font-medium"
+                    >
+                      <PlusIcon className="w-3.5 h-3.5" />
+                      <span>Ajouter un prospect</span>
+                    </button>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+
+          {/* Accordee-style Bottom Totals Bar */}
+          <div className="border-t border-white/75 bg-white/30 backdrop-blur-md px-5 py-2.5 flex flex-wrap items-center justify-between gap-4 text-[12px] text-slate-700">
+            <span className="font-mono-num">
+              Total affiché : <strong className="text-slate-900">{tableTotals.count} prospects</strong>
+            </span>
+            <div className="flex flex-wrap items-center gap-5 font-mono-num">
+              <span>
+                Somme : <strong className="text-gray-900">{formatCfa(tableTotals.montantTotal)}</strong>
+              </span>
+              <span>
+                Moy. probabilité : <strong className="text-gray-900">{tableTotals.avgProbability}%</strong>
+              </span>
+              <span>
+                Pondéré : <strong className="text-gray-900">{formatCfa(tableTotals.pondereTotal)}</strong>
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : layout === 'kanban' ? (
+        <div className="flex-1 overflow-x-auto p-4 md:p-6 bg-white/20 accordee-scroll">
+          <div className="flex items-start gap-3 min-w-max">
+            {STAGES.map((stage) => {
+              const stageLeads = visibleLeads.filter((l) => l.statut === stage.value)
+              return (
+                <section
+                  key={stage.value}
+                  className="w-[240px] rounded-2xl liquid-glass-card p-2.5 space-y-2"
+                >
+                  <header className="flex items-center justify-between px-1.5 py-1">
+                    <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-gray-800">
+                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: stage.color }} />
+                      {stage.label}
+                    </span>
+                    <span className="text-[11.5px] font-mono-num text-gray-400">{stageLeads.length}</span>
+                  </header>
+                  {stageLeads.map((lead) => (
+                    <div
+                      key={lead.id}
+                      className="p-3 rounded-xl liquid-glass-pill hover:bg-white/95 space-y-2 accordee-transition"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setDrawerLead(lead)}
+                        className="w-full text-left"
+                      >
+                        <div className="text-[13px] font-medium text-gray-900 truncate">
+                          {lead.nom || 'Nom à compléter'}
+                        </div>
+                        <div className="text-[11.5px] text-gray-500 truncate mt-0.5">
+                          {lead.produit || lead.telephone}
+                        </div>
+                      </button>
+                      <div className="pt-2 border-t border-gray-100 flex items-center justify-between gap-2 text-[11.5px]">
+                        <span className="text-gray-500">{getSourceMeta(lead.source).short}</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setWhatsappLead(lead)}
+                            aria-label={`Relance WhatsApp pour ${lead.nom || lead.telephone}`}
+                            title="Relance WhatsApp"
+                            className="p-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 accordee-transition"
+                          >
+                            <WhatsappIcon className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="font-mono-num font-semibold text-gray-900">
+                            {formatCfa(lead.montant_potentiel)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                  {stageLeads.length === 0 && (
+                    <div className="py-6 text-center text-[11.5px] text-gray-400">Aucun prospect</div>
+                  )}
+                </section>
+              )
+            })}
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 p-4 md:p-6 space-y-4 bg-white/15">
+          {forecastGroups.map(([period, periodLeads]) => {
+            const weighted = periodLeads.reduce(
+              (sum, l) => sum + Number(l.montant_potentiel || 0) * (Number(l.probabilite ?? STAGE_PROBABILITIES[l.statut] ?? 0) / 100),
+              0
+            )
+            const title =
+              period === 'sans-date'
+                ? 'Date prévue à définir'
+                : new Date(`${period}-01T00:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })
+            return (
+              <section key={period} className="rounded-2xl liquid-glass-card overflow-hidden">
+                <div className="px-4 py-3 border-b border-white/75 flex items-center justify-between">
+                  <div>
+                    <div className="text-[13.5px] font-semibold text-slate-900 capitalize">{title}</div>
+                    <div className="text-[11.5px] text-slate-500">{periodLeads.length} commandes potentielles</div>
+                  </div>
+                  <div className="text-[13px] font-mono-num font-semibold text-slate-900">
+                    {formatCfa(weighted)} pondéré
+                  </div>
+                </div>
+                <div className="divide-y divide-white/60">
+                  {periodLeads.map((lead) => {
+                    const stage = getStageMeta(lead.statut)
+                    const weightedVal =
+                      Number(lead.montant_potentiel || 0) * (Number(lead.probabilite ?? stage.prob) / 100)
+                    return (
+                      <button
+                        key={lead.id}
+                        type="button"
+                        onClick={() => setDrawerLead(lead)}
+                        className="w-full px-4 py-3 flex items-center justify-between gap-4 hover:bg-white/45 text-left accordee-transition"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className="w-7 h-7 rounded-md flex items-center justify-center text-[10.5px] font-semibold text-gray-900 shrink-0"
+                            style={{ background: getAvatarGradient(lead.nom || lead.telephone) }}
+                          >
+                            {getInitials(lead.nom, lead.telephone)}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-medium text-gray-900 truncate">
+                              {lead.nom || 'Nom à compléter'}
+                            </div>
+                            <div className="text-[11.5px] text-gray-500 truncate">
+                              {lead.produit || lead.telephone} · {stage.label}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="font-mono-num text-[12.5px] font-medium text-gray-900 shrink-0">
+                          {formatCfa(weightedVal)}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </section>
+            )
+          })}
+          {forecastGroups.length === 0 && (
+            <div className="py-12 text-center text-[13px] text-gray-500">
+              Aucun prospect ouvert à prévoir pour cette vue.
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Floating Bulk Action Bar when rows are selected */}
+      {selectedIds.length > 0 && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2.5 rounded-xl bg-[#111827] text-white shadow-2xl border border-gray-800">
+          <span className="text-[12.5px] font-mono-num font-medium">
+            {selectedIds.length} sélectionné{selectedIds.length > 1 ? 's' : ''}
+          </span>
+          <span className="h-4 w-px bg-gray-700" aria-hidden="true" />
+          <select
+            aria-label="Changer l'étape des prospects sélectionnés"
+            defaultValue=""
+            onChange={(e) => {
+              if (e.target.value) handleBulkStage(e.target.value)
+            }}
+            className="h-7 px-2 rounded-md bg-gray-800 border border-gray-700 text-[12px] text-white outline-none"
+          >
+            <option value="" disabled>Changer l’étape…</option>
+            {STAGES.map((s) => (
+              <option key={s.value} value={s.value}>{s.label}</option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => exportCsv(leads.filter((l) => selectedIds.includes(l.id)))}
+            className="h-7 px-2.5 rounded-md bg-gray-800 hover:bg-gray-700 text-[12px] font-medium"
+          >
+            Exporter
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedIds([])}
+            className="text-[12px] text-gray-400 hover:text-white ml-1"
+          >
+            Désélectionner
+          </button>
+        </div>
+      )}
+
+      {notice && (
+        <div
+          role="status"
+          className="fixed right-5 bottom-5 z-40 px-4 py-2.5 rounded-lg bg-[#111827] text-white text-[12.5px] shadow-lg"
+        >
+          {notice}
+        </div>
+      )}
+
+      <LeadDetailDrawer
+        lead={drawerLead}
+        onClose={() => setDrawerLead(null)}
+        onEdit={(lead) => {
+          setDrawerLead(null)
+          setEditingLead(lead)
+          setEditorOpen(true)
+        }}
+        onQuickUpdate={handleQuickUpdate}
+        onDelete={handleDelete}
+      />
+
+      <LeadEditorModal
+        open={editorOpen}
+        lead={editingLead}
+        onClose={() => setEditorOpen(false)}
+        onSaved={async (wasEdit) => {
+          await loadData()
+          showToast(wasEdit ? 'Prospect mis à jour.' : 'Prospect créé.')
+        }}
+      />
+
+      <WhatsappFollowUpModal
+        lead={whatsappLead}
+        onClose={() => setWhatsappLead(null)}
+        onMarkFollowedUp={async (target) => {
+          await handleQuickUpdate(target.id, { touchContact: true })
+          showToast(`Relance WhatsApp enregistrée pour ${target.nom || target.telephone}.`)
+        }}
+      />
     </CrmShell>
   )
 }
