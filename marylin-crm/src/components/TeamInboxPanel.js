@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { motion, AnimatePresence } from 'framer-motion'
 import {
   TEAM_GENERAL_CHANNEL_ID,
   filterTeamMessagesByChannel,
@@ -12,6 +13,7 @@ import WhatsAppAudioPlayer from './WhatsAppAudioPlayer'
 import {
   BellIcon,
   CheckIcon,
+  ChevronIcon,
   CloseIcon,
   MicIcon,
   SearchIcon,
@@ -53,6 +55,8 @@ function playToneChirp(freq = 750, duration = 0.06) {
 export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_ID, onStatusFlash }) {
   const teamSession = useTeamSession()
   const [selectedChannel, setSelectedChannel] = useState(initialChannel || TEAM_GENERAL_CHANNEL_ID)
+  // Mobile-first navigation: 'list' shows discussions on mobile, 'chat' shows active thread
+  const [mobileView, setMobileView] = useState('chat')
   const [memberSearch, setMemberSearch] = useState('')
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
@@ -82,6 +86,7 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
   useEffect(() => {
     if (initialChannel) {
       setSelectedChannel(initialChannel)
+      setMobileView('chat')
     }
   }, [initialChannel])
 
@@ -130,6 +135,11 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
     [allMessages, activeMemberId]
   )
   const lastGeneralMessage = generalMessages[generalMessages.length - 1] || null
+
+  const handleSelectChannel = (channelId) => {
+    setSelectedChannel(channelId)
+    setMobileView('chat')
+  }
 
   async function handleSend(e) {
     if (e) e.preventDefault()
@@ -338,23 +348,27 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
   }
 
   return (
-    <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-[540px]">
-      {/* Left Sidebar: Profile, General Room & Direct Agent List */}
-      <aside className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-slate-900/[0.06] bg-white/30 flex flex-col min-h-0">
+    <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-[560px] relative">
+      {/* Left Sidebar: Profile, General Room & Direct Agent List (Mobile First Switch) */}
+      <aside
+        className={`lg:col-span-4 border-b lg:border-b-0 lg:border-r border-slate-900/[0.06] bg-white/35 flex flex-col min-h-0 ${
+          mobileView === 'chat' ? 'hidden lg:flex' : 'flex'
+        }`}
+      >
         {/* Active Member Switcher */}
-        <div className="p-3.5 border-b border-slate-900/[0.06] bg-white/40">
+        <div className="p-3 sm:p-3.5 border-b border-slate-900/[0.06] bg-white/45">
           <div className="flex items-center justify-between gap-2 mb-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500">
+            <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-500">
               Votre profil connecté
             </span>
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
               En direct
             </span>
           </div>
           <div className="flex items-center gap-2.5">
             <span
-              className="w-9 h-9 rounded-xl flex items-center justify-center text-[12px] font-bold text-slate-900 shrink-0 border border-white shadow-sm"
+              className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-[12px] font-bold text-slate-900 shrink-0 border border-white shadow-sm"
               style={{ background: activeMember?.gradient || 'linear-gradient(135deg, #DCFCE7, #BBF7D0)' }}
             >
               {getInitials(activeMember?.name || 'M')}
@@ -363,7 +377,7 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
               aria-label="Changer de membre actif dans la messagerie"
               value={activeMemberId}
               onChange={(e) => teamSession?.setActiveMemberId(e.target.value)}
-              className="flex-1 h-9 px-2.5 rounded-xl liquid-glass-input text-[12.5px] font-semibold text-slate-900 outline-none cursor-pointer"
+              className="flex-1 h-10 sm:h-9 px-2.5 rounded-xl liquid-glass-input text-[12.5px] font-semibold text-slate-900 outline-none cursor-pointer"
             >
               {members.map((member) => (
                 <option key={member.id} value={member.id}>
@@ -381,18 +395,19 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
             <div className="px-1.5 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-500">
               Salon collectif
             </div>
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.98 }}
               data-testid="team-channel-general"
-              onClick={() => setSelectedChannel(TEAM_GENERAL_CHANNEL_ID)}
-              className={`w-full p-3 rounded-2xl text-left flex items-start gap-3 accordee-transition border ${
+              onClick={() => handleSelectChannel(TEAM_GENERAL_CHANNEL_ID)}
+              className={`w-full p-3 rounded-2xl text-left flex items-start gap-3 transition-all duration-150 border ${
                 selectedChannel === TEAM_GENERAL_CHANNEL_ID
-                  ? 'liquid-glass-card border-emerald-300/80 shadow-sm'
-                  : 'border-transparent hover:bg-white/60'
+                  ? 'liquid-glass-card border-emerald-300/80 shadow-sm bg-emerald-50/40'
+                  : 'border-transparent hover:bg-white/60 active:bg-white/75'
               }`}
             >
-              <span className="w-9 h-9 rounded-xl bg-emerald-100/90 text-emerald-800 border border-emerald-200/80 flex items-center justify-center shrink-0">
-                <UsersGroupIcon className="w-4 h-4" />
+              <span className="w-10 h-10 rounded-xl bg-emerald-100/90 text-emerald-800 border border-emerald-200/80 flex items-center justify-center shrink-0 shadow-2xs">
+                <UsersGroupIcon className="w-5 h-5" />
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
@@ -400,7 +415,7 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
                     Tout le monde · Général
                   </span>
                   {(unreadState.byChannel?.[TEAM_GENERAL_CHANNEL_ID] || 0) > 0 && (
-                    <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-600 text-white text-[10.5px] font-mono-num font-bold flex items-center justify-center">
+                    <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-600 text-white text-[10.5px] font-mono-num font-bold flex items-center justify-center animate-bounce">
                       {unreadState.byChannel[TEAM_GENERAL_CHANNEL_ID]}
                     </span>
                   )}
@@ -411,7 +426,7 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
                     : 'Tous les commerciaux & propriétaire'}
                 </p>
               </div>
-            </button>
+            </motion.button>
           </div>
 
           {/* Direct Agent Messaging */}
@@ -424,14 +439,14 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
                 <button
                   type="button"
                   onClick={() => teamSession?.markTeamRead({ markAllRead: true })}
-                  className="text-[11px] font-medium text-emerald-700 hover:text-emerald-900"
+                  className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 active:scale-95"
                 >
                   Tout marquer lu
                 </button>
               )}
             </div>
 
-            <label className="flex items-center gap-2 h-8 px-2.5 mb-2 rounded-xl liquid-glass-input">
+            <label className="flex items-center gap-2 h-9 px-2.5 mb-2 rounded-xl liquid-glass-input">
               <SearchIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <input
                 value={memberSearch}
@@ -451,23 +466,27 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
                 const isOwner = member.space === 'proprietaire'
 
                 return (
-                  <button
+                  <motion.button
                     key={member.id}
                     type="button"
+                    whileTap={{ scale: 0.98 }}
                     data-testid={`team-channel-dm-${member.id}`}
-                    onClick={() => setSelectedChannel(dmId)}
-                    className={`w-full p-2.5 rounded-2xl text-left flex items-start gap-3 accordee-transition border ${
+                    onClick={() => handleSelectChannel(dmId)}
+                    className={`w-full p-2.5 sm:p-3 rounded-2xl text-left flex items-start gap-3 transition-all duration-150 border ${
                       isSelected
-                        ? 'liquid-glass-card border-emerald-300/80 shadow-sm'
-                        : 'border-transparent hover:bg-white/60'
+                        ? 'liquid-glass-card border-emerald-300/80 shadow-sm bg-emerald-50/40'
+                        : 'border-transparent hover:bg-white/60 active:bg-white/75'
                     }`}
                   >
-                    <span
-                      className="w-9 h-9 rounded-xl flex items-center justify-center text-[11.5px] font-bold text-slate-900 shrink-0 border border-white shadow-sm"
-                      style={{ background: member.gradient || 'linear-gradient(135deg, #EEF2FF, #E0E7FF)' }}
-                    >
-                      {getInitials(member.name)}
-                    </span>
+                    <div className="relative shrink-0">
+                      <span
+                        className="w-10 h-10 rounded-xl flex items-center justify-center text-[12px] font-bold text-slate-900 border border-white shadow-sm"
+                        style={{ background: member.gradient || 'linear-gradient(135deg, #EEF2FF, #E0E7FF)' }}
+                      >
+                        {getInitials(member.name)}
+                      </span>
+                      <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white" />
+                    </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[13px] font-semibold text-slate-900 truncate">
@@ -476,19 +495,19 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
                         {dmUnread > 0 ? (
                           <span
                             data-testid={`dm-unread-${member.id}`}
-                            className="min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-600 text-white text-[10.5px] font-mono-num font-bold flex items-center justify-center"
+                            className="min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-600 text-white text-[10.5px] font-mono-num font-bold flex items-center justify-center animate-pulse"
                           >
                             {dmUnread}
                           </span>
                         ) : lastDm ? (
-                          <span className="text-[10.5px] text-slate-400 shrink-0">
+                          <span className="text-[10px] font-mono-num text-slate-400">
                             {formatMessageTime(lastDm.createdAt)}
                           </span>
                         ) : null}
                       </div>
                       <div className="flex items-center gap-1.5 mt-0.5">
                         <span
-                          className={`inline-block text-[10px] font-medium px-1.5 py-0.5 rounded-md ${
+                          className={`inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded-md ${
                             isOwner
                               ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/70'
                               : 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
@@ -501,7 +520,7 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
                         {lastDm ? lastDm.text : `Envoyer un message direct à ${member.shortName || member.firstName}`}
                       </p>
                     </div>
-                  </button>
+                  </motion.button>
                 )
               })}
             </div>
@@ -509,53 +528,86 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
         </div>
       </aside>
 
-      {/* Right Conversation Area */}
-      <section className="lg:col-span-8 flex flex-col min-h-0 bg-white/20">
-        {/* Conversation Header */}
-        <div className="px-5 py-3.5 border-b border-slate-900/[0.06] bg-white/45 flex flex-wrap items-center justify-between gap-3">
-          {selectedChannel === TEAM_GENERAL_CHANNEL_ID ? (
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-800 border border-emerald-200/80 flex items-center justify-center shrink-0">
-                <UsersGroupIcon className="w-5 h-5" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-[15px] font-display font-semibold text-slate-900 truncate">
-                  Canal général · Tout le monde
-                </h2>
-                <p className="text-[12px] text-slate-500 truncate">
-                  Tous les messages et vocaux envoyés ici sont écoutables en même temps par le propriétaire et les agents.
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center gap-3 min-w-0">
-              <span
-                className="w-10 h-10 rounded-2xl flex items-center justify-center text-[12px] font-bold text-slate-900 shrink-0 border border-white shadow-sm"
-                style={{ background: selectedPartner?.gradient || 'linear-gradient(135deg, #DCFCE7, #BBF7D0)' }}
-              >
-                {getInitials(selectedPartner?.name || '?')}
-              </span>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-[15px] font-display font-semibold text-slate-900 truncate">
-                    {selectedPartner?.name || 'Agent commercial'}
-                  </h2>
-                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/80">
-                    {selectedPartner?.role || 'Agent'}
-                  </span>
-                </div>
-                <p className="text-[12px] text-slate-500 flex items-center gap-1.5 mt-0.5">
-                  <BellIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>Discussion directe & vocaux WhatsApp · Notifie {selectedPartner?.shortName || 'cet agent'} en direct</span>
-                </p>
-              </div>
-            </div>
-          )}
+      {/* Right Conversation Area (Mobile-First Switch) */}
+      <section
+        className={`lg:col-span-8 flex flex-col min-h-0 bg-white/20 ${
+          mobileView === 'list' ? 'hidden lg:flex' : 'flex'
+        }`}
+      >
+        {/* Sticky Conversation Header with Mobile Back Button */}
+        <div className="px-3.5 sm:px-5 py-3 border-b border-slate-900/[0.06] bg-white/50 backdrop-blur-md flex items-center justify-between gap-2.5 sticky top-0 z-10">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {/* Mobile Back Button (WhatsApp-style) */}
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.92 }}
+              data-testid="mobile-back-to-list"
+              onClick={() => setMobileView('list')}
+              className="lg:hidden p-2 -ml-1 rounded-xl bg-white/80 hover:bg-white text-emerald-800 border border-emerald-200/70 shadow-2xs flex items-center gap-1 shrink-0"
+              aria-label="Retour à la liste des discussions"
+            >
+              <ChevronIcon className="w-4 h-4 text-emerald-700" direction="left" />
+              <span className="text-[12px] font-bold text-emerald-900 hidden xs:inline">Discussions</span>
+              {unreadState.totalUnread > 0 && (
+                <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold font-mono-num flex items-center justify-center">
+                  {unreadState.totalUnread}
+                </span>
+              )}
+            </motion.button>
 
-          <div className="flex items-center gap-2">
+            {selectedChannel === TEAM_GENERAL_CHANNEL_ID ? (
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-800 border border-emerald-200/80 flex items-center justify-center shrink-0 shadow-2xs">
+                  <UsersGroupIcon className="w-5 h-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-[14px] sm:text-[15px] font-display font-bold text-slate-900 truncate">
+                      Canal général
+                    </h2>
+                    <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      Tout le monde
+                    </span>
+                  </div>
+                  <p className="text-[11px] sm:text-[12px] text-slate-500 truncate">
+                    Vocaux et messages audibles en même temps par l’équipe
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="relative shrink-0">
+                  <span
+                    className="w-10 h-10 rounded-2xl flex items-center justify-center text-[12px] font-bold text-slate-900 border border-white shadow-sm"
+                    style={{ background: selectedPartner?.gradient || 'linear-gradient(135deg, #DCFCE7, #BBF7D0)' }}
+                  >
+                    {getInitials(selectedPartner?.name || '?')}
+                  </span>
+                  <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <h2 className="text-[14px] sm:text-[15px] font-display font-bold text-slate-900 truncate">
+                      {selectedPartner?.name || 'Agent commercial'}
+                    </h2>
+                    <span className="text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/80 hidden xs:inline">
+                      {selectedPartner?.role || 'Agent'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5 truncate">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block shrink-0" />
+                    <span className="truncate">En direct · Notifie {selectedPartner?.shortName || 'cet agent'}</span>
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {selectedChannel === TEAM_GENERAL_CHANNEL_ID && (
               <div className="hidden sm:flex items-center -space-x-1.5">
-                {members.slice(0, 5).map((m) => (
+                {members.slice(0, 4).map((m) => (
                   <span
                     key={m.id}
                     title={m.name}
@@ -567,27 +619,31 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
                 ))}
               </div>
             )}
-            <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full liquid-glass-pill text-[11px] font-medium text-slate-700">
+            <span className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full liquid-glass-pill text-[11px] font-semibold text-slate-700">
               <CheckIcon className="w-3.5 h-3.5 text-emerald-600" />
-              <span>{channelMessages.length} message{channelMessages.length > 1 ? 's' : ''}</span>
+              <span>{channelMessages.length} msg{channelMessages.length > 1 ? 's' : ''}</span>
             </span>
           </div>
         </div>
 
-        {/* Messages Feed */}
+        {/* Messages Feed with Framer Motion Entrance */}
         <div
           data-testid="team-messages-feed"
-          className="flex-1 p-4 md:p-6 overflow-y-auto space-y-3.5 accordee-scroll max-h-[430px] min-h-[300px]"
+          className="flex-1 p-3.5 sm:p-5 overflow-y-auto space-y-3 accordee-scroll max-h-[460px] min-h-[320px]"
         >
           {channelMessages.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center py-10 space-y-2">
-              <span className="w-12 h-12 rounded-full bg-emerald-100/90 text-emerald-700 border border-emerald-200 flex items-center justify-center shadow-sm">
-                <MicIcon className="w-6 h-6" />
-              </span>
-              <p className="text-[14px] font-semibold text-slate-900">
+            <div className="h-full flex flex-col items-center justify-center text-center py-12 px-4 space-y-2.5">
+              <motion.span
+                initial={{ scale: 0.8, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200 flex items-center justify-center shadow-sm"
+              >
+                <MicIcon className="w-7 h-7" />
+              </motion.span>
+              <p className="text-[14px] font-bold text-slate-900">
                 Discutez avec {selectedPartner ? selectedPartner.name : 'toute l’équipe'}
               </p>
-              <p className="text-[12px] text-slate-500 max-w-sm">
+              <p className="text-[12px] text-slate-500 max-w-sm leading-relaxed">
                 Maintenez le bouton micro vert ci-dessous pour envoyer un vocal WhatsApp instantané ou tapez un message.
               </p>
             </div>
@@ -596,30 +652,33 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
               const isOwn = String(msg.senderId || '').toLowerCase() === activeMemberId
               const isAudio = msg.type === 'audio' || Boolean(msg.audioUrl)
               return (
-                <div
+                <motion.div
                   key={msg.id}
+                  initial={{ opacity: 0, y: 12, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 28 }}
                   className={`flex items-end gap-2.5 ${isOwn ? 'justify-end' : 'justify-start'}`}
                 >
                   {!isOwn && (
                     <span
-                      className="w-8 h-8 rounded-xl flex items-center justify-center text-[11px] font-bold text-slate-900 shrink-0 border border-white shadow-sm"
+                      className="w-8 h-8 rounded-xl flex items-center justify-center text-[11px] font-bold text-slate-900 shrink-0 border border-white shadow-sm mb-1"
                       style={{ background: msg.senderGradient || 'linear-gradient(135deg, #EEF2FF, #E0E7FF)' }}
                     >
                       {getInitials(msg.senderName)}
                     </span>
                   )}
                   <div
-                    className={`max-w-[88%] sm:max-w-[74%] rounded-2xl px-3.5 py-2.5 border shadow-sm ${
+                    className={`max-w-[92%] sm:max-w-[76%] rounded-2xl px-3.5 py-2.5 border shadow-sm transition-all ${
                       isOwn
                         ? 'bg-emerald-50/90 border-emerald-200/80 text-slate-900'
                         : 'liquid-glass-card border-white/85 text-slate-800'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-3 mb-1">
-                      <span className="text-[11.5px] font-semibold text-slate-900">
+                      <span className="text-[11.5px] font-bold text-slate-900">
                         {isOwn ? `Vous (${msg.senderShortName || msg.senderName})` : msg.senderName}
                       </span>
-                      <span className="text-[10.5px] font-mono-num text-slate-400">
+                      <span className="text-[10px] font-mono-num text-slate-400">
                         {formatRelativeActivity(msg.createdAt)} · {formatMessageTime(msg.createdAt)}
                       </span>
                     </div>
@@ -639,159 +698,196 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
                       </p>
                     )}
                   </div>
-                </div>
+                </motion.div>
               )
             })
           )}
           <div ref={messagesEndRef} />
         </div>
 
-        {/* WhatsApp-Style Composer Form */}
-        <form onSubmit={handleSend} className="p-3.5 sm:p-4 border-t border-slate-900/[0.06] bg-white/60 space-y-2">
+        {/* WhatsApp Mobile-First Composer (Sticky & Animated) */}
+        <form
+          onSubmit={handleSend}
+          className="p-3 sm:p-4 border-t border-slate-900/[0.06] bg-white/70 backdrop-blur-md space-y-2 sticky bottom-0 z-10"
+        >
           {/* Quick Prompts (visible when not recording) */}
           {!isRecording && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none touch-pan-x">
               {QUICK_PROMPTS.map((promptText) => (
-                <button
+                <motion.button
                   key={promptText}
                   type="button"
+                  whileTap={{ scale: 0.95 }}
                   onClick={() => setDraft(promptText)}
-                  className="px-2.5 py-1 rounded-lg bg-white/85 hover:bg-white border border-slate-900/[0.08] text-[11px] text-slate-600 hover:text-slate-900 whitespace-nowrap shrink-0 accordee-transition"
+                  className="px-2.5 py-1 rounded-xl bg-white/90 hover:bg-white border border-slate-900/[0.08] text-[11px] text-slate-700 hover:text-slate-950 whitespace-nowrap shrink-0 shadow-2xs active:bg-slate-50 transition-colors"
                 >
                   {promptText}
-                </button>
+                </motion.button>
               ))}
             </div>
           )}
 
           {errorMsg && (
-            <div className="text-[12px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-1.5">
+            <div className="text-[11.5px] text-rose-600 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-xl">
               {errorMsg}
             </div>
           )}
 
-          {/* Active Voice Recording Bar (transforms the composer while holding or locked) */}
-          {isRecording ? (
-            <div
-              data-testid="whatsapp-recording-tray"
-              className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-emerald-50/95 border-2 border-emerald-400/90 shadow-lg animate-in fade-in select-none"
-            >
-              {/* Blinking Red Dot & Live Timer */}
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="w-3 h-3 rounded-full bg-rose-600 animate-ping" />
-                <span className="w-3 h-3 rounded-full bg-rose-600 -ml-5 shrink-0" />
-                <span className="font-mono-num font-bold text-[14px] text-rose-700">
-                  {Math.floor(recordSeconds / 60)}:{recordSeconds % 60 < 10 ? '0' : ''}{recordSeconds % 60}
-                </span>
-              </div>
-
-              {/* Pulsing soundwave equalizer animation & instructions */}
-              <div className="flex-1 flex items-center justify-center gap-1.5 overflow-hidden px-2">
-                <div className="flex items-center gap-1 h-5">
-                  {[40, 80, 50, 100, 70, 90, 40, 85, 60, 95].map((h, i) => (
-                    <span
-                      key={i}
-                      className="w-1 bg-emerald-600 rounded-full animate-pulse"
-                      style={{
-                        height: `${h}%`,
-                        animationDuration: `${0.4 + (i % 4) * 0.2}s`,
-                      }}
-                    />
-                  ))}
-                </div>
-                <span className="text-[12px] font-medium text-slate-700 truncate ml-2">
-                  {isDragCancelled
-                    ? '⚠️ Annulation détectée'
-                    : isLockedMode
-                    ? 'Enregistrement en cours…'
-                    : 'Maintenez et parlez · Relâchez pour envoyer'}
-                </span>
-              </div>
-
-              {/* Cancel or Stop button */}
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={cancelRecording}
-                  data-testid="cancel-voice-btn"
-                  className="px-2.5 py-1.5 rounded-xl bg-white/90 hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200 text-[11.5px] font-medium inline-flex items-center gap-1 accordee-transition"
-                >
-                  <CloseIcon className="w-3 h-3 text-rose-500" />
-                  <span>Annuler</span>
-                </button>
-
-                {isLockedMode && (
-                  <button
-                    type="button"
-                    onClick={() => stopAndSendVoice(false)}
-                    data-testid="send-locked-voice-btn"
-                    className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-bold shadow-md inline-flex items-center gap-1.5 active:scale-95"
-                  >
-                    <SendIcon className="w-3.5 h-3.5" />
-                    <span>Envoyer</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : (
-            /* Normal Input Row: Textarea + WhatsApp Microphone Button + Send */
-            <div className="flex items-end gap-2 relative">
-              <textarea
-                rows={1}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault()
-                    handleSend()
-                  }
-                }}
-                placeholder={
-                  selectedChannel === TEAM_GENERAL_CHANNEL_ID
-                    ? `Message à tout le monde… ou maintenez le micro`
-                    : `Message à ${selectedPartner?.shortName || 'l’agent'}… ou maintenez le micro`
-                }
-                aria-label="Message d’équipe"
-                className="flex-1 min-h-[42px] max-h-24 px-3.5 py-2.5 rounded-2xl liquid-glass-input text-[13.5px] text-slate-900 placeholder:text-slate-400 outline-none resize-none leading-relaxed"
-              />
-
-              {/* Send Button (if text entered) */}
-              {draft.trim() && (
-                <button
-                  type="submit"
-                  disabled={sending}
-                  data-testid="send-team-message-btn"
-                  className="h-10 px-3.5 rounded-2xl liquid-glass-btn-primary text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 shrink-0 shadow-sm active:scale-95 accordee-transition"
-                  title="Envoyer le message texte"
-                >
-                  <SendIcon className="w-4 h-4" />
-                </button>
-              )}
-
-              {/* WhatsApp Hold-To-Talk Microphone Button ("juste le micro") */}
-              <button
-                type="button"
-                onPointerDown={handlePointerDown}
-                onMouseDown={handlePointerDown}
-                onTouchStart={handlePointerDown}
-                onClick={handleMicClick}
-                data-testid="whatsapp-mic-hold-btn"
-                aria-label="Enregistrer un vocal WhatsApp (maintenir pour parler, relâcher pour envoyer)"
-                title="Maintenir pour parler · Relâcher pour envoyer"
-                className="w-10 h-10 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-110 active:bg-emerald-700 text-white flex items-center justify-center shrink-0 shadow-md transition-all cursor-pointer select-none border border-emerald-400/50"
+          {/* Dynamic Switch: Recording Tray vs Text Input + WhatsApp Mic */}
+          <AnimatePresence mode="wait">
+            {isRecording ? (
+              /* WhatsApp Live Voice Recording Tray with Animations */
+              <motion.div
+                key="recording-tray"
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 14 }}
+                transition={{ duration: 0.18 }}
+                data-testid="whatsapp-recording-tray"
+                className={`p-3 sm:p-3.5 rounded-2xl border flex items-center justify-between gap-3 shadow-sm transition-colors ${
+                  isDragCancelled
+                    ? 'bg-rose-100/90 border-rose-300 text-rose-950'
+                    : 'bg-emerald-50/95 border-emerald-300 text-emerald-950'
+                }`}
               >
-                <MicIcon className="w-5 h-5 text-white" />
-              </button>
-            </div>
-          )}
+                {/* Live Blink Red Recording Indicator & Timer */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="w-3 h-3 rounded-full bg-rose-600 animate-ping" />
+                  <span className="w-3 h-3 rounded-full bg-rose-600 -ml-5 shrink-0" />
+                  <span className="font-mono-num font-bold text-[14px] text-rose-700">
+                    {Math.floor(recordSeconds / 60)}:{recordSeconds % 60 < 10 ? '0' : ''}{recordSeconds % 60}
+                  </span>
+                </div>
+
+                {/* Animated Dancing Equalizer Soundwave */}
+                <div className="flex-1 flex items-center justify-center gap-1 overflow-hidden px-2">
+                  <div className="flex items-center gap-1 h-5">
+                    {[40, 80, 50, 100, 70, 90, 40, 85, 60, 95].map((h, i) => (
+                      <motion.span
+                        key={i}
+                        animate={{ height: ['25%', `${h}%`, '20%'] }}
+                        transition={{
+                          repeat: Infinity,
+                          duration: 0.45 + (i % 4) * 0.15,
+                          ease: 'easeInOut',
+                          delay: i * 0.04,
+                        }}
+                        className="w-1 bg-emerald-600 rounded-full"
+                      />
+                    ))}
+                  </div>
+                  <motion.span
+                    animate={{ x: [0, -4, 0] }}
+                    transition={{ repeat: Infinity, duration: 1.5, ease: 'easeInOut' }}
+                    className="text-[11.5px] sm:text-[12px] font-semibold text-slate-700 truncate ml-2"
+                  >
+                    {isDragCancelled
+                      ? '⚠️ Annulation détectée'
+                      : isLockedMode
+                      ? 'Enregistrement en cours…'
+                      : 'Maintenez et parlez · Relâchez pour envoyer'}
+                  </motion.span>
+                </div>
+
+                {/* Cancel or Locked-Send Button */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.92 }}
+                    onClick={cancelRecording}
+                    data-testid="cancel-voice-btn"
+                    className="px-3 py-1.5 rounded-xl bg-white/95 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 text-[11.5px] font-bold inline-flex items-center gap-1.5 transition-colors shadow-2xs"
+                  >
+                    <CloseIcon className="w-3 h-3 text-rose-500" />
+                    <span>Annuler</span>
+                  </motion.button>
+
+                  {isLockedMode && (
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.92 }}
+                      onClick={() => stopAndSendVoice(false)}
+                      data-testid="send-locked-voice-btn"
+                      className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-bold shadow-md inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <SendIcon className="w-3.5 h-3.5" />
+                      <span>Envoyer</span>
+                    </motion.button>
+                  )}
+                </div>
+              </motion.div>
+            ) : (
+              /* Normal Input Row: Textarea + WhatsApp Microphone Button */
+              <motion.div
+                key="normal-composer"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="flex items-end gap-2 relative"
+              >
+                <textarea
+                  rows={1}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault()
+                      handleSend()
+                    }
+                  }}
+                  placeholder={
+                    selectedChannel === TEAM_GENERAL_CHANNEL_ID
+                      ? `Message à tout le monde… ou maintenez le micro`
+                      : `Message à ${selectedPartner?.shortName || 'l’agent'}… ou maintenez le micro`
+                  }
+                  aria-label="Message d’équipe"
+                  className="flex-1 min-h-[44px] max-h-24 px-3.5 py-2.5 rounded-2xl liquid-glass-input text-[13.5px] text-slate-900 placeholder:text-slate-400 outline-none resize-none leading-relaxed"
+                />
+
+                {/* Send Button (if text entered) */}
+                {draft.trim() && (
+                  <motion.button
+                    type="submit"
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.92 }}
+                    disabled={sending}
+                    data-testid="send-team-message-btn"
+                    className="h-11 px-3.5 rounded-2xl liquid-glass-btn-primary text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 shrink-0 shadow-sm transition-all"
+                    title="Envoyer le message texte"
+                  >
+                    <SendIcon className="w-4 h-4" />
+                  </motion.button>
+                )}
+
+                {/* WhatsApp Hold-To-Talk Microphone Button with Radar Animation ("juste le micro") */}
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.94 }}
+                  onPointerDown={handlePointerDown}
+                  onMouseDown={handlePointerDown}
+                  onTouchStart={handlePointerDown}
+                  onClick={handleMicClick}
+                  data-testid="whatsapp-mic-hold-btn"
+                  aria-label="Enregistrer un vocal WhatsApp (maintenir pour parler, relâcher pour envoyer)"
+                  title="Maintenir pour parler · Relâcher pour envoyer"
+                  className="relative w-12 h-12 sm:w-11 sm:h-11 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-700 text-white flex items-center justify-center shrink-0 shadow-md transition-all cursor-pointer select-none border border-emerald-400/50"
+                >
+                  <MicIcon className="w-5 h-5 text-white relative z-10" />
+                </motion.button>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Subtext helper matching user expectations */}
           <div className="flex items-center justify-between text-[10.5px] text-slate-400 px-1 pt-0.5">
-            <span>
-              💡 <strong>Vocal WhatsApp :</strong> Maintenez le bouton vert micro, parlez, et relâchez : l’audio est envoyé et audible immédiatement.
+            <span className="truncate">
+              💡 <strong>Vocal WhatsApp :</strong> Maintenez le bouton micro vert, parlez, et relâchez : l’audio part instantanément.
             </span>
-            <span className="font-mono-num hidden sm:inline text-slate-400">
-              {selectedChannel === TEAM_GENERAL_CHANNEL_ID ? 'Diffusion : Tout le monde' : `Direct : ${selectedPartner?.shortName || 'Agent'}`}
+            <span className="font-mono-num hidden sm:inline text-slate-400 shrink-0 ml-2">
+              {selectedChannel === TEAM_GENERAL_CHANNEL_ID
+                ? 'Diffusion : Tout le monde'
+                : `Direct : ${selectedPartner?.shortName || 'Agent'}`}
             </span>
           </div>
         </form>

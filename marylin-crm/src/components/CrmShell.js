@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/router'
-import { motion, MotionConfig } from 'framer-motion'
+import { motion, MotionConfig, AnimatePresence } from 'framer-motion'
 import {
   ArrowRightIcon,
   BellIcon,
@@ -450,18 +450,31 @@ export default function CrmShell({
         </motion.aside>
       </div>
 
-      {/* Mobile Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex p-2">
-          <div className="fixed inset-0 bg-slate-900/25 backdrop-blur-sm" onClick={() => setMobileMenuOpen(false)} />
-          <aside
-            data-sidebar-state="expanded"
-            className="relative z-10 w-[284px] liquid-glass-sidebar rounded-[24px] h-full"
-          >
-            {renderSidebarContent(true)}
-          </aside>
-        </div>
-      )}
+      {/* Mobile Drawer with Fluid Spring Animations */}
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <div className="fixed inset-0 z-50 md:hidden flex p-2">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="fixed inset-0 bg-slate-900/30 backdrop-blur-sm"
+              onClick={() => setMobileMenuOpen(false)}
+            />
+            <motion.aside
+              initial={{ x: -300, opacity: 0.8 }}
+              animate={{ x: 0, opacity: 1 }}
+              exit={{ x: -300, opacity: 0.8 }}
+              transition={{ type: 'spring', damping: 26, stiffness: 320 }}
+              data-sidebar-state="expanded"
+              className="relative z-10 w-[288px] liquid-glass-sidebar rounded-[24px] h-full shadow-2xl overflow-hidden flex flex-col"
+            >
+              {renderSidebarContent(true)}
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Main Liquid Glass Framed Workspace */}
       <div className="flex-1 min-w-0 p-0 md:p-2.5 flex flex-col relative z-10">

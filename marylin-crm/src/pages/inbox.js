@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/router'
+import { motion } from 'framer-motion'
 import CrmShell from '../components/CrmShell'
 import TeamInboxPanel from '../components/TeamInboxPanel'
 import {
@@ -136,36 +137,38 @@ export default function InboxPage() {
       onSelectLead={(lead) => setDrawerLead(lead)}
     >
       {/* Primary Space Switcher inside Boîte de réception */}
-      <div className="px-4 md:px-6 min-h-[52px] py-2 liquid-glass-bar flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 overflow-x-auto" role="tablist" aria-label="Espaces de la boîte de réception">
-          <button
+      <div className="px-3.5 sm:px-6 min-h-[52px] py-2 liquid-glass-bar flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 overflow-x-auto w-full sm:w-auto" role="tablist" aria-label="Espaces de la boîte de réception">
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.95 }}
             role="tab"
             data-testid="inbox-tab-team"
             aria-selected={sectionView === 'team'}
             onClick={() => setSectionView('team')}
-            className={`inline-flex items-center gap-2 px-3 h-8 rounded-xl text-[12.5px] font-semibold whitespace-nowrap shrink-0 accordee-transition ${
+            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-3.5 h-10 sm:h-9 rounded-xl text-[12.5px] font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
               sectionView === 'team'
-                ? 'bg-white/95 text-slate-950 shadow-sm border border-emerald-200/80'
+                ? 'bg-white/95 text-slate-950 shadow-sm border border-emerald-300/80 ring-1 ring-emerald-200/50'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
             }`}
           >
             <UsersGroupIcon className="w-4 h-4 text-emerald-600" />
             <span>Équipe & Agents</span>
             {teamUnreadCount > 0 && (
-              <span className="font-mono-num text-[11px] bg-emerald-600 text-white px-1.5 py-0.5 rounded-full leading-none">
+              <span className="font-mono-num text-[10.5px] font-bold bg-emerald-600 text-white px-1.5 py-0.5 rounded-full leading-none">
                 {teamUnreadCount}
               </span>
             )}
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.95 }}
             role="tab"
             data-testid="inbox-tab-alerts"
             aria-selected={sectionView === 'alerts'}
             onClick={() => setSectionView('alerts')}
-            className={`inline-flex items-center gap-2 px-3 h-8 rounded-xl text-[12.5px] font-semibold whitespace-nowrap shrink-0 accordee-transition ${
+            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-3.5 h-10 sm:h-9 rounded-xl text-[12.5px] font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
               sectionView === 'alerts'
                 ? 'bg-white/95 text-slate-950 shadow-sm border border-white'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
@@ -173,10 +176,10 @@ export default function InboxPage() {
           >
             <BellIcon className="w-4 h-4 text-slate-500" />
             <span>Alertes CRM</span>
-            <span className="font-mono-num text-[11px] text-slate-500 bg-white/80 px-1.5 py-0.5 rounded-full leading-none">
+            <span className="font-mono-num text-[10.5px] font-bold text-slate-500 bg-white/80 px-1.5 py-0.5 rounded-full leading-none">
               {unreadCount}
             </span>
-          </button>
+          </motion.button>
         </div>
 
         {sectionView === 'team' ? (
