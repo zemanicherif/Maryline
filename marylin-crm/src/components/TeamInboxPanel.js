@@ -381,18 +381,14 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
             >
               {getInitials(activeMember?.name || 'M')}
             </span>
-            <select
-              aria-label="Changer de membre actif dans la messagerie"
-              value={activeMemberId}
-              onChange={(e) => teamSession?.setActiveMemberId(e.target.value)}
-              className="flex-1 h-10 sm:h-9 px-2.5 rounded-xl liquid-glass-input text-[12.5px] font-semibold text-slate-900 outline-none cursor-pointer"
-            >
-              {members.map((member) => (
-                <option key={member.id} value={member.id}>
-                  {member.name} · {member.space === 'proprietaire' ? 'Propriétaire' : 'Agent commercial'}
-                </option>
-              ))}
-            </select>
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] font-semibold text-slate-900 truncate">
+                {activeMember?.name || 'Mon profil'}
+              </div>
+              <div className="text-[11.5px] text-slate-600 truncate">
+                {activeMember?.space === 'proprietaire' ? 'Propriétaire' : activeMember?.role || 'Agent commercial'}
+              </div>
+            </div>
           </div>
         </div>
 

@@ -13,6 +13,7 @@ import {
   InboxIcon,
   IntegrationsIcon,
   LeadsIcon,
+  LogoutIcon,
   MeetingsIcon,
   MessagesIcon,
   OrdersIcon,
@@ -27,14 +28,23 @@ import { formatCfa, formatRelativeActivity, getAvatarGradient, getInitials, getS
 import { useSidebar } from '../lib/sidebar-context'
 import { useTeamSession } from '../lib/team-session-context'
 
-function MarylineGlassEmblem() {
+function WorkspaceGlassEmblem({ brandName }) {
+  const cleanName = String(brandName || '').trim()
+  const isLegacyMaryline = cleanName.toUpperCase() === 'MARYLINE'
+  if (isLegacyMaryline) {
+    return (
+      <span className="w-8 h-8 rounded-full bg-white flex items-center justify-center shrink-0 shadow-[0_6px_14px_-4px_rgba(15,23,20,0.25)] border border-white/80 overflow-hidden">
+        <img
+          src="/assets/aistudio/ba642935-e668-43db-8e8c-db1e8775f408_5c67b4a8.jpg"
+          alt={`Logo ${cleanName}`}
+          className="w-full h-full object-cover scale-[1.12]"
+        />
+      </span>
+    )
+  }
   return (
-    <span className="w-8 h-8 rounded-full bg-white flex items-center justify-center shrink-0 shadow-[0_6px_14px_-4px_rgba(15,23,20,0.25)] border border-white/80 overflow-hidden">
-      <img
-        src="/assets/aistudio/ba642935-e668-43db-8e8c-db1e8775f408_5c67b4a8.jpg"
-        alt="Logo Maryline"
-        className="w-full h-full object-cover scale-[1.12]"
-      />
+    <span className="w-8 h-8 rounded-full bg-gradient-to-br from-emerald-500 to-teal-700 text-white font-display text-[12px] font-bold flex items-center justify-center shrink-0 shadow-[0_6px_14px_-4px_rgba(15,23,20,0.25)] border border-white/80">
+      {getInitials(cleanName || 'CRM')}
     </span>
   )
 }
@@ -126,27 +136,39 @@ export default function CrmShell({
   const ordersActive = counts.ordersActive ?? 0
   const openTickets = counts.openTickets ?? 0
 
+  const boutiqueName = teamSession?.boutiqueName || 'Mon Entreprise'
+  const boutiqueSubtitle = teamSession?.boutiqueSubtitle || 'Espace & Pipeline'
+  const canAccess = (permKey) => (teamSession?.hasPermission ? teamSession.hasPermission(permKey) : true)
+
   const mainNav = [
-    { href: '/', label: 'Accueil/IA', icon: HomeSparkIcon, key: 'home', shortcut: '⌘Y' },
-    { href: '/dashboard', label: 'Tableau de bord', icon: DashboardIcon, key: 'dashboard' },
-    { href: '/inbox', label: 'Boîte de réception', icon: InboxIcon, key: 'inbox', badge: inboxUnread > 0 ? inboxUnread : null, badgeTone: teamUnread > 0 ? 'emerald' : undefined },
-    { href: '/messages', label: 'Messages', icon: MessagesIcon, key: 'messages', badge: messagesUnread > 0 ? messagesUnread : null },
-    { href: '/meetings', label: 'Réunions', icon: MeetingsIcon, key: 'meetings', badge: meetingsUpcoming > 0 ? meetingsUpcoming : null },
-  ]
+    { href: '/', label: 'Accueil/IA', icon: HomeSparkIcon, key: 'home', permKey: 'mentor', shortcut: '⌘Y' },
+    { href: '/dashboard', label: 'Tableau de bord', icon: DashboardIcon, key: 'dashboard', permKey: 'dashboard' },
+    { href: '/inbox', label: 'Boîte de réception', icon: InboxIcon, key: 'inbox', permKey: 'inbox', badge: inboxUnread > 0 ? inboxUnread : null, badgeTone: teamUnread > 0 ? 'emerald' : undefined },
+    { href: '/messages', label: 'Messages', icon: MessagesIcon, key: 'messages', permKey: 'messages', badge: messagesUnread > 0 ? messagesUnread : null },
+    { href: '/meetings', label: 'Réunions', icon: MeetingsIcon, key: 'meetings', permKey: 'meetings', badge: meetingsUpcoming > 0 ? meetingsUpcoming : null },
+  ].filter((item) => canAccess(item.permKey))
 
   const companyLinks = [
-    { href: '/products', label: 'Catalogue produits', icon: ProductsIcon, key: 'products', badge: productsCount > 0 ? productsCount : null },
-    { href: '/orders', label: 'Suivi commandes', icon: OrdersIcon, key: 'orders', badge: ordersActive > 0 ? ordersActive : null, badgeTone: 'emerald' },
-    { href: '/tasks', label: 'Relances & tâches', icon: TasksIcon, key: 'tasks', badge: resolvedOverdue > 0 ? resolvedOverdue : null, badgeTone: 'amber' },
-    { href: '/leads', label: 'Prospects', icon: LeadsIcon, key: 'leads', badge: resolvedLeadsCount },
-    { href: '/customers', label: 'Clients', icon: CustomersIcon, key: 'customers' },
-  ]
+    { href: '/products', label: 'Catalogue produits', icon: ProductsIcon, key: 'products', permKey: 'products', badge: productsCount > 0 ? productsCount : null },
+    { href: '/orders', label: 'Suivi commandes', icon: OrdersIcon, key: 'orders', permKey: 'orders', badge: ordersActive > 0 ? ordersActive : null, badgeTone: 'emerald' },
+    { href: '/tasks', label: 'Relances & tâches', icon: TasksIcon, key: 'tasks', permKey: 'tasks', badge: resolvedOverdue > 0 ? resolvedOverdue : null, badgeTone: 'amber' },
+    { href: '/leads', label: 'Prospects', icon: LeadsIcon, key: 'leads', permKey: 'leads', badge: resolvedLeadsCount },
+    { href: '/customers', label: 'Clients', icon: CustomersIcon, key: 'customers', permKey: 'customers' },
+  ].filter((item) => canAccess(item.permKey))
 
   const supportLinks = [
-    { href: '/settings', label: 'Paramètres', icon: SettingsIcon, key: 'settings' },
-    { href: '/integrations', label: 'Intégrations', icon: IntegrationsIcon, key: 'integrations' },
-    { href: '/support', label: 'Support & Aide', icon: SupportIcon, key: 'support', badge: openTickets > 0 ? openTickets : null },
-  ]
+    { href: '/settings', label: 'Paramètres', icon: SettingsIcon, key: 'settings', permKey: 'settings' },
+    { href: '/integrations', label: 'Intégrations', icon: IntegrationsIcon, key: 'integrations', permKey: 'integrations' },
+    { href: '/support', label: 'Support & Aide', icon: SupportIcon, key: 'support', permKey: 'support', badge: openTickets > 0 ? openTickets : null },
+  ].filter((item) => canAccess(item.permKey))
+
+  const topQuickLinks = [
+    { href: '/', label: 'Accueil/IA', key: 'home', permKey: 'mentor' },
+    { href: '/dashboard', label: 'Tableau de bord', key: 'dashboard', permKey: 'dashboard' },
+    { href: '/products', label: 'Catalogue', key: 'products', permKey: 'products' },
+    { href: '/orders', label: 'Commandes', key: 'orders', permKey: 'orders' },
+    { href: '/leads', label: 'Prospects', key: 'leads', permKey: 'leads' },
+  ].filter((item) => canAccess(item.permKey))
 
   const matchingLeads = useMemo(() => {
     const q = cmdQuery.trim().toLocaleLowerCase('fr')
@@ -266,15 +288,15 @@ export default function CrmShell({
         />
         {/* Workspace Header (Flowly-inspired emblem + subtitle + floating collapse toggle) */}
         <div className={`flex items-center ${isCollapsedMode ? 'justify-center px-2' : 'justify-between px-4'} pt-3.5 pb-2.5 border-b border-emerald-950/[0.06]`}>
-          <Link href="/" className="flex items-center gap-2.5 min-w-0" onClick={() => isMobile && setMobileMenuOpen(false)}>
-            <MarylineGlassEmblem />
+          <Link href={mainNav[0]?.href || '/'} className="flex items-center gap-2.5 min-w-0" onClick={() => isMobile && setMobileMenuOpen(false)}>
+            <WorkspaceGlassEmblem brandName={boutiqueName} />
             {!isCollapsedMode && (
               <div className="min-w-0">
                 <div className="font-display text-[14px] font-bold tracking-tight text-slate-900 truncate leading-tight">
-                  MARYLINE
+                  {boutiqueName}
                 </div>
                 <div className="text-[11px] text-slate-500 truncate leading-tight mt-0.5">
-                  Boutique & Pipeline
+                  {boutiqueSubtitle}
                 </div>
               </div>
             )}
@@ -335,29 +357,33 @@ export default function CrmShell({
           className="flex-1 flex flex-col justify-between py-1 space-y-1.5 overflow-y-auto accordee-scroll min-h-0"
           aria-label="Navigation principale"
         >
-          <div>
-            {!isCollapsedMode ? (
-              <div className="px-4 py-0.5 text-[10px] font-semibold tracking-[0.08em] text-slate-500">
-                PRINCIPAL
-              </div>
-            ) : (
-              <div className="px-2 pb-0.5 text-center text-[10px] font-semibold tracking-wider text-slate-500">
-                PRI
-              </div>
-            )}
-            <div className="mt-0.5 space-y-0.5">
-              {mainNav.map((item) => renderNavItem(item, isMobile))}
-            </div>
-          </div>
-
-          <div className="pt-1.5 border-t border-emerald-950/[0.06]">
-            {renderSectionLabel('BOUTIQUE & VENTES', 'BOU...', companyOpen, () => setCompanyOpen((v) => !v), isMobile)}
-            {(companyOpen || isCollapsedMode) && (
+          {mainNav.length > 0 && (
+            <div>
+              {!isCollapsedMode ? (
+                <div className="px-4 py-0.5 text-[10px] font-semibold tracking-[0.08em] text-slate-500">
+                  PRINCIPAL
+                </div>
+              ) : (
+                <div className="px-2 pb-0.5 text-center text-[10px] font-semibold tracking-wider text-slate-500">
+                  PRI
+                </div>
+              )}
               <div className="mt-0.5 space-y-0.5">
-                {companyLinks.map((item) => renderNavItem(item, isMobile))}
+                {mainNav.map((item) => renderNavItem(item, isMobile))}
               </div>
-            )}
-          </div>
+            </div>
+          )}
+
+          {companyLinks.length > 0 && (
+            <div className="pt-1.5 border-t border-emerald-950/[0.06]">
+              {renderSectionLabel('ACTIVITÉ & VENTES', 'ACT...', companyOpen, () => setCompanyOpen((v) => !v), isMobile)}
+              {(companyOpen || isCollapsedMode) && (
+                <div className="mt-0.5 space-y-0.5">
+                  {companyLinks.map((item) => renderNavItem(item, isMobile))}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="pt-1.5 border-t border-emerald-950/[0.06]">
             {renderSectionLabel('SUPPORT', 'SUP...', supportOpen, () => setSupportOpen((v) => !v), isMobile)}
@@ -372,39 +398,60 @@ export default function CrmShell({
         {/* Bottom Profile Footer */}
         <div className="p-2.5 border-t border-emerald-950/[0.06]">
           {!isCollapsedMode ? (
-            <Link
-              href="/inbox"
-              className="flex items-center justify-between px-2.5 py-1.5 rounded-xl hover:bg-white/70 accordee-transition"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold text-slate-900 shrink-0 border border-white shadow-sm"
-                  style={{ background: teamSession?.activeMember?.gradient || 'linear-gradient(135deg, #DCFCE7 0%, #A7F3D0 55%, #E0F2FE 100%)' }}
-                >
-                  {getInitials(teamSession?.activeMember?.name || 'Maryline')}
-                </span>
-                <div className="min-w-0">
-                  <div className="text-[12.5px] font-medium text-slate-900 truncate leading-tight">
-                    {teamSession?.activeMember?.name || 'Maryline Diop'}
+            canAccess('inbox') ? (
+              <Link
+                href="/inbox"
+                className="flex items-center justify-between px-2.5 py-1.5 rounded-xl hover:bg-white/70 accordee-transition"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold text-slate-900 shrink-0 border border-white shadow-sm"
+                    style={{ background: teamSession?.activeMember?.gradient || 'linear-gradient(135deg, #DCFCE7 0%, #A7F3D0 55%, #E0F2FE 100%)' }}
+                  >
+                    {getInitials(teamSession?.activeMember?.name || boutiqueName)}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-medium text-slate-900 truncate leading-tight">
+                      {teamSession?.activeMember?.name || 'Membre connecté'}
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate leading-tight">
+                      {teamSession?.activeMember?.role || 'Espace personnel'}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-500 truncate leading-tight">
-                    {teamSession?.activeMember?.role || 'Propriétaire'}
+                </div>
+                {teamUnread > 0 && (
+                  <span className="text-[10.5px] font-mono-num font-semibold text-emerald-800 bg-emerald-100/90 border border-emerald-200 rounded-full px-1.5 py-0.5 leading-none">
+                    {teamUnread}
+                  </span>
+                )}
+              </Link>
+            ) : (
+              <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold text-slate-900 shrink-0 border border-white shadow-sm"
+                    style={{ background: teamSession?.activeMember?.gradient || 'linear-gradient(135deg, #DCFCE7 0%, #A7F3D0 55%, #E0F2FE 100%)' }}
+                  >
+                    {getInitials(teamSession?.activeMember?.name || boutiqueName)}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-medium text-slate-900 truncate leading-tight">
+                      {teamSession?.activeMember?.name || 'Membre connecté'}
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate leading-tight">
+                      {teamSession?.activeMember?.role || 'Espace personnel'}
+                    </div>
                   </div>
                 </div>
               </div>
-              {teamUnread > 0 && (
-                <span className="text-[10.5px] font-mono-num font-semibold text-emerald-800 bg-emerald-100/90 border border-emerald-200 rounded-full px-1.5 py-0.5 leading-none">
-                  {teamUnread}
-                </span>
-              )}
-            </Link>
+            )
           ) : (
             <div className="flex justify-center py-1">
               <span
                 className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold text-slate-900 border border-white shadow-sm"
                 style={{ background: teamSession?.activeMember?.gradient || 'linear-gradient(135deg, #DCFCE7 0%, #A7F3D0 55%, #E0F2FE 100%)' }}
               >
-                {getInitials(teamSession?.activeMember?.name || 'Maryline')}
+                {getInitials(teamSession?.activeMember?.name || boutiqueName)}
               </span>
             </div>
           )}
@@ -473,59 +520,70 @@ export default function CrmShell({
                 <SidebarToggleIcon className="w-4 h-4" />
               </button>
               <nav aria-label="Fil d'Ariane" className="flex items-center gap-2 text-[13px] font-medium text-slate-900 whitespace-nowrap shrink-0">
-                <Link href="/" className="flex items-center gap-2 text-slate-500 hover:text-slate-900 accordee-transition">
-                  <span className="w-6 h-6 rounded-full bg-white flex items-center justify-center shrink-0 shadow-sm border border-white/80 overflow-hidden">
-                    <img src="/assets/aistudio/ba642935-e668-43db-8e8c-db1e8775f408_5c67b4a8.jpg" alt="Logo Maryline" className="w-full h-full object-cover scale-[1.12]" />
-                  </span>
-                  <span className="font-display font-bold text-slate-900 tracking-tight">MARYLINE</span>
+                <Link href={mainNav[0]?.href || '/'} className="flex items-center gap-2 text-slate-500 hover:text-slate-900 accordee-transition">
+                  {boutiqueName.toUpperCase() === 'MARYLINE' ? (
+                    <span className="w-6 h-6 rounded-full bg-white flex items-center justify-center shrink-0 shadow-sm border border-white/80 overflow-hidden">
+                      <img src="/assets/aistudio/ba642935-e668-43db-8e8c-db1e8775f408_5c67b4a8.jpg" alt={`Logo ${boutiqueName}`} className="w-full h-full object-cover scale-[1.12]" />
+                    </span>
+                  ) : (
+                    <span className="w-6 h-6 rounded-full bg-gradient-to-br from-emerald-500 to-teal-700 text-white text-[10px] font-bold flex items-center justify-center shrink-0 shadow-sm border border-white/80">
+                      {getInitials(boutiqueName)}
+                    </span>
+                  )}
+                  <span className="font-display font-bold text-slate-900 tracking-tight max-w-[150px] truncate">{boutiqueName}</span>
                 </Link>
                 <span className="text-slate-300" aria-hidden="true">/</span>
                 <span className="truncate max-w-[200px]">{breadcrumb}</span>
               </nav>
             </div>
 
-            {/* Zone 2: Concise Top Nav Links (5 single-line links) */}
+            {/* Zone 2: Concise Top Nav Links (Filtered by active member permissions) */}
             <div className="hidden xl:flex items-center gap-5 text-[13px] font-medium text-slate-600">
-              <Link href="/" className={`whitespace-nowrap shrink-0 hover:text-slate-900 accordee-transition ${active === 'home' ? 'text-slate-900 font-semibold' : ''}`}>
-                Accueil/IA
-              </Link>
-              <Link href="/dashboard" className={`whitespace-nowrap shrink-0 hover:text-slate-900 accordee-transition ${active === 'dashboard' ? 'text-slate-900 font-semibold' : ''}`}>
-                Tableau de bord
-              </Link>
-              <Link href="/products" className={`whitespace-nowrap shrink-0 hover:text-slate-900 accordee-transition ${active === 'products' ? 'text-slate-900 font-semibold' : ''}`}>
-                Catalogue
-              </Link>
-              <Link href="/orders" className={`whitespace-nowrap shrink-0 hover:text-slate-900 accordee-transition ${active === 'orders' ? 'text-slate-900 font-semibold' : ''}`}>
-                Commandes
-              </Link>
-              <Link href="/leads" className={`whitespace-nowrap shrink-0 hover:text-slate-900 accordee-transition ${active === 'leads' ? 'text-slate-900 font-semibold' : ''}`}>
-                Prospects
-              </Link>
+              {topQuickLinks.map((item) => (
+                <Link
+                  key={item.key}
+                  href={item.href}
+                  className={`whitespace-nowrap shrink-0 hover:text-slate-900 accordee-transition ${active === item.key ? 'text-slate-900 font-semibold' : ''}`}
+                >
+                  {item.label}
+                </Link>
+              ))}
             </div>
 
-            {/* Zone 3: Active Team Member & In-Site Notifications */}
+            {/* Zone 3: Signed-in Member Badge, Notifications & Logout */}
             <div className="flex items-center gap-2 shrink-0">
-              {teamSession && teamSession.members?.length > 0 && (
-                <label className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full liquid-glass-pill text-[11.5px] text-slate-700">
+              {teamSession?.activeMember && (
+                <div
+                  data-testid="active-member-badge"
+                  className="hidden sm:inline-flex items-center gap-2 h-8 px-2.5 rounded-full liquid-glass-pill text-[11.5px] text-slate-800"
+                >
                   <span
                     className="w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold text-slate-900 shrink-0"
-                    style={{ background: teamSession.activeMember?.gradient || 'linear-gradient(135deg, #DCFCE7, #BBF7D0)' }}
+                    style={{ background: teamSession.activeMember.gradient || 'linear-gradient(135deg, #DCFCE7, #BBF7D0)' }}
                   >
-                    {getInitials(teamSession.activeMember?.name || 'M')}
+                    {getInitials(teamSession.activeMember.name)}
                   </span>
-                  <select
-                    aria-label="Profil d’équipe actif"
-                    value={teamSession.activeMemberId}
-                    onChange={(e) => teamSession.setActiveMemberId(e.target.value)}
-                    className="bg-transparent outline-none font-medium text-slate-800 cursor-pointer pr-1 text-[11.5px]"
-                  >
-                    {teamSession.members.map((member) => (
-                      <option key={member.id} value={member.id}>
-                        {member.shortName || member.firstName} ({member.space === 'proprietaire' ? 'Propriétaire' : 'Agent'})
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  <span className="font-semibold text-slate-900 whitespace-nowrap">
+                    {teamSession.activeMember.shortName || teamSession.activeMember.firstName}
+                  </span>
+                  <span className="text-slate-400" aria-hidden="true">·</span>
+                  <span className="text-slate-600 whitespace-nowrap">
+                    {teamSession.activeMember.space === 'proprietaire' ? 'Propriétaire' : 'Agent'}
+                  </span>
+                </div>
+              )}
+
+              {teamSession?.authenticated && (
+                <button
+                  type="button"
+                  onClick={() => teamSession.logout()}
+                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full liquid-glass-pill text-[11.5px] font-medium text-slate-700 hover:text-slate-950 hover:bg-white/85 accordee-transition"
+                  aria-label="Se déconnecter"
+                  title="Verrouiller et changer de compte"
+                >
+                  <LogoutIcon className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Déconnexion</span>
+                </button>
               )}
 
               <div className="relative" ref={notifRef}>
@@ -617,16 +675,18 @@ export default function CrmShell({
                       )}
                     </div>
 
-                    <div className="pt-2 border-t border-slate-900/[0.07]">
-                      <Link
-                        href="/inbox?view=team"
-                        onClick={() => setNotifOpen(false)}
-                        className="w-full h-8 rounded-xl liquid-glass-btn-primary text-white text-[12px] font-medium flex items-center justify-center gap-1.5"
-                      >
-                        <span>Ouvrir la discussion d’équipe</span>
-                        <ArrowRightIcon className="w-3.5 h-3.5" />
-                      </Link>
-                    </div>
+                    {canAccess('inbox') && (
+                      <div className="pt-2 border-t border-slate-900/[0.07]">
+                        <Link
+                          href="/inbox?view=team"
+                          onClick={() => setNotifOpen(false)}
+                          className="w-full h-8 rounded-xl liquid-glass-btn-primary text-white text-[12px] font-medium flex items-center justify-center gap-1.5"
+                        >
+                          <span>Ouvrir la discussion d’équipe</span>
+                          <ArrowRightIcon className="w-3.5 h-3.5" />
+                        </Link>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -720,33 +780,35 @@ export default function CrmShell({
                 <div className="px-2.5 py-1 text-[11px] font-medium text-slate-500">Navigation rapide</div>
                 <div className="grid grid-cols-2 gap-1">
                   {[
-                    { label: 'Accueil/IA', href: '/' },
-                    { label: 'Tableau de bord', href: '/dashboard' },
-                    { label: 'Boîte de réception', href: '/inbox' },
-                    { label: 'Messages', href: '/messages' },
-                    { label: 'Réunions & RDV', href: '/meetings' },
-                    { label: 'Catalogue produits', href: '/products' },
-                    { label: 'Suivi des commandes', href: '/orders' },
-                    { label: 'Relances & tâches', href: '/tasks' },
-                    { label: 'Pipeline prospects', href: '/leads' },
-                    { label: 'Clients gagnés', href: '/customers' },
-                    { label: 'Paramètres', href: '/settings' },
-                    { label: 'Intégrations', href: '/integrations' },
-                    { label: 'Support & Aide', href: '/support' },
-                  ].map((item) => (
-                    <button
-                      key={item.href}
-                      type="button"
-                      onClick={() => {
-                        setCmdOpen(false)
-                        router.push(item.href)
-                      }}
-                      className="flex items-center justify-between px-2.5 py-2 rounded-lg text-[12.5px] text-slate-700 hover:bg-white/85 text-left accordee-transition"
-                    >
-                      <span>{item.label}</span>
-                      <ArrowRightIcon className="w-3.5 h-3.5 text-slate-400" />
-                    </button>
-                  ))}
+                    { label: 'Accueil/IA', href: '/', permKey: 'mentor' },
+                    { label: 'Tableau de bord', href: '/dashboard', permKey: 'dashboard' },
+                    { label: 'Boîte de réception', href: '/inbox', permKey: 'inbox' },
+                    { label: 'Messages', href: '/messages', permKey: 'messages' },
+                    { label: 'Réunions & RDV', href: '/meetings', permKey: 'meetings' },
+                    { label: 'Catalogue produits', href: '/products', permKey: 'products' },
+                    { label: 'Suivi des commandes', href: '/orders', permKey: 'orders' },
+                    { label: 'Relances & tâches', href: '/tasks', permKey: 'tasks' },
+                    { label: 'Pipeline prospects', href: '/leads', permKey: 'leads' },
+                    { label: 'Clients gagnés', href: '/customers', permKey: 'customers' },
+                    { label: 'Paramètres', href: '/settings', permKey: 'settings' },
+                    { label: 'Intégrations', href: '/integrations', permKey: 'integrations' },
+                    { label: 'Support & Aide', href: '/support', permKey: 'support' },
+                  ]
+                    .filter((item) => canAccess(item.permKey))
+                    .map((item) => (
+                      <button
+                        key={item.href}
+                        type="button"
+                        onClick={() => {
+                          setCmdOpen(false)
+                          router.push(item.href)
+                        }}
+                        className="flex items-center justify-between px-2.5 py-2 rounded-lg text-[12.5px] text-slate-700 hover:bg-white/85 text-left accordee-transition"
+                      >
+                        <span>{item.label}</span>
+                        <ArrowRightIcon className="w-3.5 h-3.5 text-slate-400" />
+                      </button>
+                    ))}
                 </div>
               </div>
 

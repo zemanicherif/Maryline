@@ -6,6 +6,14 @@ import {
   updateProduct,
 } from '../../lib/database'
 
+export const config = {
+  api: {
+    bodyParser: {
+      sizeLimit: '16mb',
+    },
+  },
+}
+
 export default async function handler(req, res) {
   try {
     if (req.method === 'GET') {

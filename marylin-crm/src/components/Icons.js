@@ -447,3 +447,22 @@ export function PauseIcon({ className = 'w-4 h-4' }) {
     </svg>
   )
 }
+
+export function LockIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <rect x="4" y="8.5" width="12" height="8.5" rx="2" />
+      <path d="M7 8.5V6a3 3 0 0 1 6 0v2.5" />
+    </svg>
+  )
+}
+
+export function LogoutIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M7.5 16.5H5A1.5 1.5 0 0 1 3.5 15V5A1.5 1.5 0 0 1 5 3.5h2.5" />
+      <path d="M12.5 13.5L16.5 10l-4-3.5M16.5 10H7.5" />
+    </svg>
+  )
+}
+

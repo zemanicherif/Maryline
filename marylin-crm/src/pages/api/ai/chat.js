@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai'
 import {
+  appendMentorMessages,
   getInboxItems,
   getLeadStats,
   getLeads,
@@ -8,6 +9,8 @@ import {
   getNotes,
   getOrders,
   getProducts,
+  getSettings,
+  getWorkerPublicById,
   getWorkers,
 } from '../../../lib/database'
 import {
@@ -15,9 +18,10 @@ import {
   buildGeminiSystemInstruction,
   sanitizeChatHistory,
 } from '../../../lib/ai-context'
-import { generateDeterministicBriefing } from '../../../lib/team-directory'
+import { generatePersonalMentorReply } from '../../../lib/mentor-engine'
+import { getSessionMemberIdFromRequest } from '../../../lib/server-auth'
 
-const GEMINI_MODEL = 'gemini-2.5-flash'
+const GEMINI_MODEL = 'gemini-4-hydrogen'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -26,14 +30,20 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { message, history = [], activeSpaceId = 'maryline' } = req.body || {}
+    const sessionMemberId = getSessionMemberIdFromRequest(req)
+    const sessionMember = sessionMemberId ? await getWorkerPublicById(sessionMemberId) : null
+    if (!sessionMember) {
+      return res.status(401).json({ error: 'Veuillez vous connecter avec votre code PIN personnel.' })
+    }
+
+    const { message, history = [] } = req.body || {}
     const trimmedMessage = String(message || '').trim()
 
     if (!trimmedMessage) {
-      return res.status(400).json({ error: 'Veuillez saisir une question ou une demande pour l’assistant IA.' })
+      return res.status(400).json({ error: 'Veuillez saisir une question ou un message pour votre mentor.' })
     }
 
-    const [workers, leads, stats, orders, meetings, messageThreads, inboxItems, notes, products] = await Promise.all([
+    const [workers, leads, stats, orders, meetings, messageThreads, inboxItems, notes, products, settings] = await Promise.all([
       getWorkers(),
       getLeads(),
       getLeadStats(),
@@ -43,7 +53,10 @@ export default async function handler(req, res) {
       getInboxItems(),
       getNotes(),
       getProducts(),
+      getSettings(),
     ])
+
+    const boutiqueName = settings?.boutique_name || 'Votre Entreprise'
 
     const snapshot = buildCrmSnapshot({
       workers,
@@ -55,61 +68,68 @@ export default async function handler(req, res) {
       inboxItems,
       notes,
       products,
-      activeSpaceId,
+      activeSpaceId: sessionMember.id,
+      boutiqueName,
     })
 
     const apiKey = process.env.GEMINI_API_KEY
     let replyText = ''
+    let usedModel = GEMINI_MODEL
 
     if (apiKey) {
-      try {
-        const systemInstruction = buildGeminiSystemInstruction(snapshot)
-        const contents = [
-          ...sanitizeChatHistory(history),
-          { role: 'user', parts: [{ text: trimmedMessage }] },
-        ]
+      const systemInstruction = buildGeminiSystemInstruction(snapshot)
+      const contents = [
+        ...sanitizeChatHistory(history),
+        { role: 'user', parts: [{ text: trimmedMessage }] },
+      ]
 
-        const ai = new GoogleGenAI({
-          apiKey,
-          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      })
+
+      const response = await ai.models.generateContent({
+        model: GEMINI_MODEL,
+        contents,
+        config: {
+          systemInstruction,
+        },
+      })
+
+      replyText = typeof response?.text === 'string' ? response.text.trim() : ''
+      if (!replyText) {
+        return res.status(502).json({
+          error: 'Le modèle Gemini n’a retourné aucune réponse. Réessayez dans un instant.',
         })
-
-        const response = await ai.models.generateContent({
-          model: GEMINI_MODEL,
-          contents,
-          config: {
-            systemInstruction,
-            temperature: 0.35,
-            maxOutputTokens: 1200,
-          },
-        })
-
-        replyText = typeof response?.text === 'string' ? response.text.trim() : ''
-      } catch (geminiErr) {
-        console.warn('Gemini API call failed, falling back to deterministic CRM briefing:', geminiErr?.message || geminiErr)
       }
-    }
-
-    // Fallback to deterministic expert assistant response if API key missing or call failed
-    if (!replyText) {
-      replyText = generateDeterministicBriefing({
-        memberId: snapshot.activeMember?.id,
+    } else {
+      usedModel = 'maryline-mentor-local'
+      replyText = generatePersonalMentorReply({
+        member: sessionMember,
         query: trimmedMessage,
         leads,
         stats,
+        workers,
+        boutiqueName,
       })
     }
 
+    await appendMentorMessages(sessionMember.id, [
+      { role: 'user', text: trimmedMessage },
+      { role: 'assistant', text: replyText, model: usedModel },
+    ])
+
     return res.status(200).json({
       reply: replyText,
-      model: apiKey ? GEMINI_MODEL : 'maryline-crm-expert-engine',
-      activeSpaceId: snapshot.activeMember?.id || activeSpaceId,
+      model: usedModel,
+      activeSpaceId: sessionMember.id,
       generatedAt: new Date().toISOString(),
     })
   } catch (error) {
     console.error('API AI Chat Error:', error)
-    return res.status(500).json({
-      error: error?.message || 'Erreur interne lors du traitement de la requête IA.',
+    const status = Number(error?.status) >= 400 && Number(error?.status) < 600 ? Number(error.status) : 500
+    return res.status(status).json({
+      error: error?.message || 'Erreur lors de l’échange avec votre mentor IA.',
     })
   }
 }

@@ -1,11 +1,10 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import CrmShell from '../components/CrmShell'
 import {
   ArrowRightIcon,
   ClockIcon,
   CustomersIcon,
-  DashboardIcon,
   MarylineHeroMark,
   SendIcon,
   SparklesIcon,
@@ -22,16 +21,25 @@ import {
   getSourceMeta,
   getStageMeta,
 } from '../lib/crm-metrics'
-import { TEAM_MEMBERS } from '../lib/team-directory'
+import { isOwnerMember } from '../lib/auth-session'
+import { matchWorkerResponsable } from '../lib/ai-context'
+import { useTeamSession } from '../lib/team-session-context'
 
 function renderInlineFormattedText(line) {
-  const parts = String(line || '').split(/(\*\*[^*]+\*\*)/g)
+  const parts = String(line || '').split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g)
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
         <strong key={idx} className="font-semibold text-slate-950">
           {part.slice(2, -2)}
         </strong>
+      )
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return (
+        <em key={idx} className="italic text-slate-800">
+          {part.slice(1, -1)}
+        </em>
       )
     }
     return <Fragment key={idx}>{part}</Fragment>
@@ -71,10 +79,13 @@ function FormattedAssistantMessage({ text }) {
 }
 
 export default function HomeCommandCenter() {
+  const teamSession = useTeamSession()
+  const activeWorker = teamSession?.activeMember || null
+  const isOwner = isOwnerMember(activeWorker)
+
   const [leads, setLeads] = useState([])
   const [stats, setStats] = useState(null)
-  const [workers, setWorkers] = useState(TEAM_MEMBERS)
-  const [activeSpaceId, setActiveSpaceId] = useState('maryline')
+  const [workers, setWorkers] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -91,7 +102,8 @@ export default function HomeCommandCenter() {
 
   const threadEndRef = useRef(null)
 
-  async function loadData() {
+  const loadData = useCallback(async () => {
+    if (!activeWorker?.id) return
     setError('')
     try {
       const [leadsRes, statsRes, workersRes] = await Promise.all([
@@ -105,11 +117,11 @@ export default function HomeCommandCenter() {
       const [leadsData, statsData, workersData] = await Promise.all([
         leadsRes.json(),
         statsRes.json(),
-        workersRes.ok ? workersRes.json() : Promise.resolve({ workers: TEAM_MEMBERS }),
+        workersRes.ok ? workersRes.json() : Promise.resolve({ workers: [] }),
       ])
       setLeads(leadsData.leads || [])
       setStats(statsData)
-      if (Array.isArray(workersData.workers) && workersData.workers.length > 0) {
+      if (Array.isArray(workersData.workers)) {
         setWorkers(workersData.workers)
       }
     } catch (err) {
@@ -117,11 +129,30 @@ export default function HomeCommandCenter() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [activeWorker?.id])
+
+  const loadMentorThread = useCallback(async () => {
+    if (!activeWorker?.id) return
+    try {
+      const res = await fetch('/api/ai/threads')
+      if (!res.ok) {
+        setChatMessages([])
+        return
+      }
+      const data = await res.json()
+      setChatMessages(Array.isArray(data.messages) ? data.messages : [])
+    } catch {
+      setChatMessages([])
+    }
+  }, [activeWorker?.id])
 
   useEffect(() => {
+    if (!activeWorker?.id) return
     loadData()
-  }, [])
+    loadMentorThread()
+    setChatError('')
+    setLastFailedPrompt('')
+  }, [activeWorker?.id, loadData, loadMentorThread])
 
   useEffect(() => {
     if (chatMessages.length > 0 && threadEndRef.current) {
@@ -129,12 +160,24 @@ export default function HomeCommandCenter() {
     }
   }, [chatMessages, chatLoading])
 
-  const activeWorker = useMemo(() => {
-    return workers.find((w) => w.id === activeSpaceId) || workers[0] || TEAM_MEMBERS[0]
-  }, [workers, activeSpaceId])
+  const myLeads = useMemo(() => {
+    if (!activeWorker) return []
+    if (isOwner) return leads
+    return leads.filter((lead) => matchWorkerResponsable(lead.responsable, activeWorker))
+  }, [leads, activeWorker, isOwner])
 
-  const recentLeads = useMemo(() => leads.slice(0, 4), [leads])
-  const channels = useMemo(() => computeSourceBreakdown(leads).slice(0, 4), [leads])
+  const myOpenLeads = useMemo(
+    () => myLeads.filter((l) => l.statut !== 'gagne' && l.statut !== 'perdu'),
+    [myLeads]
+  )
+
+  const myPipelineTotal = useMemo(
+    () => myOpenLeads.reduce((sum, l) => sum + (Number(l.montant_potentiel) || 0), 0),
+    [myOpenLeads]
+  )
+
+  const recentLeads = useMemo(() => myLeads.slice(0, 4), [myLeads])
+  const channels = useMemo(() => computeSourceBreakdown(myLeads).slice(0, 4), [myLeads])
 
   async function handleQuickUpdate(id, updates) {
     const res = await fetch(`/api/leads/${id}`, {
@@ -158,6 +201,17 @@ export default function HomeCommandCenter() {
     }
   }
 
+  async function handleClearThread() {
+    setChatMessages([])
+    setChatError('')
+    setLastFailedPrompt('')
+    try {
+      await fetch('/api/ai/threads', { method: 'DELETE' })
+    } catch {
+      // ignore reset network issue
+    }
+  }
+
   async function sendChatMessage(rawPrompt, { skipAppendUser = false } = {}) {
     const prompt = String(rawPrompt || '').trim()
     if (!prompt || chatLoading) return
@@ -177,7 +231,6 @@ export default function HomeCommandCenter() {
           id: `user-${Date.now()}`,
           role: 'user',
           text: prompt,
-          spaceName: activeWorker?.firstName || activeWorker?.shortName || 'Maryline',
         },
       ])
       setChatInput('')
@@ -191,7 +244,6 @@ export default function HomeCommandCenter() {
         body: JSON.stringify({
           message: prompt,
           history: historySnapshot,
-          activeSpaceId: activeWorker?.id || activeSpaceId,
         }),
       })
 
@@ -205,7 +257,7 @@ export default function HomeCommandCenter() {
       }
 
       if (!res.ok) {
-        throw new Error(data.error || 'L’assistant IA n’a pas pu répondre.')
+        throw new Error(data.error || 'Votre mentor IA n’a pas pu répondre.')
       }
 
       setChatMessages((prev) => [
@@ -218,7 +270,7 @@ export default function HomeCommandCenter() {
         },
       ])
     } catch (err) {
-      setChatError(err.message || 'Erreur lors de l’échange avec l’assistant IA.')
+      setChatError(err.message || 'Erreur lors de l’échange avec votre mentor IA.')
       setLastFailedPrompt(prompt)
     } finally {
       setChatLoading(false)
@@ -237,34 +289,61 @@ export default function HomeCommandCenter() {
     }
   }
 
-  const quickPrompts = [
-    {
-      key: 'briefing',
-      label: 'Briefing du jour',
-      icon: SparklesIcon,
-      prompt: `Fais-moi un briefing complet de la journée pour ${activeWorker?.name || 'Maryline'} : priorités, rendez-vous du jour et dossiers clés.`,
-    },
-    {
-      key: 'debrief',
-      label: 'Débriefing équipe',
-      icon: CustomersIcon,
-      prompt: 'Donne-moi un débriefing détaillé de toute l’équipe (Maryline et chaque agent commercial) : qui gère quels dossiers, leurs performances et points d’attention.',
-    },
-    {
-      key: 'relances',
-      label: 'Relances urgentes',
-      icon: ClockIcon,
-      prompt: 'Quelles sont les relances urgentes à effectuer aujourd’hui, par quel agent commercial et avec quel message conseillé ?',
-    },
-    {
-      key: 'temps',
-      label: 'Optimiser mon temps',
-      icon: TrendIcon,
-      prompt: `Propose-moi un planning horodaté pour optimiser mon temps aujourd’hui dans l’espace de ${activeWorker?.name || 'Maryline'} en priorisant l’impact en CFA.`,
-    },
-  ]
+  const firstName = activeWorker?.firstName || activeWorker?.shortName || teamSession?.boutiqueName || 'Mon Espace'
 
-  const firstName = activeWorker?.firstName || activeWorker?.shortName || 'Maryline'
+  const quickPrompts = isOwner
+    ? [
+        {
+          key: 'mentor',
+          label: 'Mentorat & Mindset',
+          icon: SparklesIcon,
+          prompt: 'J’ai besoin d’un conseil personnel de mentor sur ma discipline, ma motivation et ma clarté mentale aujourd’hui.',
+        },
+        {
+          key: 'briefing',
+          label: 'Briefing du jour',
+          icon: TrendIcon,
+          prompt: `Fais-moi un briefing complet de ma journée (${firstName}) : priorités boutique, rendez-vous et décisions importantes.`,
+        },
+        {
+          key: 'debrief',
+          label: 'Débriefing équipe',
+          icon: CustomersIcon,
+          prompt: 'Donne-moi un débriefing commercial de l’équipe aujourd’hui : charges, pipeline en cours et points d’attention.',
+        },
+        {
+          key: 'relances',
+          label: 'Relances urgentes',
+          icon: ClockIcon,
+          prompt: 'Quelles sont les relances urgentes à effectuer aujourd’hui et par quelle action commencer ?',
+        },
+      ]
+    : [
+        {
+          key: 'mentor',
+          label: 'Mentorat & Mindset',
+          icon: SparklesIcon,
+          prompt: 'J’ai besoin d’un conseil personnel de mentor pour renforcer ma discipline, ma motivation et ma régularité aujourd’hui.',
+        },
+        {
+          key: 'briefing',
+          label: 'Mon briefing du jour',
+          icon: TrendIcon,
+          prompt: `Fais-moi mon briefing personnel du jour (${firstName}) : mes dossiers prioritaires, mes rendez-vous et comment bien lancer ma journée.`,
+        },
+        {
+          key: 'relances',
+          label: 'Mes relances urgentes',
+          icon: ClockIcon,
+          prompt: 'Quelles sont mes relances urgentes à effectuer aujourd’hui et quel message simple envoyer ?',
+        },
+        {
+          key: 'temps',
+          label: 'Optimiser ma journée',
+          icon: CustomersIcon,
+          prompt: 'Aide-moi à structurer ma journée étape par étape pour rester concentré(e) et avancer sans stress.',
+        },
+      ]
 
   return (
     <CrmShell
@@ -273,11 +352,11 @@ export default function HomeCommandCenter() {
       leadCount={stats?.total ?? leads.length}
       overdueCount={stats?.alerte ?? 0}
       workspaceCounts={stats?.workspaceCounts}
-      leads={leads}
+      leads={myLeads}
       onSelectLead={(lead) => setSelectedLead(lead)}
     >
       <div className="flex-1 flex flex-col justify-between px-4 sm:px-8 py-6 md:py-10 max-w-[1120px] w-full mx-auto">
-        {/* Centered AI Assistant Hero Section */}
+        {/* Centered Personal AI Mentor Hero Section */}
         <section className="pt-2 pb-8 flex flex-col items-center text-center">
           <div className="mb-4">
             <MarylineHeroMark className="w-10 h-10" />
@@ -286,77 +365,57 @@ export default function HomeCommandCenter() {
             Bonjour, {firstName}
           </h1>
           <p className="mt-2 text-[14.5px] text-slate-700 max-w-xl font-medium">
-            {activeWorker?.space === 'proprietaire'
-              ? 'Assistant IA de direction : briefings, débriefings de chaque agent commercial, relances prioritaires et optimisation du temps.'
-              : `${activeWorker?.role} · Assistant IA dédié à vos relances, rendez-vous et optimisation de journée.`}
+            Votre mentor personnel et assistant privé : posez librement toute question (psychologie, discipline, motivation, organisation, clients ou ventes).
           </p>
 
-          {/* Active Space Switcher & Team Directory Trigger */}
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2 max-w-[740px]">
-            <div
-              role="group"
-              aria-label="Sélecteur d’espace équipe"
-              className="inline-flex flex-wrap items-center justify-center gap-1 p-1 rounded-xl liquid-glass-pill"
-            >
-              {workers.map((worker) => {
-                const isSelected = worker.id === activeWorker?.id
-                return (
-                  <button
-                    key={worker.id}
-                    type="button"
-                    onClick={() => setActiveSpaceId(worker.id)}
-                    aria-pressed={isSelected}
-                    className={`h-8 px-3 rounded-lg text-[12px] font-medium whitespace-nowrap shrink-0 accordee-transition ${
-                      isSelected
-                        ? 'liquid-glass-btn-primary text-white shadow-sm'
-                        : 'text-slate-700 hover:text-slate-950 hover:bg-white/65'
-                    }`}
-                  >
-                    {worker.firstName || worker.shortName}
-                    {worker.space === 'proprietaire' ? ' · Propriétaire' : ''}
-                  </button>
-                )
-              })}
+          {/* Owner-only Team & PIN Management Button (never visible to agents) */}
+          {isOwner && (
+            <div className="mt-4 flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() => setTeamModalOpen(true)}
+                data-testid="owner-manage-team-btn"
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl liquid-glass-pill text-[12px] font-semibold text-slate-800 hover:text-slate-950 hover:bg-white/85 whitespace-nowrap shrink-0 accordee-transition"
+              >
+                <CustomersIcon className="w-3.5 h-3.5 text-slate-600" />
+                <span>Gérer l’équipe & PIN ({workers.length || 1})</span>
+              </button>
             </div>
+          )}
 
-            <button
-              type="button"
-              onClick={() => setTeamModalOpen(true)}
-              className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl liquid-glass-pill text-[12px] font-semibold text-slate-800 hover:text-slate-950 hover:bg-white/85 whitespace-nowrap shrink-0 accordee-transition"
-            >
-              <CustomersIcon className="w-3.5 h-3.5 text-slate-600" />
-              <span>Équipe ({workers.length})</span>
-            </button>
-          </div>
-
-          {/* Interactive Liquid Glass AI Chat Card */}
+          {/* Interactive Liquid Glass Private AI Mentor Card */}
           <div className="mt-5 w-full max-w-[740px] rounded-2xl liquid-glass-card text-left overflow-hidden">
-            {/* Top Context Strip */}
+            {/* Top Context Strip (Scoped strictly to active user) */}
             <div className="px-4 py-2.5 bg-white/40 border-b border-white/75 flex flex-wrap items-center justify-between gap-2 text-[12px] text-slate-700 tabular-nums">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <span className="font-semibold text-slate-900 truncate">
-                  {activeWorker?.name}
+                  {activeWorker?.name || firstName}
                 </span>
                 <span className="text-slate-400" aria-hidden="true">·</span>
-                <span className="truncate">{activeWorker?.spaceLabel}</span>
+                <span className="truncate">{activeWorker?.spaceLabel || 'Espace personnel'}</span>
                 <span className="text-slate-400" aria-hidden="true">·</span>
-                <span>
-                  Pipeline : <strong className="font-semibold text-slate-900">{formatCompactCfa(stats?.pipeline)}</strong>
-                </span>
-                <span className="text-slate-400" aria-hidden="true">·</span>
-                <span>
-                  Relances dues : <strong className="font-semibold text-slate-900">{stats?.alerte ?? 0}</strong>
-                </span>
+                {isOwner ? (
+                  <>
+                    <span>
+                      Pipeline : <strong className="font-semibold text-slate-900">{formatCompactCfa(stats?.pipeline)}</strong>
+                    </span>
+                    <span className="text-slate-400" aria-hidden="true">·</span>
+                    <span>
+                      Relances dues : <strong className="font-semibold text-slate-900">{stats?.alerte ?? 0}</strong>
+                    </span>
+                  </>
+                ) : (
+                  <span>
+                    Mes dossiers ouverts : <strong className="font-semibold text-slate-900">{myOpenLeads.length}</strong> ·{' '}
+                    <strong className="font-semibold text-slate-900">{formatCompactCfa(myPipelineTotal)}</strong>
+                  </span>
+                )}
               </div>
 
               {chatMessages.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setChatMessages([])
-                    setChatError('')
-                    setLastFailedPrompt('')
-                  }}
+                  onClick={handleClearThread}
                   className="text-[11.5px] font-medium text-slate-600 hover:text-slate-950 whitespace-nowrap shrink-0"
                 >
                   Nouvelle discussion
@@ -364,11 +423,12 @@ export default function HomeCommandCenter() {
               )}
             </div>
 
-            {/* Conversation History Area */}
+            {/* Private Conversation History Area */}
             {(chatMessages.length > 0 || chatLoading || chatError) && (
               <div
-                className="px-4 py-4 max-h-[360px] overflow-y-auto space-y-3.5 accordee-scroll bg-white/25 border-b border-white/70"
+                className="px-4 py-4 max-h-[380px] overflow-y-auto space-y-3.5 accordee-scroll bg-white/25 border-b border-white/70"
                 aria-live="polite"
+                data-testid="mentor-chat-thread"
               >
                 {chatMessages.map((msg) => (
                   <div
@@ -382,7 +442,7 @@ export default function HomeCommandCenter() {
                     ) : (
                       <div className="max-w-[94%] rounded-2xl rounded-bl-md px-4 py-3 bg-white/75 border border-white/95 shadow-sm">
                         <div className="text-[11px] font-semibold text-emerald-800 mb-1.5">
-                          Assistant MARYLINE
+                          Mentor IA · Espace privé de {firstName}
                         </div>
                         <FormattedAssistantMessage text={msg.text} />
                       </div>
@@ -393,7 +453,7 @@ export default function HomeCommandCenter() {
                 {chatLoading && (
                   <div className="flex justify-start">
                     <div className="rounded-2xl rounded-bl-md px-4 py-3 bg-white/70 border border-white/90 text-[13px] text-slate-600">
-                      Analyse de l’équipe, des relances et du pipeline en cours…
+                      Réflexion de votre mentor en cours…
                     </div>
                   </div>
                 )}
@@ -420,21 +480,21 @@ export default function HomeCommandCenter() {
               </div>
             )}
 
-            {/* Chat Input Form */}
+            {/* Open Mentor Chat Form */}
             <form onSubmit={handleFormSubmit} className="p-3.5 flex items-end gap-2.5 bg-white/30">
               <textarea
                 rows={2}
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
                 onKeyDown={handleTextareaKeyDown}
-                placeholder="Question sur l’équipe, briefing, relances ou planning…"
-                aria-label="Message pour l’assistant IA MARYLINE"
+                placeholder="Posez librement votre question (discipline, mental, motivation, clients…)"
+                aria-label="Message pour votre mentor personnel IA"
                 className="flex-1 text-[13.5px] text-slate-900 placeholder:text-slate-500 outline-none bg-transparent resize-none py-1 px-1.5 max-h-28 leading-snug"
               />
               <button
                 type="submit"
                 disabled={chatLoading || !chatInput.trim()}
-                aria-label="Envoyer la question à l’assistant IA"
+                aria-label="Envoyer votre message au mentor IA"
                 className="h-9 px-3.5 rounded-xl liquid-glass-btn-primary text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45 accordee-transition"
               >
                 <span>Envoyer</span>
@@ -443,7 +503,7 @@ export default function HomeCommandCenter() {
             </form>
           </div>
 
-          {/* 4 AI Quick-Prompt Action Buttons */}
+          {/* 4 Optional Mentor & CRM Quick-Prompt Buttons */}
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
             {quickPrompts.map((item) => {
               const Icon = item.icon
@@ -469,13 +529,13 @@ export default function HomeCommandCenter() {
           </div>
         )}
 
-        {/* Bottom Dual Grid Sections (Kept clean as requested) */}
+        {/* Bottom Dual Grid Sections (Scoped cleanly to active member) */}
         <div className="space-y-8 pt-2">
           {/* Recent Leads Grid */}
           <section aria-labelledby="recent-leads-heading">
             <div className="flex items-center justify-between mb-3">
               <h2 id="recent-leads-heading" className="text-[13px] font-semibold text-slate-900">
-                Prospects récents
+                {isOwner ? 'Prospects récents' : 'Mes dossiers récents'}
               </h2>
               <Link
                 href="/leads"
@@ -493,8 +553,25 @@ export default function HomeCommandCenter() {
                 ))}
               </div>
             ) : recentLeads.length === 0 ? (
-              <div className="p-6 rounded-xl border border-gray-200 text-center text-[13px] text-gray-500">
-                Aucun prospect enregistré.
+              <div className="p-6 rounded-xl liquid-glass-card text-center space-y-3">
+                <p className="text-[13px] text-slate-600">
+                  {isOwner
+                    ? 'Aucun prospect enregistré pour le moment. Ajoutez votre premier client ou prospect pour démarrer le pipeline.'
+                    : 'Aucun dossier ne vous est encore assigné pour le moment.'}
+                </p>
+                {teamSession?.hasPermission?.('leads') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingLead(null)
+                      setEditorOpen(true)
+                    }}
+                    className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl liquid-glass-btn-primary text-white text-[12px] font-medium"
+                  >
+                    <span>Ajouter un prospect</span>
+                    <ArrowRightIcon className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -538,7 +615,7 @@ export default function HomeCommandCenter() {
           <section aria-labelledby="channels-heading">
             <div className="flex items-center justify-between mb-3">
               <h2 id="channels-heading" className="text-[13px] font-semibold text-slate-900">
-                Canaux d’acquisition
+                {isOwner ? 'Canaux d’acquisition' : 'Mes canaux d’acquisition'}
               </h2>
               <Link
                 href="/dashboard"
@@ -583,19 +660,23 @@ export default function HomeCommandCenter() {
         </div>
       </div>
 
-      <TeamDirectoryModal
-        open={teamModalOpen}
-        workers={workers}
-        activeSpaceId={activeWorker?.id}
-        onSelectSpace={(id) => setActiveSpaceId(id)}
-        onClose={() => setTeamModalOpen(false)}
-        onSaved={loadData}
-        onAskAboutWorker={(worker) =>
-          sendChatMessage(
-            `Fais-moi un briefing complet sur ${worker.name} (${worker.role}) : ses dossiers en cours, ses relances prioritaires et comment optimiser son temps aujourd’hui.`
-          )
-        }
-      />
+      {isOwner && (
+        <TeamDirectoryModal
+          open={teamModalOpen}
+          workers={workers}
+          onClose={() => setTeamModalOpen(false)}
+          onSaved={async () => {
+            await loadData()
+            if (teamSession?.refreshSession) await teamSession.refreshSession()
+            if (teamSession?.refreshTeamChat) await teamSession.refreshTeamChat()
+          }}
+          onAskAboutWorker={(worker) =>
+            sendChatMessage(
+              `Fais-moi un briefing CRM sur ${worker.name} (${worker.role}) : ses dossiers en cours et ses relances prioritaires.`
+            )
+          }
+        />
+      )}
 
       <LeadDetailDrawer
         lead={selectedLead}

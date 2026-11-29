@@ -13,6 +13,7 @@ import {
   getSourceMeta,
   getStageMeta,
 } from '../lib/crm-metrics'
+import { useTeamSession } from '../lib/team-session-context'
 
 export const EMPTY_LEAD = {
   nom: '',
@@ -28,13 +29,19 @@ export const EMPTY_LEAD = {
   variante: '',
   ville: '',
   pays: '',
-  responsable: 'MARYLINE',
+  responsable: '',
   prochaine_relance: '',
   notes: '',
   raison_perte: '',
 }
 
 export function LeadEditorModal({ open, lead, onClose, onSaved }) {
+  const teamSession = useTeamSession()
+  const defaultResponsable =
+    teamSession?.activeMember?.firstName ||
+    teamSession?.activeMember?.shortName ||
+    teamSession?.boutiqueName ||
+    ''
   const [form, setForm] = useState(EMPTY_LEAD)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -52,9 +59,9 @@ export function LeadEditorModal({ open, lead, onClose, onSaved }) {
         prochaine_relance: lead.prochaine_relance ? lead.prochaine_relance.slice(0, 10) : '',
       })
     } else {
-      setForm({ ...EMPTY_LEAD })
+      setForm({ ...EMPTY_LEAD, responsable: defaultResponsable })
     }
-  }, [open, lead])
+  }, [open, lead, defaultResponsable])
 
   if (!open) return null
 
@@ -245,7 +252,7 @@ export function LeadEditorModal({ open, lead, onClose, onSaved }) {
               <input
                 value={form.responsable}
                 onChange={(e) => setForm({ ...form, responsable: e.target.value })}
-                placeholder="MARYLINE, Fatou…"
+                placeholder="Ex. Mariam, Koffi…"
                 className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] text-slate-900 focus:border-white outline-none"
               />
             </label>

@@ -1,57 +1,164 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useRouter } from 'next/router'
 import {
   TEAM_GENERAL_CHANNEL_ID,
   computeTeamUnreadState,
   isDirectChannelForMember,
 } from './crm-metrics'
-import { TEAM_MEMBERS } from './team-directory'
-
-const STORAGE_KEY = 'maryline_active_team_member_v1'
+import {
+  getFirstAllowedRoute,
+  getNavKeyForPath,
+  memberHasPermission,
+} from './auth-session'
+import MemberPinLoginScreen from '../components/MemberPinLoginScreen'
 
 const TeamSessionContext = createContext(null)
 
 export function TeamSessionProvider({ children }) {
-  const [activeMemberId, setActiveMemberIdState] = useState('maryline')
-  const [hydrated, setHydrated] = useState(false)
-  const [members, setMembers] = useState(TEAM_MEMBERS)
+  const router = useRouter()
+  const [authLoading, setAuthLoading] = useState(true)
+  const [initialized, setInitialized] = useState(true)
+  const [boutiqueName, setBoutiqueName] = useState('MARYLINE')
+  const [boutiqueSubtitle, setBoutiqueSubtitle] = useState('Atelier & Showroom Dakar')
+  const [authenticated, setAuthenticated] = useState(false)
+  const [activeMember, setActiveMember] = useState(null)
+  const [members, setMembers] = useState([])
   const [messages, setMessages] = useState([])
   const [notifications, setNotifications] = useState([])
   const [liveToast, setLiveToast] = useState(null)
   const [streamConnected, setStreamConnected] = useState(false)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(false)
   const toastTimerRef = useRef(null)
 
-  useEffect(() => {
+  const activeMemberId = activeMember?.id || ''
+
+  const refreshSession = useCallback(async () => {
     try {
-      const saved = window.localStorage.getItem(STORAGE_KEY)
-      if (saved && saved.trim()) {
-        setActiveMemberIdState(saved.trim().toLowerCase())
+      const res = await fetch('/api/auth/session')
+      if (!res.ok) return null
+      const data = await res.json()
+      setInitialized(Boolean(data.initialized))
+      setBoutiqueName(String(data.boutiqueName || '').trim())
+      setBoutiqueSubtitle(String(data.boutiqueSubtitle || '').trim())
+      if (data.authenticated && data.member) {
+        setAuthenticated(true)
+        setActiveMember(data.member)
+      } else {
+        setAuthenticated(false)
+        setActiveMember(null)
+        setMessages([])
+        setNotifications([])
+        setMembers([])
       }
+      return data
     } catch {
-      // ignore storage errors
+      return null
     } finally {
-      setHydrated(true)
+      setAuthLoading(false)
     }
   }, [])
 
-  const setActiveMemberId = useCallback((nextId) => {
-    const clean = String(nextId || 'maryline').trim().toLowerCase()
-    setActiveMemberIdState(clean)
-    setLiveToast(null)
-    try {
-      window.localStorage.setItem(STORAGE_KEY, clean)
-    } catch {
-      // ignore storage errors
+  useEffect(() => {
+    refreshSession()
+  }, [refreshSession])
+
+  const loginWithCredentials = useCallback(async (firstName, pin) => {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ firstName, pin }),
+    })
+    const data = await res.json()
+    if (!res.ok) {
+      throw new Error(data.error || 'Connexion impossible.')
     }
-  }, [])
+    setInitialized(Boolean(data.initialized ?? true))
+    setBoutiqueName(String(data.boutiqueName || '').trim())
+    setBoutiqueSubtitle(String(data.boutiqueSubtitle || '').trim())
+    setActiveMember(data.member)
+    setAuthenticated(true)
+    setLiveToast(null)
+    const fallbackRoute = getFirstAllowedRoute(data.member)
+    if (fallbackRoute !== '/' && router.pathname === '/') {
+      router.replace(fallbackRoute)
+    }
+    return data.member
+  }, [router])
+
+  const setupOwner = useCallback(async (payload) => {
+    const res = await fetch('/api/auth/setup-owner', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const data = await res.json()
+    if (!res.ok) {
+      throw new Error(data.error || 'Création impossible.')
+    }
+    setInitialized(true)
+    setBoutiqueName(String(data.boutiqueName || payload.boutiqueName || '').trim())
+    setBoutiqueSubtitle(String(data.boutiqueSubtitle || payload.boutiqueSubtitle || '').trim())
+    setActiveMember(data.member)
+    setAuthenticated(true)
+    setLiveToast(null)
+    if (router.pathname !== '/') {
+      router.replace('/')
+    }
+    return data.member
+  }, [router])
+
+  const loadDemoWorkspace = useCallback(async () => {
+    const res = await fetch('/api/auth/demo-seed', { method: 'POST' })
+    const data = await res.json()
+    if (!res.ok) {
+      throw new Error(data.error || 'Impossible de charger les données de démonstration.')
+    }
+    setInitialized(true)
+    setBoutiqueName(String(data.boutiqueName || 'MARYLINE').trim())
+    setBoutiqueSubtitle(String(data.boutiqueSubtitle || '').trim())
+    setActiveMember(data.member)
+    setAuthenticated(true)
+    setLiveToast(null)
+    if (router.pathname !== '/') {
+      router.replace('/')
+    }
+    return data.member
+  }, [router])
+
+  const resetWorkspaceToBlank = useCallback(async () => {
+    const res = await fetch('/api/auth/reset-workspace', { method: 'POST' })
+    const data = await res.json()
+    if (!res.ok) {
+      throw new Error(data.error || 'Opération impossible.')
+    }
+    await refreshSession()
+    return data
+  }, [refreshSession])
+
+  const logout = useCallback(async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' })
+    } finally {
+      setAuthenticated(false)
+      setActiveMember(null)
+      setMessages([])
+      setNotifications([])
+      setLiveToast(null)
+      if (router.pathname !== '/') {
+        router.replace('/')
+      }
+      refreshSession()
+    }
+  }, [refreshSession, router])
 
   const refreshTeamChat = useCallback(async (memberIdOverride) => {
-    const targetId = String(memberIdOverride || activeMemberId || 'maryline').trim().toLowerCase()
+    const targetId = String(memberIdOverride || activeMemberId || '').trim().toLowerCase()
+    if (!targetId) return null
     try {
       const res = await fetch(`/api/team-chat?memberId=${encodeURIComponent(targetId)}`)
       if (!res.ok) return null
       const data = await res.json()
-      setMembers(Array.isArray(data.members) && data.members.length > 0 ? data.members : TEAM_MEMBERS)
+      setMembers(Array.isArray(data.members) ? data.members : [])
       setMessages(Array.isArray(data.messages) ? data.messages : [])
       setNotifications(Array.isArray(data.notifications) ? data.notifications : [])
       return data
@@ -63,7 +170,7 @@ export function TeamSessionProvider({ children }) {
   }, [activeMemberId])
 
   useEffect(() => {
-    if (!hydrated) return undefined
+    if (!authenticated || !activeMemberId) return undefined
     setLoading(true)
     refreshTeamChat(activeMemberId)
 
@@ -158,7 +265,7 @@ export function TeamSessionProvider({ children }) {
       if (es) es.close()
       setStreamConnected(false)
     }
-  }, [hydrated, activeMemberId, refreshTeamChat])
+  }, [authenticated, activeMemberId, refreshTeamChat])
 
   const sendTeamMessage = useCallback(async ({
     channelId = TEAM_GENERAL_CHANNEL_ID,
@@ -170,6 +277,7 @@ export function TeamSessionProvider({ children }) {
   }) => {
     const cleanText = String(text || '').trim()
     if (!cleanText && !audioUrl) throw new Error('Le message ne peut pas être vide')
+    if (!activeMemberId) throw new Error('Connexion requise')
 
     const res = await fetch('/api/team-chat', {
       method: 'POST',
@@ -201,6 +309,7 @@ export function TeamSessionProvider({ children }) {
   }, [activeMemberId])
 
   const markTeamRead = useCallback(async ({ channelId, notificationId, markAllRead = false }) => {
+    if (!activeMemberId) return
     const res = await fetch('/api/team-chat', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -224,10 +333,16 @@ export function TeamSessionProvider({ children }) {
     [notifications, activeMemberId]
   )
 
-  const activeMember = useMemo(
-    () => members.find((m) => m.id === activeMemberId) || members[0] || null,
-    [members, activeMemberId]
+  const canManageTeam = Boolean(activeMember && activeMember.space === 'proprietaire')
+
+  const hasPermission = useCallback(
+    (key) => memberHasPermission(activeMember, key),
+    [activeMember]
   )
+
+  const currentNavKey = getNavKeyForPath(router.pathname)
+  const routeAllowed = !authenticated || memberHasPermission(activeMember, currentNavKey)
+  const fallbackRoute = getFirstAllowedRoute(activeMember)
 
   const dismissLiveToast = useCallback(() => {
     setLiveToast(null)
@@ -235,9 +350,22 @@ export function TeamSessionProvider({ children }) {
 
   const value = useMemo(
     () => ({
+      authLoading,
+      initialized,
+      boutiqueName,
+      boutiqueSubtitle,
+      authenticated,
+      canManageTeam,
+      hasPermission,
       activeMemberId,
       activeMember,
-      setActiveMemberId,
+      loginWithCredentials,
+      loginWithPin: loginWithCredentials,
+      setupOwner,
+      loadDemoWorkspace,
+      resetWorkspaceToBlank,
+      logout,
+      refreshSession,
       members,
       messages,
       notifications,
@@ -251,9 +379,21 @@ export function TeamSessionProvider({ children }) {
       refreshTeamChat,
     }),
     [
+      authLoading,
+      initialized,
+      boutiqueName,
+      boutiqueSubtitle,
+      authenticated,
+      canManageTeam,
+      hasPermission,
       activeMemberId,
       activeMember,
-      setActiveMemberId,
+      loginWithCredentials,
+      setupOwner,
+      loadDemoWorkspace,
+      resetWorkspaceToBlank,
+      logout,
+      refreshSession,
       members,
       messages,
       notifications,
@@ -270,7 +410,46 @@ export function TeamSessionProvider({ children }) {
 
   return (
     <TeamSessionContext.Provider value={value}>
-      {children}
+      {authLoading ? (
+        <div className="min-h-screen flex items-center justify-center p-6 text-[13.5px] text-slate-600">
+          Vérification de votre session…
+        </div>
+      ) : !authenticated ? (
+        <MemberPinLoginScreen
+          boutiqueName={boutiqueName || 'MARYLINE'}
+          loading={authLoading}
+          onLogin={loginWithCredentials}
+        />
+      ) : !routeAllowed ? (
+        <div className="min-h-screen flex items-center justify-center p-6">
+          <div className="w-full max-w-md liquid-glass-modal rounded-3xl p-7 text-center space-y-4 border border-white/85 shadow-xl">
+            <h1 className="font-display text-[20px] font-bold text-slate-950">
+              Accès réservé
+            </h1>
+            <p className="text-[13.5px] text-slate-600 leading-relaxed">
+              Cette section n’est pas activée sur votre profil. Demandez au propriétaire de l’activer si besoin.
+            </p>
+            <div className="flex items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => router.replace(fallbackRoute)}
+                className="h-10 px-4 rounded-xl liquid-glass-btn-primary text-white text-[13px] font-medium"
+              >
+                Revenir à mon espace
+              </button>
+              <button
+                type="button"
+                onClick={() => logout()}
+                className="h-10 px-4 rounded-xl liquid-glass-pill text-slate-700 text-[13px] font-medium"
+              >
+                Déconnexion
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        children
+      )}
     </TeamSessionContext.Provider>
   )
 }

@@ -189,28 +189,39 @@ test('workspace filter helpers filter inbox, messages, emails, meetings, and not
   assert.equal(filterNotes(notes, { tab: 'meetings' }).length, 1)
 })
 
-test('catalog product and boutique order helpers filter and aggregate CFA totals', () => {
+test('catalog product and boutique order helpers filter menswear categories and aggregate CFA totals', async () => {
+  const { PRODUCT_CATEGORIES } = await import('./crm-metrics.js')
+  assert.deepEqual(PRODUCT_CATEGORIES, [
+    'Chemises',
+    'T-shirts',
+    'Polos',
+    'Pantalons & Jeans',
+    'Ensembles lin',
+    'Chaussures',
+    'Accessoires',
+  ])
+
   const products = [
-    { id: 1, name: 'Robe en lin', sku: 'LIN-01', category: 'Robes', price: 45000, stock: 5, variants: 'M · bleu' },
-    { id: 2, name: 'Caftan brodé', sku: 'CAF-02', category: 'Caftans', price: 72000, stock: 2, variants: 'L · vert sauge' },
+    { id: 1, name: 'Chemise en lin col Mao', sku: 'ML-CHM-01', category: 'Chemises', price: 38000, stock: 5, variants: 'M · écru' },
+    { id: 2, name: 'Mocassins cuir cognac', sku: 'ML-CHA-06', category: 'Chaussures', price: 65000, stock: 2, variants: '42 · cognac' },
   ]
-  assert.equal(filterProducts(products, { category: 'Robes' }).length, 1)
+  assert.equal(filterProducts(products, { category: 'Chemises' }).length, 1)
   assert.equal(filterProducts(products, { stockFilter: 'low' }).length, 1)
-  assert.equal(filterProducts(products, { search: 'CAF-02' })[0].id, 2)
+  assert.equal(filterProducts(products, { search: 'ML-CHA-06' })[0].id, 2)
 
   const orders = [
-    { id: 1, order_number: 'CMD-001', customer_name: 'Aminata', status: 'en_preparation', total: 45000, items: [{ product_name: 'Robe en lin', qty: 1, unit_price: 45000 }] },
-    { id: 2, order_number: 'CMD-002', customer_name: 'Khady', status: 'livree', total: 115000, items: [{ product_name: 'Tailleur', qty: 1, unit_price: 115000 }] },
+    { id: 1, order_number: 'CMD-001', customer_name: 'Aminata', status: 'en_preparation', total: 38000, items: [{ product_name: 'Chemise en lin col Mao', qty: 1, unit_price: 38000 }] },
+    { id: 2, order_number: 'CMD-002', customer_name: 'Khady', status: 'livree', total: 115000, items: [{ product_name: 'Ensemble lin', qty: 1, unit_price: 115000 }] },
   ]
   assert.equal(filterOrders(orders, { status: 'en_preparation' }).length, 1)
   assert.equal(filterOrders(orders, { search: 'Khady' })[0].id, 2)
-  assert.equal(computeOrderTotal([{ qty: 2, unit_price: 45000 }, { qty: 1, unit_price: 28000 }]), 118000)
+  assert.equal(computeOrderTotal([{ qty: 2, unit_price: 38000 }, { qty: 1, unit_price: 22000 }]), 98000)
 
   const summary = computeCatalogSummary(products, orders)
   assert.equal(summary.totalProducts, 2)
   assert.equal(summary.totalUnits, 7)
   assert.equal(summary.lowStockCount, 1)
-  assert.equal(summary.inventoryValue, 5 * 45000 + 2 * 72000)
+  assert.equal(summary.inventoryValue, 5 * 38000 + 2 * 65000)
   assert.equal(summary.activeOrders, 1)
   assert.equal(summary.deliveredRevenue, 115000)
 })
@@ -281,7 +292,7 @@ test('team directory models Maryline owner space and 3 commercial agents', async
   assert.ok(briefingRelances.includes('Yasmin Ba'))
 })
 
-test('ai-context builds live worker snapshot, Gemini system prompt, and sanitizes history', async () => {
+test('ai-context enforces strict agent privacy isolation and builds personal mentor prompt', async () => {
   const {
     buildCrmSnapshot,
     buildGeminiSystemInstruction,
@@ -289,7 +300,7 @@ test('ai-context builds live worker snapshot, Gemini system prompt, and sanitize
   } = await import('./ai-context.js')
   const { TEAM_MEMBERS } = await import('./team-directory.js')
 
-  const snapshot = buildCrmSnapshot({
+  const agentSnapshot = buildCrmSnapshot({
     workers: TEAM_MEMBERS,
     leads: sampleLeads,
     stats: { pipeline: 99000, chiffre_affaires: 35000, alerte: 1, taux_conversion: 50 },
@@ -299,24 +310,41 @@ test('ai-context builds live worker snapshot, Gemini system prompt, and sanitize
     meetings: [
       { title: 'Essayage lin', lead_name: 'Aminata Diallo', owner: 'Fatou', date: '2026-11-27', start_time: '16:00', end_time: '16:45', location: 'Showroom', status: 'confirmé' },
     ],
-    products: [{ name: 'Caftan brodé', sku: 'ML-CAF-02', stock: 2, price: 72000 }],
+    products: [{ name: 'Chemise lin', sku: 'ML-CHM-01', stock: 2, price: 38000 }],
     activeSpaceId: 'fatou',
     nowMs: NOW,
   })
 
-  assert.equal(snapshot.activeMember.id, 'fatou')
-  assert.equal(snapshot.globalTotals.totalWorkers, 4)
-  assert.equal(snapshot.urgentFollowups.length, 1)
-  assert.equal(snapshot.urgentFollowups[0].nom, 'Yasmin Ba')
-  assert.equal(snapshot.lowStockProducts.length, 1)
+  assert.equal(agentSnapshot.activeMember.id, 'fatou')
+  assert.equal(agentSnapshot.isOwner, false)
+  assert.equal(agentSnapshot.teamSummary.length, 1)
+  assert.equal(agentSnapshot.teamSummary[0].id, 'fatou')
+  assert.equal(agentSnapshot.urgentFollowups.length, 0) // Yasmin Ba belongs to Aïcha, hidden from Fatou
+  assert.equal(agentSnapshot.lowStockProducts.length, 1)
 
-  const prompt = buildGeminiSystemInstruction(snapshot)
-  assert.ok(prompt.includes('Fatou Sow'))
-  assert.ok(prompt.includes('Maryline Diop'))
-  assert.ok(prompt.includes('Aïcha Traoré'))
-  assert.ok(prompt.includes('Moussa Ndiaye'))
-  assert.ok(prompt.includes('Yasmin Ba'))
-  assert.ok(prompt.includes('CMD-2026-101'))
+  const agentPrompt = buildGeminiSystemInstruction(agentSnapshot)
+  assert.ok(agentPrompt.includes('Fatou Sow'))
+  assert.ok(agentPrompt.includes('Mentor Personnel Libre'))
+  assert.ok(agentPrompt.includes('Aminata Diallo'))
+  assert.equal(agentPrompt.includes('Yasmin Ba'), false)
+  assert.equal(agentPrompt.includes('Moussa Ndiaye'), false)
+  assert.equal(agentPrompt.includes('Aïcha Traoré'), false)
+
+  const ownerSnapshot = buildCrmSnapshot({
+    workers: TEAM_MEMBERS,
+    leads: sampleLeads,
+    stats: { pipeline: 99000, chiffre_affaires: 35000, alerte: 1, taux_conversion: 50 },
+    orders: [
+      { order_number: 'CMD-2026-101', customer_name: 'Aminata Diallo', status: 'en_preparation', total: 45000, expected_date: '2026-11-29', delivery_method: 'Showroom' },
+    ],
+    activeSpaceId: 'maryline',
+    nowMs: NOW,
+  })
+  assert.equal(ownerSnapshot.isOwner, true)
+  assert.equal(ownerSnapshot.teamSummary.length, 4)
+  const ownerPrompt = buildGeminiSystemInstruction(ownerSnapshot)
+  assert.ok(ownerPrompt.includes('Yasmin Ba'))
+  assert.ok(ownerPrompt.includes('CMD-2026-101'))
 
   const sanitized = sanitizeChatHistory([
     { role: 'user', text: '  Bonjour  ' },
@@ -499,6 +527,168 @@ test('audio utils generate audible PCM WAV data URI and format seconds correctly
   assert.ok(wav.startsWith('data:audio/wav;base64,'))
   assert.ok(wav.length > 1000)
 })
+
+test('product photo and color helpers normalize slides, sync variants, and advance carousel cleanly', async () => {
+  const {
+    guessColorHex,
+    normalizeProductPhotos,
+    syncColorsToVariants,
+    getNextCarouselIndex,
+  } = await import('./product-photos.js')
+
+  assert.equal(guessColorHex('Bleu glacier'), '#93C5FD')
+  assert.equal(guessColorHex('Vert sauge intense'), '#84A98C')
+  assert.equal(guessColorHex('Inconnu', '#ABCDEF'), '#ABCDEF')
+
+  const fromVariants = normalizeProductPhotos([], 'S, M, L · Bleu glacier, Écru')
+  assert.equal(fromVariants.length, 2)
+  assert.equal(fromVariants[0].colorName, 'Bleu glacier')
+  assert.equal(fromVariants[0].colorHex, '#93C5FD')
+  assert.equal(fromVariants[1].colorName, 'Écru')
+
+  const customPhotos = [
+    { id: 'p1', url: '/assets/products/a.jpg', colorName: 'Noir profond', colorHex: '#18181B' },
+    { id: 'p2', url: '/assets/products/b.jpg', colorName: 'Émeraude', colorHex: '#059669' },
+    { id: 'p3', url: '/assets/products/c.jpg', colorName: 'noir profond', colorHex: '#18181B' },
+  ]
+  const normalized = normalizeProductPhotos(customPhotos, 'S, M')
+  assert.equal(normalized.length, 3)
+
+  const synced = syncColorsToVariants('XS, S, M · Rouge', customPhotos)
+  assert.equal(synced, 'XS, S, M · Noir profond, Émeraude')
+
+  assert.equal(getNextCarouselIndex(0, 3, 'next'), 1)
+  assert.equal(getNextCarouselIndex(2, 3, 'next'), 0)
+  assert.equal(getNextCarouselIndex(0, 3, 'prev'), 2)
+  assert.equal(getNextCarouselIndex(0, 1, 'next'), 0)
+  assert.equal(getNextCarouselIndex(0, 0, 'next'), 0)
+})
+
+test('auth-session and server-auth validate PINs, strip secrets, and verify signed session tokens', async () => {
+  const {
+    isValidPin,
+    normalizePin,
+    isOwnerMember,
+    sanitizeWorkerPublic,
+    getMentorThreadStorageKey,
+  } = await import('./auth-session.js')
+  const {
+    signSessionToken,
+    verifySessionToken,
+    parseCookieHeader,
+  } = await import('./server-auth.js')
+
+  assert.equal(normalizePin(' 33 33 '), '3333')
+  assert.equal(isValidPin('3333'), true)
+  assert.equal(isValidPin('123456'), true)
+  assert.equal(isValidPin('123'), false)
+  assert.equal(isValidPin('abcd'), false)
+
+  assert.equal(isOwnerMember({ id: 'maryline', space: 'proprietaire' }), true)
+  assert.equal(isOwnerMember({ id: 'moussa', space: 'commercial' }), false)
+
+  const sanitized = sanitizeWorkerPublic({ id: 'moussa', name: 'Moussa Ndiaye', pin: '3333', specialties: ['Stocks'] })
+  assert.equal('pin' in sanitized, false)
+  assert.equal(sanitized.hasPin, true)
+  assert.equal(getMentorThreadStorageKey('Moussa'), 'maryline_mentor_thread_v2_moussa')
+
+  const token = signSessionToken('moussa', NOW)
+  assert.equal(verifySessionToken(token, NOW + 60_000), 'moussa')
+  assert.equal(verifySessionToken(`${token}tampered`, NOW + 60_000), null)
+  assert.equal(verifySessionToken(token, NOW + 8 * 86400 * 1000), null)
+
+  const parsedCookies = parseCookieHeader('foo=bar; maryline_member_session=' + encodeURIComponent(token))
+  assert.equal(parsedCookies.maryline_member_session, token)
+})
+
+test('mentor-engine answers discipline, motivation, psychology, and open questions directly for the active user', async () => {
+  const { classifyMentorIntent, generatePersonalMentorReply } = await import('./mentor-engine.js')
+  const moussa = { id: 'moussa', firstName: 'Moussa', shortName: 'Moussa', name: 'Moussa Ndiaye', space: 'commercial' }
+
+  assert.equal(classifyMentorIntent('Je procrastine et je manque de discipline'), 'discipline')
+  assert.equal(classifyMentorIntent('Je suis stressé et fatigué psychologiquement'), 'psychology')
+  assert.equal(classifyMentorIntent('Comment retrouver ma motivation ?'), 'motivation')
+  assert.equal(classifyMentorIntent('Comment prendre une bonne décision de vie ?'), 'open_mentor')
+
+  const disciplineReply = generatePersonalMentorReply({
+    member: moussa,
+    query: 'Je procrastine et je manque de discipline ces jours-ci',
+    leads: sampleLeads,
+  })
+  assert.ok(disciplineReply.includes('Moussa'))
+  assert.ok(disciplineReply.includes('règle des 5 minutes'))
+  assert.equal(disciplineReply.includes('Yasmin Ba'), false)
+
+  const psychReply = generatePersonalMentorReply({
+    member: moussa,
+    query: 'Je me sens submergé et stressé mentalement',
+    leads: sampleLeads,
+  })
+  assert.ok(psychReply.includes('Respiration 4-4-6'))
+
+  const customBrandReply = generatePersonalMentorReply({
+    member: { id: 'mariam', firstName: 'Mariam', shortName: 'Mariam', name: 'Mariam Diallo', space: 'proprietaire' },
+    query: 'Donne-moi un briefing rapide du jour',
+    leads: [],
+    boutiqueName: 'Maison Awa',
+  })
+  assert.ok(customBrandReply.includes('Maison Awa'))
+  assert.equal(customBrandReply.includes('MARYLINE'), false)
+})
+
+test('4-digit PIN validation, first-name normalization, and per-agent feature permissions work reliably', async () => {
+  const {
+    normalizeFirstNameKey,
+    isValidPin,
+    normalizeMemberPermissions,
+    memberHasPermission,
+    getNavKeyForPath,
+    getFirstAllowedRoute,
+  } = await import('./auth-session.js')
+  const { buildCrmSnapshot, buildGeminiSystemInstruction } = await import('./ai-context.js')
+
+  assert.equal(normalizeFirstNameKey('  Aïcha  '), 'aicha')
+  assert.equal(normalizeFirstNameKey('Moussa'), 'moussa')
+
+  assert.equal(isValidPin('4821', { exactFour: true }), true)
+  assert.equal(isValidPin('12345', { exactFour: true }), false)
+  assert.equal(isValidPin('123', { exactFour: true }), false)
+
+  const owner = { id: 'mariam', space: 'proprietaire', permissions: [] }
+  assert.equal(memberHasPermission(owner, 'settings'), true)
+  assert.equal(memberHasPermission(owner, 'dashboard'), true)
+
+  const agent = {
+    id: 'koffi',
+    space: 'commercial',
+    permissions: normalizeMemberPermissions(['leads', 'products', 'settings'], 'commercial'),
+  }
+  assert.deepEqual(agent.permissions, ['leads', 'products'])
+  assert.equal(memberHasPermission(agent, 'leads'), true)
+  assert.equal(memberHasPermission(agent, 'products'), true)
+  assert.equal(memberHasPermission(agent, 'dashboard'), false)
+  assert.equal(memberHasPermission(agent, 'settings'), false)
+  assert.equal(memberHasPermission(agent, 'support'), true)
+
+  assert.equal(getNavKeyForPath('/dashboard'), 'dashboard')
+  assert.equal(getNavKeyForPath('/leads?tab=ouverts'), 'leads')
+  assert.equal(getFirstAllowedRoute(agent), '/leads')
+
+  const snap = buildCrmSnapshot({
+    workers: [{ id: 'mariam', firstName: 'Mariam', shortName: 'Mariam', name: 'Mariam Diallo', role: 'Propriétaire', space: 'proprietaire', spaceLabel: 'Espace Propriétaire' }],
+    leads: [],
+    stats: {},
+    activeSpaceId: 'mariam',
+    boutiqueName: 'Maison Awa',
+  })
+  assert.equal(snap.boutiqueName, 'Maison Awa')
+  const sysPrompt = buildGeminiSystemInstruction(snap)
+  assert.ok(sysPrompt.includes('Maison Awa'))
+  assert.equal(sysPrompt.includes('MARYLINE'), false)
+})
+
+
+
 
 
 

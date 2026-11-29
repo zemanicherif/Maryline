@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react'
-import { CloseIcon, PencilIcon, PlusIcon } from './Icons'
+import { CloseIcon, PencilIcon, PlusIcon, TrashIcon } from './Icons'
 import { formatCompactCfa, getInitials } from '../lib/crm-metrics'
+import {
+  AGENT_PERMISSION_OPTIONS,
+  DEFAULT_AGENT_PERMISSIONS,
+  normalizeMemberPermissions,
+} from '../lib/auth-session'
 
 const EMPTY_FORM = {
   firstName: '',
@@ -10,18 +15,18 @@ const EMPTY_FORM = {
   title: '',
   phone: '',
   email: '',
-  location: 'Showroom Dakar Plateau',
+  location: '',
   workHours: '09:00 – 18:30',
   monthlyTargetCfa: '750000',
   specialties: '',
   bio: '',
+  pin: '',
+  permissions: [...DEFAULT_AGENT_PERMISSIONS],
 }
 
 export default function TeamDirectoryModal({
   open,
   workers = [],
-  activeSpaceId,
-  onSelectSpace,
   onClose,
   onSaved,
   onAskAboutWorker,
@@ -30,12 +35,15 @@ export default function TeamDirectoryModal({
   const [creating, setCreating] = useState(false)
   const [form, setForm] = useState(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
+  const [deletingId, setDeletingId] = useState(null)
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
     if (!open) {
       setEditingWorker(null)
       setCreating(false)
+      setConfirmDeleteId(null)
       setError('')
     }
   }, [open])
@@ -45,19 +53,25 @@ export default function TeamDirectoryModal({
   function startCreate() {
     setEditingWorker(null)
     setCreating(true)
+    setConfirmDeleteId(null)
     setError('')
-    setForm(EMPTY_FORM)
+    setForm({
+      ...EMPTY_FORM,
+      permissions: [...DEFAULT_AGENT_PERMISSIONS],
+    })
   }
 
   function startEdit(worker) {
+    const space = worker.space === 'proprietaire' ? 'proprietaire' : 'commercial'
     setCreating(false)
     setEditingWorker(worker)
+    setConfirmDeleteId(null)
     setError('')
     setForm({
       firstName: worker.firstName || worker.shortName || '',
       lastName: worker.lastName || '',
       role: worker.role || '',
-      space: worker.space === 'proprietaire' ? 'proprietaire' : 'commercial',
+      space,
       title: worker.title || '',
       phone: worker.phone || '',
       email: worker.email || '',
@@ -66,7 +80,38 @@ export default function TeamDirectoryModal({
       monthlyTargetCfa: String(worker.monthlyTargetCfa ?? 750000),
       specialties: Array.isArray(worker.specialties) ? worker.specialties.join(', ') : '',
       bio: worker.bio || '',
+      pin: '',
+      permissions: normalizeMemberPermissions(worker.permissions, space),
     })
+  }
+
+  function togglePermission(permKey) {
+    setForm((prev) => {
+      const current = Array.isArray(prev.permissions) ? prev.permissions : []
+      const exists = current.includes(permKey)
+      const next = exists ? current.filter((k) => k !== permKey) : [...current, permKey]
+      return { ...prev, permissions: next }
+    })
+  }
+
+  async function handleDelete(worker) {
+    setDeletingId(worker.id)
+    setError('')
+    try {
+      const res = await fetch(`/api/workers?id=${encodeURIComponent(worker.id)}`, {
+        method: 'DELETE',
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || 'Suppression impossible.')
+      }
+      setConfirmDeleteId(null)
+      if (onSaved) await onSaved()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setDeletingId(null)
+    }
   }
 
   async function handleSubmit(event) {
@@ -74,9 +119,20 @@ export default function TeamDirectoryModal({
     setSaving(true)
     setError('')
     try {
+      if (creating && !/^\d{4}$/.test(String(form.pin || ''))) {
+        throw new Error('Le code PIN personnel doit contenir exactement 4 chiffres.')
+      }
+      if (!creating && form.pin && !/^\d{4}$/.test(String(form.pin || ''))) {
+        throw new Error('Le code PIN personnel doit contenir exactement 4 chiffres.')
+      }
+
       const payload = {
         ...form,
         monthlyTargetCfa: Number(form.monthlyTargetCfa) || 0,
+        permissions: form.space === 'commercial' ? form.permissions : undefined,
+      }
+      if (!payload.pin) {
+        delete payload.pin
       }
       const isEdit = Boolean(editingWorker)
       const res = await fetch('/api/workers', {
@@ -112,10 +168,10 @@ export default function TeamDirectoryModal({
         <div className="px-6 py-4 border-b border-white/75 flex items-center justify-between gap-4">
           <div className="min-w-0">
             <h2 className="text-[16px] font-semibold text-slate-900">
-              Équipe MARYLINE & Espaces ({workers.length})
+              Gestion des agents & Accès PIN ({workers.length})
             </h2>
             <p className="text-[12.5px] text-slate-600 mt-0.5">
-              Fiches détaillées connues en direct par l’agent IA pour les briefings, débriefings et relances.
+              Réservé au propriétaire : ajoutez vos agents commerciaux, définissez leur code PIN à 4 chiffres et choisissez les onglets autorisés.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -123,6 +179,7 @@ export default function TeamDirectoryModal({
               <button
                 type="button"
                 onClick={startCreate}
+                data-testid="team-add-agent-btn"
                 className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl liquid-glass-btn-primary text-white text-[12.5px] font-medium whitespace-nowrap shrink-0 accordee-transition"
               >
                 <PlusIcon className="w-3.5 h-3.5" />
@@ -225,7 +282,7 @@ export default function TeamDirectoryModal({
                     type="email"
                     value={form.email}
                     onChange={(e) => setForm({ ...form, email: e.target.value })}
-                    placeholder="prenom@maryline.boutique"
+                    placeholder="prenom@entreprise.local"
                     className="mt-1 w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] text-slate-900 outline-none"
                   />
                 </label>
@@ -250,7 +307,87 @@ export default function TeamDirectoryModal({
                     className="mt-1 w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] font-mono-num text-slate-900 outline-none"
                   />
                 </label>
+                <label className="block text-[12px] font-medium text-slate-700 sm:col-span-2">
+                  {creating
+                    ? 'Code PIN personnel (4 chiffres exactement) *'
+                    : 'Nouveau code PIN personnel à 4 chiffres (laisser vide pour conserver l’actuel)'}
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    required={creating}
+                    pattern="\d{4}"
+                    maxLength={4}
+                    value={form.pin}
+                    onChange={(e) => setForm({ ...form, pin: e.target.value.replace(/[^\d]/g, '').slice(0, 4) })}
+                    placeholder={creating ? 'Ex. 4444' : '•••• (optionnel)'}
+                    className="mt-1 w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] font-mono-num tracking-[0.25em] text-slate-900 outline-none"
+                  />
+                </label>
               </div>
+
+              {form.space === 'commercial' && (
+                <div className="p-3.5 rounded-xl bg-white/55 border border-white/85 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[12.5px] font-semibold text-slate-900">
+                        Fonctionnalités autorisées pour cet agent
+                      </div>
+                      <p className="text-[11.5px] text-slate-600">
+                        Seules les sections cochées apparaîtront dans son menu personnel.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] font-medium">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            permissions: AGENT_PERMISSION_OPTIONS.map((opt) => opt.key),
+                          }))
+                        }
+                        className="px-2 py-1 rounded-lg bg-white/80 text-slate-700 hover:text-slate-950 border border-slate-200/70"
+                      >
+                        Tout activer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            permissions: [...DEFAULT_AGENT_PERMISSIONS],
+                          }))
+                        }
+                        className="px-2 py-1 rounded-lg bg-white/80 text-slate-700 hover:text-slate-950 border border-slate-200/70"
+                      >
+                        Standard
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {AGENT_PERMISSION_OPTIONS.map((opt) => {
+                      const checked = (form.permissions || []).includes(opt.key)
+                      return (
+                        <label
+                          key={opt.key}
+                          className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border text-[12px] cursor-pointer accordee-transition ${
+                            checked
+                              ? 'bg-emerald-50/75 border-emerald-300/80 text-slate-900 font-medium'
+                              : 'bg-white/60 border-white/80 text-slate-600'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => togglePermission(opt.key)}
+                            className="w-3.5 h-3.5 accent-emerald-600 shrink-0"
+                          />
+                          <span className="truncate">{opt.label}</span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
 
               <label className="block text-[12px] font-medium text-slate-700">
                 Zone / Titre opérationnel
@@ -258,7 +395,7 @@ export default function TeamDirectoryModal({
                   type="text"
                   value={form.title}
                   onChange={(e) => setForm({ ...form, title: e.target.value })}
-                  placeholder="Showroom Dakar Plateau & Vente Directe WhatsApp"
+                  placeholder="Showroom & Vente Directe WhatsApp"
                   className="mt-1 w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] text-slate-900 outline-none"
                 />
               </label>
@@ -308,13 +445,13 @@ export default function TeamDirectoryModal({
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {workers.map((worker) => {
-                const isActiveSpace = worker.id === activeSpaceId
+                const isAgent = worker.space !== 'proprietaire'
+                const permCount = Array.isArray(worker.permissions) ? worker.permissions.length : 0
+                const confirmingDelete = confirmDeleteId === worker.id
                 return (
                   <div
                     key={worker.id}
-                    className={`p-4 rounded-xl liquid-glass-card flex flex-col justify-between gap-3 ${
-                      isActiveSpace ? 'ring-2 ring-emerald-500/45' : ''
-                    }`}
+                    className="p-4 rounded-xl liquid-glass-card flex flex-col justify-between gap-3"
                   >
                     <div>
                       <div className="flex items-start justify-between gap-3">
@@ -334,16 +471,52 @@ export default function TeamDirectoryModal({
                             </div>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => startEdit(worker)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-white/75 shrink-0"
-                          aria-label={`Modifier ${worker.name}`}
-                          title="Modifier la fiche"
-                        >
-                          <PencilIcon className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => startEdit(worker)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-white/75 shrink-0"
+                            aria-label={`Modifier ${worker.name}`}
+                            title="Modifier la fiche, les accès et le code PIN"
+                          >
+                            <PencilIcon className="w-3.5 h-3.5" />
+                          </button>
+                          {isAgent && !confirmingDelete && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(worker.id)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50/75 shrink-0"
+                              aria-label={`Supprimer ${worker.name}`}
+                              title="Retirer cet agent"
+                            >
+                              <TrashIcon className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
+
+                      {confirmingDelete && (
+                        <div className="mt-2.5 p-2.5 rounded-lg bg-red-50/90 border border-red-200 flex items-center justify-between gap-2 text-[11.5px]">
+                          <span className="text-red-800 font-medium">Retirer {worker.firstName || worker.name} ?</span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2 py-1 rounded bg-white text-slate-700 border border-slate-200 font-medium"
+                            >
+                              Annuler
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingId === worker.id}
+                              onClick={() => handleDelete(worker)}
+                              className="px-2 py-1 rounded bg-red-600 text-white font-medium disabled:opacity-60"
+                            >
+                              {deletingId === worker.id ? 'Suppression…' : 'Confirmer'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       <p className="mt-2.5 text-[12px] text-slate-700 leading-relaxed line-clamp-2">
                         {worker.bio}
@@ -351,16 +524,11 @@ export default function TeamDirectoryModal({
 
                       <div className="mt-2.5 text-[11.5px] text-slate-600 space-y-1">
                         <div className="truncate">
-                          {worker.phone} · {worker.email}
+                          {[worker.phone, worker.email].filter(Boolean).join(' · ') || 'Coordonnées non renseignées'}
                         </div>
                         <div className="truncate">
-                          {worker.location} · {worker.workHours || '09:00 – 18:30'}
+                          {[worker.location, worker.workHours || '09:00 – 18:30'].filter(Boolean).join(' · ')}
                         </div>
-                        {Array.isArray(worker.specialties) && worker.specialties.length > 0 && (
-                          <div className="text-slate-700 truncate">
-                            Spécialités : {worker.specialties.join(' · ')}
-                          </div>
-                        )}
                       </div>
                     </div>
 
@@ -373,30 +541,21 @@ export default function TeamDirectoryModal({
                         )}
                       </span>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (onSelectSpace) onSelectSpace(worker.id)
-                            onClose()
-                          }}
-                          className={`h-7 px-2.5 rounded-lg text-[11.5px] font-medium whitespace-nowrap ${
-                            isActiveSpace
-                              ? 'bg-emerald-700 text-white'
-                              : 'liquid-glass-pill text-slate-800 hover:text-slate-950'
-                          }`}
-                        >
-                          {isActiveSpace ? 'Espace actif' : 'Ouvrir espace'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onClose()
-                            if (onAskAboutWorker) onAskAboutWorker(worker)
-                          }}
-                          className="h-7 px-2.5 rounded-lg liquid-glass-btn-primary text-white text-[11.5px] font-medium whitespace-nowrap"
-                        >
-                          Briefing IA
-                        </button>
+                        <span className="h-7 px-2.5 rounded-lg bg-white/75 border border-white text-[11px] font-medium text-slate-700 inline-flex items-center">
+                          {isAgent ? `${permCount} accès · PIN 4c` : 'Accès complet · PIN 4c'}
+                        </span>
+                        {onAskAboutWorker && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose()
+                              onAskAboutWorker(worker)
+                            }}
+                            className="h-7 px-2.5 rounded-lg liquid-glass-btn-primary text-white text-[11.5px] font-medium whitespace-nowrap"
+                          >
+                            Briefing CRM
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>

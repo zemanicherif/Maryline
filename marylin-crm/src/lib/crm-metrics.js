@@ -334,7 +334,15 @@ export function filterNotes(notes, { tab = 'all', search = '' } = {}) {
   })
 }
 
-export const PRODUCT_CATEGORIES = ['Robes', 'Caftans', 'Ensembles', 'Maroquinerie', 'Accessoires']
+export const PRODUCT_CATEGORIES = [
+  'Chemises',
+  'T-shirts',
+  'Polos',
+  'Pantalons & Jeans',
+  'Ensembles lin',
+  'Chaussures',
+  'Accessoires',
+]
 
 export const ORDER_STATUSES = [
   { value: 'en_preparation', label: 'En préparation', color: '#2563EB', bg: 'bg-blue-50 text-blue-700 border-blue-200/80' },

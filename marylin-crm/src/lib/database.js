@@ -1,6 +1,5 @@
-// MOCKED — in-memory database (replaces native sqlite/sqlite3 for AI Studio container)
-// Data persists for the lifetime of the Node.js process and resets on container sleep.
-
+import fs from 'node:fs'
+import path from 'node:path'
 import { TEAM_MEMBERS } from './team-directory'
 import {
   TEAM_GENERAL_CHANNEL_ID,
@@ -11,6 +10,20 @@ import {
 } from './crm-metrics'
 import { emitTeamChatEvent } from './team-chat-bus'
 import { generateVoiceWavDataUri } from './audio-utils'
+import { normalizeProductPhotos, syncColorsToVariants } from './product-photos'
+import {
+  ALL_OWNER_PERMISSIONS,
+  DEFAULT_MEMBER_PINS,
+  isValidPin,
+  normalizeFirstNameKey,
+  normalizeMemberPermissions,
+  normalizePin,
+  sanitizeWorkerPublic,
+  toLoginProfileSummary,
+} from './auth-session'
+
+const STORE_DIR = path.join(process.cwd(), '.data')
+const STORE_FILE = path.join(STORE_DIR, 'crm-store.json')
 
 const SOURCE_VALUES = ['whatsapp', 'facebook_ads', 'instagram_reels', 'tiktok_reels', 'boutique']
 const STAGE_VALUES = [
@@ -551,85 +564,225 @@ function createInitialStore() {
     products: [
       {
         id: 1,
-        sku: 'ML-ROB-01',
-        name: 'Robe en lin fluide',
-        category: 'Robes',
-        price: 45000,
+        sku: 'ML-CHM-01',
+        name: 'Chemise en lin col Mao',
+        category: 'Chemises',
+        price: 38000,
         stock: 9,
-        variants: 'S, M, L · Bleu glacier, Écru, Beige',
-        description: 'Coupe portefeuille légère en lin naturel respirant, confectionnée à l’atelier Plateau.',
+        variants: 'S, M, L, XL · Écru, Bleu glacier, Beige sable',
+        description: 'Chemise homme légère en lin naturel respirant à col officier, coupe droite atelier Plateau.',
+        photos: [
+          {
+            id: 'chm1-1',
+            url: '/assets/products/chemise_lin_blanc_1795951928064.jpg',
+            colorName: 'Écru',
+            colorHex: '#EFECE6',
+          },
+          {
+            id: 'chm1-2',
+            url: '',
+            colorName: 'Bleu glacier',
+            colorHex: '#93C5FD',
+          },
+          {
+            id: 'chm1-3',
+            url: '',
+            colorName: 'Beige sable',
+            colorHex: '#D6C3A5',
+          },
+        ],
         active: true,
         updated_at: isoDaysOffset(-0.5),
       },
       {
         id: 2,
-        sku: 'ML-CAF-02',
-        name: 'Caftan brodé vert sauge',
-        category: 'Caftans',
-        price: 72000,
-        stock: 3,
-        variants: 'M, L, XL · Vert sauge, Ivoire',
-        description: 'Broderie artisanale fine au col et aux poignets avec ceinture tressée assortie.',
+        sku: 'ML-POL-02',
+        name: 'Polo maille fine structuré',
+        category: 'Polos',
+        price: 34000,
+        stock: 6,
+        variants: 'M, L, XL · Bleu glacier, Noir profond, Écru',
+        description: 'Polo tricoté en coton peigné respirant avec col structuré sans boutons apparents.',
+        photos: [
+          {
+            id: 'pol2-1',
+            url: '/assets/products/polo_maille_bleu_1795951927476.jpg',
+            colorName: 'Bleu glacier',
+            colorHex: '#93C5FD',
+          },
+          {
+            id: 'pol2-2',
+            url: '',
+            colorName: 'Noir profond',
+            colorHex: '#18181B',
+          },
+          {
+            id: 'pol2-3',
+            url: '',
+            colorName: 'Écru',
+            colorHex: '#EFECE6',
+          },
+        ],
         active: true,
         updated_at: isoDaysOffset(-0.8),
       },
       {
         id: 3,
-        sku: 'ML-ENS-03',
-        name: 'Ensemble deux pièces lin',
-        category: 'Ensembles',
-        price: 62000,
-        stock: 6,
-        variants: 'S, M, L · Beige sable, Blanc cassé',
-        description: 'Veste structurée courte et pantalon fluide taille haute.',
+        sku: 'ML-TSH-03',
+        name: 'T-shirt coton épais premium',
+        category: 'T-shirts',
+        price: 22000,
+        stock: 11,
+        variants: 'S, M, L, XL · Vert sauge, Blanc cassé, Noir profond',
+        description: 'Jersey 240g en coton bio peigné avec col rond côtelé renforcé et coupe moderne.',
+        photos: [
+          {
+            id: 'tsh3-1',
+            url: '/assets/products/tshirt_coton_sauge_1795951927964.jpg',
+            colorName: 'Vert sauge',
+            colorHex: '#84A98C',
+          },
+          {
+            id: 'tsh3-2',
+            url: '',
+            colorName: 'Blanc cassé',
+            colorHex: '#F3F4F6',
+          },
+          {
+            id: 'tsh3-3',
+            url: '',
+            colorName: 'Noir profond',
+            colorHex: '#18181B',
+          },
+        ],
         active: true,
         updated_at: isoDaysOffset(-1.4),
       },
       {
         id: 4,
-        sku: 'ML-SAC-04',
-        name: 'Sac à main cuir grainé',
-        category: 'Maroquinerie',
-        price: 28000,
-        stock: 11,
-        variants: 'Unique · Marron cognac, Camel, Noir',
-        description: 'Bandoulière amovible et fermoir laiton doré brossé.',
+        sku: 'ML-JEA-04',
+        name: 'Jean selvedge coupe droite',
+        category: 'Pantalons & Jeans',
+        price: 49000,
+        stock: 5,
+        variants: '30–36 · Bleu nuit, Noir profond, Beige sable',
+        description: 'Denim japonais brut surpiqué ton sur ton et pantalon chino assorti sur commande.',
+        photos: [
+          {
+            id: 'jea4-1',
+            url: '/assets/products/pantalon_jean_indigo_1795951928966.jpg',
+            colorName: 'Bleu nuit',
+            colorHex: '#1E3A8A',
+          },
+          {
+            id: 'jea4-2',
+            url: '',
+            colorName: 'Noir profond',
+            colorHex: '#18181B',
+          },
+          {
+            id: 'jea4-3',
+            url: '',
+            colorName: 'Beige sable',
+            colorHex: '#D6C3A5',
+          },
+        ],
         active: true,
         updated_at: isoDaysOffset(-2),
       },
       {
         id: 5,
-        sku: 'ML-ROB-05',
-        name: 'Robe de soirée satin',
-        category: 'Robes',
-        price: 85000,
-        stock: 2,
-        variants: 'S, M · Noir profond, Émeraude',
-        description: 'Drapé asymétrique et tombé fluide pour cérémonies et galas.',
+        sku: 'ML-ENS-05',
+        name: 'Ensemble deux pièces lin homme',
+        category: 'Ensembles lin',
+        price: 74000,
+        stock: 3,
+        variants: 'M, L, XL · Beige sable, Vert sauge, Écru',
+        description: 'Chemise manches courtes boutonnée et pantalon à plis assortis en pur lin lavé.',
+        photos: [
+          {
+            id: 'ens5-1',
+            url: '/assets/products/ensemble_lin_beige_1795951929240.jpg',
+            colorName: 'Beige sable',
+            colorHex: '#D6C3A5',
+          },
+          {
+            id: 'ens5-2',
+            url: '',
+            colorName: 'Vert sauge',
+            colorHex: '#84A98C',
+          },
+          {
+            id: 'ens5-3',
+            url: '',
+            colorName: 'Écru',
+            colorHex: '#EFECE6',
+          },
+        ],
         active: true,
         updated_at: isoDaysOffset(-2.6),
       },
       {
         id: 6,
-        sku: 'ML-ENS-06',
-        name: 'Tailleur complet écru',
-        category: 'Ensembles',
-        price: 115000,
-        stock: 4,
-        variants: 'S, M, L · Écru naturel',
-        description: 'Pièce signature showroom avec finitions doublées main.',
+        sku: 'ML-CHA-06',
+        name: 'Mocassins cuir grainé cognac',
+        category: 'Chaussures',
+        price: 65000,
+        stock: 2,
+        variants: '40–45 · Marron cognac, Noir profond, Camel',
+        description: 'Souliers cousus main en cuir pleine fleur doublé veau avec semelle souple.',
+        photos: [
+          {
+            id: 'cha6-1',
+            url: '/assets/products/chaussures_cuir_cognac_1795951929396.jpg',
+            colorName: 'Marron cognac',
+            colorHex: '#8B4513',
+          },
+          {
+            id: 'cha6-2',
+            url: '',
+            colorName: 'Noir profond',
+            colorHex: '#18181B',
+          },
+          {
+            id: 'cha6-3',
+            url: '',
+            colorName: 'Camel',
+            colorHex: '#C19A6B',
+          },
+        ],
         active: true,
         updated_at: isoDaysOffset(-3.2),
       },
       {
         id: 7,
         sku: 'ML-ACC-07',
-        name: 'Parure & sandales dorées',
+        name: 'Ceinture & pochette cuir homme',
         category: 'Accessoires',
-        price: 19000,
-        stock: 1,
-        variants: '37–41 · Doré, Camel',
-        description: 'Sandales tressées et boucles coordonnées pour tenue d’été.',
+        price: 24000,
+        stock: 2,
+        variants: 'Standard · Marron cognac, Noir profond, Doré',
+        description: 'Coffret ceinture réversible boucle brossée et porte-cartes cuir véritable.',
+        photos: [
+          {
+            id: 'acc7-1',
+            url: '',
+            colorName: 'Marron cognac',
+            colorHex: '#8B4513',
+          },
+          {
+            id: 'acc7-2',
+            url: '',
+            colorName: 'Noir profond',
+            colorHex: '#18181B',
+          },
+          {
+            id: 'acc7-3',
+            url: '',
+            colorName: 'Doré',
+            colorHex: '#D4AF37',
+          },
+        ],
         active: true,
         updated_at: isoDaysOffset(-4),
       },
@@ -742,6 +895,7 @@ function createInitialStore() {
     ],
     nextOrderId: 7,
     settings: {
+      initialized: true,
       boutique_name: 'MARYLINE',
       boutique_subtitle: 'Atelier & Showroom Dakar',
       currency: 'CFA',
@@ -830,10 +984,102 @@ function createInitialStore() {
       ...member,
       specialties: Array.isArray(member.specialties) ? [...member.specialties] : [],
       assignedLeadNames: Array.isArray(member.assignedLeadNames) ? [...member.assignedLeadNames] : [],
+      permissions: normalizeMemberPermissions(member.permissions, member.space),
+      pin: DEFAULT_MEMBER_PINS[member.id] || '1234',
       active: true,
     })),
     nextWorkerId: TEAM_MEMBERS.length + 1,
+    mentorThreads: {},
     ...createInitialTeamChatState(),
+  }
+}
+
+function createBlankStore() {
+  return {
+    crmLeads: [],
+    nextLeadId: 1,
+    interactions: [],
+    nextInteractionId: 1,
+    payments: [],
+    nextPaymentId: 1,
+    inboxItems: [],
+    nextInboxId: 1,
+    messageThreads: [],
+    nextMessageId: 1,
+    emails: [],
+    nextEmailId: 1,
+    meetings: [],
+    nextMeetingId: 1,
+    notes: [],
+    nextNoteId: 1,
+    whiteboards: [],
+    nextWhiteboardId: 1,
+    products: [],
+    nextProductId: 1,
+    orders: [],
+    nextOrderId: 1,
+    settings: {
+      initialized: false,
+      boutique_name: '',
+      boutique_subtitle: '',
+      currency: 'CFA',
+      default_owner: '',
+      followup_alert_days: 7,
+      whatsapp_autoreply: true,
+      inbox_sound: false,
+      email_signature: '',
+    },
+    integrations: [
+      {
+        id: 'n8n',
+        name: 'Webhook n8n · Capture Leads',
+        category: 'Automatisation',
+        description: 'Réception et dédoublonnage automatique des prospects entrants via POST /api/webhook/n8n.',
+        endpoint: '/api/webhook/n8n',
+        connected: false,
+        events_count: 0,
+        last_sync: null,
+      },
+      {
+        id: 'whatsapp',
+        name: 'WhatsApp Business',
+        category: 'Messagerie directe',
+        description: 'Synchronisation des statuts, réponses rapides et notifications de commandes.',
+        endpoint: 'Canal WhatsApp',
+        connected: false,
+        events_count: 0,
+        last_sync: null,
+      },
+      {
+        id: 'facebook_ads',
+        name: 'Meta Ads · Formulaires',
+        category: 'Acquisition',
+        description: 'Remontée des prospects issus des campagnes sponsorisées Facebook & Instagram.',
+        endpoint: 'Meta Lead Ads Sync',
+        connected: false,
+        events_count: 0,
+        last_sync: null,
+      },
+      {
+        id: 'instagram_reels',
+        name: 'Instagram Reels Shopping',
+        category: 'Social Commerce',
+        description: 'Conversion des messages privés sur vos vidéos Reels en fiches prospects.',
+        endpoint: 'Instagram DM Bridge',
+        connected: false,
+        events_count: 0,
+        last_sync: null,
+      },
+    ],
+    supportTickets: [],
+    nextTicketId: 1,
+    workers: [],
+    nextWorkerId: 1,
+    mentorThreads: {},
+    teamMessages: [],
+    nextTeamMessageId: 1,
+    teamNotifications: [],
+    nextTeamNotificationId: 1,
   }
 }
 
@@ -980,23 +1226,78 @@ function createInitialTeamChatState() {
   }
 }
 
+function saveStore(store = globalThis.__marylinCrmStore) {
+  if (!store) return
+  try {
+    fs.mkdirSync(STORE_DIR, { recursive: true })
+    const tmpFile = `${STORE_FILE}.tmp`
+    fs.writeFileSync(tmpFile, JSON.stringify(store), 'utf8')
+    fs.renameSync(tmpFile, STORE_FILE)
+  } catch {
+    // ignore read-only test sandbox fs errors
+  }
+}
+
+function loadStoreFromDisk() {
+  try {
+    if (!fs.existsSync(STORE_FILE)) return null
+    const raw = fs.readFileSync(STORE_FILE, 'utf8')
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object' && parsed.settings) {
+      return parsed
+    }
+  } catch {
+    // ignore corrupted disk cache and start clean
+  }
+  return null
+}
+
 function getStore() {
   if (!globalThis.__marylinCrmStore) {
-    globalThis.__marylinCrmStore = createInitialStore()
+    const fromDisk = loadStoreFromDisk()
+    if (
+      fromDisk &&
+      fromDisk.settings?.initialized &&
+      Array.isArray(fromDisk.workers) &&
+      fromDisk.workers.length > 0
+    ) {
+      globalThis.__marylinCrmStore = fromDisk
+    } else {
+      globalThis.__marylinCrmStore = createInitialStore()
+      saveStore(globalThis.__marylinCrmStore)
+    }
   }
-  if (!Array.isArray(globalThis.__marylinCrmStore.workers)) {
-    globalThis.__marylinCrmStore.workers = TEAM_MEMBERS.map((member) => ({
-      ...member,
-      specialties: Array.isArray(member.specialties) ? [...member.specialties] : [],
-      assignedLeadNames: Array.isArray(member.assignedLeadNames) ? [...member.assignedLeadNames] : [],
-      active: true,
-    }))
-    globalThis.__marylinCrmStore.nextWorkerId = TEAM_MEMBERS.length + 1
+  const store = globalThis.__marylinCrmStore
+  if (!Array.isArray(store.workers) || store.workers.length === 0) {
+    const seeded = createInitialStore()
+    store.workers = seeded.workers
+    store.nextWorkerId = seeded.nextWorkerId
+  } else {
+    for (const w of store.workers) {
+      w.permissions = normalizeMemberPermissions(w.permissions, w.space)
+      if (!w.pin) {
+        w.pin = DEFAULT_MEMBER_PINS[w.id] || '1234'
+      }
+    }
   }
-  if (!Array.isArray(globalThis.__marylinCrmStore.teamMessages)) {
-    Object.assign(globalThis.__marylinCrmStore, createInitialTeamChatState())
+  if (!store.settings || typeof store.settings !== 'object') {
+    store.settings = createBlankStore().settings
   }
-  return globalThis.__marylinCrmStore
+  if (store.settings.initialized === undefined) {
+    store.settings.initialized = store.workers.length > 0
+  }
+  if (!store.mentorThreads || typeof store.mentorThreads !== 'object') {
+    store.mentorThreads = {}
+  }
+  if (!Array.isArray(store.teamMessages)) {
+    store.teamMessages = []
+    store.nextTeamMessageId = 1
+  }
+  if (!Array.isArray(store.teamNotifications)) {
+    store.teamNotifications = []
+    store.nextTeamNotificationId = 1
+  }
+  return store
 }
 
 export const db = {
@@ -1077,7 +1378,7 @@ export async function createLead(leadData) {
     pays: leadData.pays || '',
     produit: leadData.produit || '',
     variante: leadData.variante || '',
-    responsable: leadData.responsable || 'MARYLINE',
+    responsable: leadData.responsable || store.settings?.default_owner || 'Propriétaire',
     notes: leadData.notes || '',
     raison_perte: leadData.raison_perte || '',
     date_cloture: statut === 'gagne' || statut === 'perdu' ? now : null,
@@ -1085,6 +1386,7 @@ export async function createLead(leadData) {
   }
 
   store.crmLeads.push(newLead)
+  saveStore(store)
   return id
 }
 
@@ -1168,12 +1470,14 @@ export async function updateLead(id, updates) {
       lead.date_cloture = null
     }
   }
+  saveStore(store)
 }
 
 export async function deleteLead(id) {
   const store = getStore()
   const numericId = Number(id)
   store.crmLeads = store.crmLeads.filter((lead) => !(lead.id === numericId && lead.demo === 0))
+  saveStore(store)
 }
 
 export async function getLeadStats() {
@@ -1318,10 +1622,11 @@ export async function getWorkspaceCounts() {
   for (const w of store.workers) {
     teamUnreadByMember[w.id] = computeTeamUnreadState(store.teamNotifications, w.id).totalUnread
   }
+  const ownerWorker = store.workers.find((w) => w.space === 'proprietaire')
 
   return {
     inboxUnread: store.inboxItems.filter((item) => item.unread && !item.archived).length,
-    teamUnread: teamUnreadByMember.maryline || 0,
+    teamUnread: (ownerWorker ? teamUnreadByMember[ownerWorker.id] : 0) || 0,
     teamUnreadByMember,
     messagesUnread: store.messageThreads.reduce((sum, t) => sum + (Number(t.unread_count) || 0), 0),
     emailsUnread: store.emails.filter((e) => e.folder === 'inbox' && e.unread).length,
@@ -1648,19 +1953,24 @@ export async function createProduct(data) {
   const price = Math.max(0, Number(data.price) || 0)
   const stock = Math.max(0, Number(data.stock) || 0)
   const id = store.nextProductId++
+  const rawVariants = String(data.variants || '').trim() || 'S, M, L'
+  const photos = normalizeProductPhotos(data.photos, rawVariants)
+  const variants = photos.length > 0 ? syncColorsToVariants(rawVariants, photos) : rawVariants
   const product = {
     id,
     sku: String(data.sku || '').trim() || `ML-ART-${String(id).padStart(2, '0')}`,
     name,
-    category: data.category || 'Robes',
+    category: data.category || 'Chemises',
     price,
     stock,
-    variants: String(data.variants || '').trim() || 'S, M, L',
+    variants,
     description: String(data.description || '').trim(),
+    photos,
     active: data.active !== false,
     updated_at: new Date().toISOString(),
   }
   store.products.unshift(product)
+  saveStore(store)
   return product
 }
 
@@ -1675,14 +1985,22 @@ export async function updateProduct(id, updates) {
   if (updates.stock !== undefined) product.stock = Math.max(0, Number(updates.stock) || 0)
   if (updates.variants !== undefined) product.variants = String(updates.variants)
   if (updates.description !== undefined) product.description = String(updates.description)
+  if (updates.photos !== undefined) {
+    product.photos = normalizeProductPhotos(updates.photos, product.variants)
+    if (product.photos.length > 0 && updates.syncColors !== false) {
+      product.variants = syncColorsToVariants(product.variants, product.photos)
+    }
+  }
   if (updates.active !== undefined) product.active = Boolean(updates.active)
   product.updated_at = new Date().toISOString()
+  saveStore(store)
   return product
 }
 
 export async function deleteProduct(id) {
   const store = getStore()
   store.products = store.products.filter((p) => p.id !== Number(id))
+  saveStore(store)
 }
 
 // --- Boutique Orders ---
@@ -1736,6 +2054,7 @@ export async function createOrder(data) {
     total,
   }
   store.orders.unshift(order)
+  saveStore(store)
   return order
 }
 
@@ -1746,12 +2065,14 @@ export async function updateOrder(id, updates) {
   for (const key of ['status', 'delivery_method', 'expected_date', 'notes', 'customer_phone']) {
     if (updates[key] !== undefined) order[key] = updates[key]
   }
+  saveStore(store)
   return order
 }
 
 export async function deleteOrder(id) {
   const store = getStore()
   store.orders = store.orders.filter((o) => o.id !== Number(id))
+  saveStore(store)
 }
 
 // --- Settings, Integrations & Support ---
@@ -1769,6 +2090,7 @@ export async function updateSettings(updates) {
   }
   if (updates.whatsapp_autoreply !== undefined) store.settings.whatsapp_autoreply = Boolean(updates.whatsapp_autoreply)
   if (updates.inbox_sound !== undefined) store.settings.inbox_sound = Boolean(updates.inbox_sound)
+  saveStore(store)
   return { ...store.settings }
 }
 
@@ -1839,10 +2161,193 @@ const WORKER_GRADIENTS = [
 
 export async function getWorkers() {
   const store = getStore()
-  return store.workers.map((worker) => ({
-    ...worker,
-    specialties: Array.isArray(worker.specialties) ? [...worker.specialties] : [],
-  }))
+  return store.workers.map((worker) => sanitizeWorkerPublic(worker))
+}
+
+export async function getLoginProfiles() {
+  const store = getStore()
+  return store.workers
+    .filter((w) => w.active !== false)
+    .map((worker) => toLoginProfileSummary(worker))
+}
+
+export async function getWorkerPublicById(id) {
+  const store = getStore()
+  const cleanId = String(id || '').trim().toLowerCase()
+  if (!cleanId) return null
+  const worker = store.workers.find((w) => w.id === cleanId)
+  return worker ? sanitizeWorkerPublic(worker) : null
+}
+
+export async function getWorkspaceAuthStatus() {
+  const store = getStore()
+  const initialized = Boolean(store.settings?.initialized && store.workers.length > 0)
+  return {
+    initialized,
+    boutiqueName: store.settings?.boutique_name || '',
+    boutiqueSubtitle: store.settings?.boutique_subtitle || '',
+  }
+}
+
+export async function setupOwnerWorkspace(data = {}) {
+  const store = getStore()
+  if (store.settings?.initialized && store.workers.length > 0) {
+    throw new Error('Cet espace entreprise est déjà configuré. Connectez-vous avec votre prénom et code PIN.')
+  }
+
+  const boutiqueName = String(data.boutiqueName || '').trim()
+  const boutiqueSubtitle = String(data.boutiqueSubtitle || '').trim() || 'Showroom & Activité commerciale'
+  const firstName = String(data.firstName || '').trim()
+  const lastName = String(data.lastName || '').trim()
+  const role = String(data.role || '').trim() || 'Propriétaire & Gérant(e)'
+  const cleanPin = normalizePin(data.pin)
+
+  if (!boutiqueName) {
+    throw new Error('Veuillez saisir le nom de votre entreprise ou boutique.')
+  }
+  if (!firstName) {
+    throw new Error('Veuillez saisir votre prénom.')
+  }
+  if (!isValidPin(cleanPin, { exactFour: true })) {
+    throw new Error('Votre code PIN personnel doit contenir exactement 4 chiffres.')
+  }
+
+  const slugBase = normalizeFirstNameKey(firstName).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'owner'
+  const fullName = `${firstName}${lastName ? ` ${lastName}` : ''}`.trim()
+  const domainSlug = normalizeFirstNameKey(boutiqueName).replace(/[^a-z0-9]+/g, '') || 'entreprise'
+
+  store.settings = {
+    ...store.settings,
+    initialized: true,
+    boutique_name: boutiqueName,
+    boutique_subtitle: boutiqueSubtitle,
+    default_owner: firstName,
+    email_signature: `${boutiqueName} · ${boutiqueSubtitle}`,
+  }
+
+  const owner = {
+    id: slugBase,
+    firstName,
+    lastName,
+    name: fullName,
+    shortName: firstName,
+    role,
+    space: 'proprietaire',
+    spaceLabel: 'Espace Propriétaire',
+    title: `Direction · ${boutiqueName}`,
+    email: `${slugBase}@${domainSlug}.local`,
+    phone: String(data.phone || '').trim() || '',
+    location: boutiqueSubtitle,
+    workHours: '09:00 – 19:00',
+    monthlyTargetCfa: 0,
+    bio: `${role} de ${boutiqueName}.`,
+    specialties: ['Direction générale', 'Gestion équipe'],
+    assignedLeadNames: [],
+    permissions: [...ALL_OWNER_PERMISSIONS],
+    avatarColor: '#4F46E5',
+    gradient: WORKER_GRADIENTS[0],
+    badge: 'Propriétaire & Direction',
+    pin: cleanPin,
+    active: true,
+  }
+
+  store.workers = [owner]
+  store.nextWorkerId = 2
+  saveStore(store)
+  return sanitizeWorkerPublic(owner)
+}
+
+export async function loadDemoWorkspace() {
+  const demoStore = createInitialStore()
+  globalThis.__marylinCrmStore = demoStore
+  saveStore(demoStore)
+  const owner = demoStore.workers.find((w) => w.space === 'proprietaire') || demoStore.workers[0]
+  return sanitizeWorkerPublic(owner)
+}
+
+export async function clearDemoActivityKeepCatalog() {
+  const store = getStore()
+  const owner = store.workers.find((w) => w.space === 'proprietaire') || createInitialStore().workers[0]
+  store.crmLeads = []
+  store.nextLeadId = 1
+  store.interactions = []
+  store.nextInteractionId = 1
+  store.payments = []
+  store.nextPaymentId = 1
+  store.inboxItems = []
+  store.nextInboxId = 1
+  store.messageThreads = []
+  store.nextMessageId = 1
+  store.emails = []
+  store.nextEmailId = 1
+  store.meetings = []
+  store.nextMeetingId = 1
+  store.notes = []
+  store.nextNoteId = 1
+  store.whiteboards = []
+  store.nextWhiteboardId = 1
+  store.orders = []
+  store.nextOrderId = 1
+  store.supportTickets = []
+  store.nextTicketId = 1
+  store.mentorThreads = {}
+  store.teamMessages = []
+  store.nextTeamMessageId = 1
+  store.teamNotifications = []
+  store.nextTeamNotificationId = 1
+  store.settings = {
+    ...store.settings,
+    initialized: true,
+    boutique_name: store.settings?.boutique_name || 'MARYLINE',
+    boutique_subtitle: store.settings?.boutique_subtitle || 'Atelier & Showroom Dakar',
+    default_owner: store.settings?.default_owner || owner.firstName || 'MARYLINE',
+  }
+  saveStore(store)
+  return {
+    ok: true,
+    productsCount: Array.isArray(store.products) ? store.products.length : 0,
+    workersCount: Array.isArray(store.workers) ? store.workers.length : 0,
+  }
+}
+
+export async function resetWorkspaceToBlank() {
+  return clearDemoActivityKeepCatalog()
+}
+
+export async function verifyWorkerCredentials({ firstName = '', memberId = '', pin = '' } = {}) {
+  const store = getStore()
+  const cleanPin = normalizePin(pin)
+  if (!isValidPin(cleanPin)) {
+    return { ok: false, error: 'Code PIN à 4 chiffres invalide.' }
+  }
+
+  const activeWorkers = store.workers.filter((w) => w.active !== false)
+  let matched = null
+
+  if (String(firstName || '').trim()) {
+    const key = normalizeFirstNameKey(firstName)
+    matched = activeWorkers.find((w) => {
+      const candidateKeys = [
+        normalizeFirstNameKey(w.firstName),
+        normalizeFirstNameKey(w.shortName),
+        normalizeFirstNameKey(w.name),
+      ].filter(Boolean)
+      return candidateKeys.includes(key) && String(w.pin) === cleanPin
+    })
+  } else if (String(memberId || '').trim()) {
+    const cleanId = String(memberId).trim().toLowerCase()
+    matched = activeWorkers.find((w) => w.id === cleanId && String(w.pin) === cleanPin)
+  }
+
+  if (!matched) {
+    return { ok: false, error: 'Prénom ou code PIN à 4 chiffres incorrect.' }
+  }
+
+  return { ok: true, member: sanitizeWorkerPublic(matched) }
+}
+
+export async function verifyWorkerPin(memberId, rawPin) {
+  return verifyWorkerCredentials({ memberId, pin: rawPin })
 }
 
 export async function createWorker(data) {
@@ -1853,6 +2358,14 @@ export async function createWorker(data) {
   if (!firstName && !fullName) {
     throw new Error('Le prénom du collaborateur est requis')
   }
+
+  const rawPin = data.pin !== undefined && data.pin !== null && String(data.pin).trim() !== ''
+    ? normalizePin(data.pin)
+    : '1234'
+  if (!isValidPin(rawPin, { exactFour: true })) {
+    throw new Error('Le code PIN personnel doit contenir exactement 4 chiffres.')
+  }
+
   const resolvedFirstName = firstName || fullName.split(/\s+/)[0]
   const resolvedLastName = lastName || fullName.split(/\s+/).slice(1).join(' ')
   const slugBase = resolvedFirstName
@@ -1868,12 +2381,14 @@ export async function createWorker(data) {
   }
 
   const space = data.space === 'proprietaire' ? 'proprietaire' : 'commercial'
+  const permissions = normalizeMemberPermissions(data.permissions, space)
   const specialties = Array.isArray(data.specialties)
     ? data.specialties.map((s) => String(s).trim()).filter(Boolean)
     : String(data.specialties || '')
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean)
+  const brandSlug = normalizeFirstNameKey(store.settings?.boutique_name || 'boutique').replace(/[^a-z0-9]+/g, '') || 'boutique'
 
   const worker = {
     id,
@@ -1885,28 +2400,39 @@ export async function createWorker(data) {
     space,
     spaceLabel: space === 'proprietaire' ? 'Espace Propriétaire' : 'Espace Commercial',
     title: String(data.title || '').trim() || 'Suivi commercial & relation client',
-    email: String(data.email || '').trim() || `${slugBase}@maryline.boutique`,
-    phone: String(data.phone || '').trim() || '+221 77 000 00 00',
-    location: String(data.location || '').trim() || 'Showroom Dakar Plateau',
+    email: String(data.email || '').trim() || `${slugBase}@${brandSlug}.local`,
+    phone: String(data.phone || '').trim() || '',
+    location: String(data.location || '').trim() || (store.settings?.boutique_subtitle || 'Showroom'),
     workHours: String(data.workHours || '').trim() || '09:00 – 18:30',
     monthlyTargetCfa: Math.max(0, Number(data.monthlyTargetCfa) || 700000),
-    bio: String(data.bio || '').trim() || 'Collaborateur commercial rattaché à la maison MARYLINE.',
+    bio: String(data.bio || '').trim() || `Collaborateur commercial rattaché à ${store.settings?.boutique_name || 'l’entreprise'}.`,
     specialties: specialties.length > 0 ? specialties : ['Suivi clients', 'Relances WhatsApp'],
     assignedLeadNames: [],
+    permissions,
     avatarColor: space === 'proprietaire' ? '#4F46E5' : '#059669',
     gradient: WORKER_GRADIENTS[(store.nextWorkerId++) % WORKER_GRADIENTS.length],
     badge: space === 'proprietaire' ? 'Propriétaire & Direction' : 'Agent Commercial',
+    pin: rawPin,
     active: true,
   }
 
   store.workers.push(worker)
-  return worker
+  saveStore(store)
+  return sanitizeWorkerPublic(worker)
 }
 
 export async function updateWorker(id, updates) {
   const store = getStore()
   const worker = store.workers.find((w) => w.id === String(id))
   if (!worker) return null
+
+  if (updates.pin !== undefined && String(updates.pin).trim() !== '') {
+    const cleanPin = normalizePin(updates.pin)
+    if (!isValidPin(cleanPin, { exactFour: true })) {
+      throw new Error('Le code PIN personnel doit contenir exactement 4 chiffres.')
+    }
+    worker.pin = cleanPin
+  }
 
   if (updates.firstName !== undefined) {
     const clean = String(updates.firstName).trim()
@@ -1929,6 +2455,12 @@ export async function updateWorker(id, updates) {
     worker.spaceLabel = worker.space === 'proprietaire' ? 'Espace Propriétaire' : 'Espace Commercial'
     worker.badge = worker.space === 'proprietaire' ? 'Propriétaire & Direction' : 'Agent Commercial'
   }
+  if (updates.permissions !== undefined || updates.space !== undefined) {
+    worker.permissions = normalizeMemberPermissions(
+      updates.permissions !== undefined ? updates.permissions : worker.permissions,
+      worker.space
+    )
+  }
   if (updates.title !== undefined) worker.title = String(updates.title).trim() || worker.title
   if (updates.email !== undefined) worker.email = String(updates.email).trim() || worker.email
   if (updates.phone !== undefined) worker.phone = String(updates.phone).trim() || worker.phone
@@ -1947,13 +2479,69 @@ export async function updateWorker(id, updates) {
           .filter(Boolean)
   }
 
-  return { ...worker }
+  saveStore(store)
+  return sanitizeWorkerPublic(worker)
+}
+
+export async function deleteWorker(id) {
+  const store = getStore()
+  const target = store.workers.find((w) => w.id === String(id))
+  if (!target) return false
+  if (target.space === 'proprietaire') {
+    throw new Error('Le compte propriétaire principal ne peut pas être supprimé.')
+  }
+  store.workers = store.workers.filter((w) => w.id !== String(id))
+  saveStore(store)
+  return true
+}
+
+// --- Isolated Private AI Mentor Threads (per memberId) ---
+export async function getMentorThread(memberId) {
+  const store = getStore()
+  const cleanId = String(memberId || '').trim().toLowerCase()
+  if (!cleanId) return []
+  const list = store.mentorThreads[cleanId]
+  return Array.isArray(list) ? list.map((m) => ({ ...m })) : []
+}
+
+export async function appendMentorMessages(memberId, newMessages = []) {
+  const store = getStore()
+  const cleanId = String(memberId || '').trim().toLowerCase()
+  if (!cleanId) return []
+  if (!Array.isArray(store.mentorThreads[cleanId])) {
+    store.mentorThreads[cleanId] = []
+  }
+  const existing = store.mentorThreads[cleanId]
+  for (const msg of newMessages) {
+    if (!msg || !msg.text) continue
+    existing.push({
+      id: msg.id || `${msg.role || 'msg'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      role: msg.role === 'assistant' ? 'assistant' : 'user',
+      text: String(msg.text),
+      model: msg.model || null,
+      createdAt: msg.createdAt || new Date().toISOString(),
+    })
+  }
+  if (existing.length > 80) {
+    store.mentorThreads[cleanId] = existing.slice(-80)
+  }
+  saveStore(store)
+  return store.mentorThreads[cleanId].map((m) => ({ ...m }))
+}
+
+export async function clearMentorThread(memberId) {
+  const store = getStore()
+  const cleanId = String(memberId || '').trim().toLowerCase()
+  if (!cleanId) return
+  store.mentorThreads[cleanId] = []
+  saveStore(store)
 }
 
 // --- Internal Team Chat & In-Site Notifications ---
-export async function getTeamChatSnapshot(memberId = 'maryline') {
+export async function getTeamChatSnapshot(memberId = '') {
   const store = getStore()
-  const cleanMember = String(memberId || 'maryline').trim().toLowerCase()
+  const fallbackId = store.workers[0]?.id || ''
+  const cleanMember = String(memberId || fallbackId).trim().toLowerCase()
   const members = await getWorkers()
 
   const visibleMessages = store.teamMessages
@@ -2052,6 +2640,8 @@ export async function sendTeamChatMessage({ senderId, channelId, recipientId, te
     return notif
   })
 
+  saveStore(store)
+
   emitTeamChatEvent('message:created', {
     message,
     notifications: createdNotifications,
@@ -2085,6 +2675,7 @@ export async function markTeamChannelRead({ memberId, channelId, notificationId,
 
   const unreadState = computeTeamUnreadState(store.teamNotifications, cleanMember)
   if (updatedCount > 0) {
+    saveStore(store)
     emitTeamChatEvent('notifications:read', {
       memberId: cleanMember,
       channelId: channelId || null,
