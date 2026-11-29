@@ -1,10 +1,10 @@
-import { getLeadStats } from '../../lib/database'
+import { getLeadStats, getWorkspaceCounts } from '../../lib/database'
 
 export default async function handler(req, res) {
   try {
     if (req.method === 'GET') {
-      const stats = await getLeadStats()
-      return res.status(200).json(stats)
+      const [stats, workspaceCounts] = await Promise.all([getLeadStats(), getWorkspaceCounts()])
+      return res.status(200).json({ ...stats, workspaceCounts })
     }
 
     res.setHeader('Allow', ['GET'])

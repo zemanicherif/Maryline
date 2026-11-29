@@ -1,108 +1,703 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import CrmShell from '../components/CrmShell'
+import {
+  ArrowRightIcon,
+  ClockIcon,
+  CustomersIcon,
+  MarylineHeroMark,
+  SendIcon,
+  SparklesIcon,
+  TrendIcon,
+} from '../components/Icons'
+import { LeadDetailDrawer, LeadEditorModal } from '../components/LeadModal'
+import TeamDirectoryModal from '../components/TeamDirectoryModal'
+import {
+  computeSourceBreakdown,
+  formatCfa,
+  formatCompactCfa,
+  getAvatarGradient,
+  getInitials,
+  getSourceMeta,
+  getStageMeta,
+} from '../lib/crm-metrics'
+import { isOwnerMember } from '../lib/auth-session'
+import { matchWorkerResponsable } from '../lib/ai-context'
+import { useTeamSession } from '../lib/team-session-context'
 
-function formatCfa(value) {
-  return `${Number(value || 0).toLocaleString('fr-FR')} CFA`
+function renderInlineFormattedText(line) {
+  const parts = String(line || '').split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g)
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-slate-950">
+          {part.slice(2, -2)}
+        </strong>
+      )
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return (
+        <em key={idx} className="italic text-slate-800">
+          {part.slice(1, -1)}
+        </em>
+      )
+    }
+    return <Fragment key={idx}>{part}</Fragment>
+  })
 }
 
-const stageLabels = {
-  nouveau: ['Nouveau', 'blue'],
-  a_contacter: ['À contacter', 'violet'],
-  discussion: ['Échange en cours', 'amber'],
-  commande_a_confirmer: ['Commande à confirmer', 'orange'],
-  commande_en_attente: ['Commande en attente', 'pink'],
-  gagne: ['Gagné', 'green'],
-  perdu: ['Perdu', 'gray']
+function FormattedAssistantMessage({ text }) {
+  const lines = String(text || '').split('\n')
+  return (
+    <div className="space-y-1.5 text-[13.5px] leading-relaxed text-slate-800">
+      {lines.map((rawLine, index) => {
+        const line = rawLine.trim()
+        if (!line) {
+          return <div key={index} className="h-1" aria-hidden="true" />
+        }
+        if (line.startsWith('### ') || line.startsWith('## ')) {
+          const cleanHeading = line.replace(/^#{2,3}\s+/, '')
+          return (
+            <div key={index} className="pt-1 font-semibold text-slate-950 text-[13.5px]">
+              {renderInlineFormattedText(cleanHeading)}
+            </div>
+          )
+        }
+        if (line.startsWith('- ') || line.startsWith('• ') || line.startsWith('* ')) {
+          const itemText = line.replace(/^[-•*]\s+/, '')
+          return (
+            <div key={index} className="flex items-start gap-2 pl-1">
+              <span className="text-emerald-700 font-semibold mt-[1px]" aria-hidden="true">•</span>
+              <span className="flex-1">{renderInlineFormattedText(itemText)}</span>
+            </div>
+          )
+        }
+        return <p key={index}>{renderInlineFormattedText(line)}</p>
+      })}
+    </div>
+  )
 }
 
-export default function Dashboard() {
-  const [stats, setStats] = useState(null)
+export default function HomeCommandCenter() {
+  const teamSession = useTeamSession()
+  const activeWorker = teamSession?.activeMember || null
+  const isOwner = isOwnerMember(activeWorker)
+
   const [leads, setLeads] = useState([])
+  const [stats, setStats] = useState(null)
+  const [workers, setWorkers] = useState([])
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    async function loadDashboard() {
-      try {
-        const [statsResponse, leadsResponse] = await Promise.all([fetch('/api/stats'), fetch('/api/leads')])
-        if (!statsResponse.ok || !leadsResponse.ok) throw new Error('Impossible de charger le tableau de bord.')
-        const statsData = await statsResponse.json()
-        const leadsData = await leadsResponse.json()
-        setStats(statsData)
-        setLeads(leadsData.leads || [])
-      } catch (loadError) {
-        setError(loadError.message)
-      }
-    }
-    loadDashboard()
-  }, [])
+  const [chatInput, setChatInput] = useState('')
+  const [chatMessages, setChatMessages] = useState([])
+  const [chatLoading, setChatLoading] = useState(false)
+  const [chatError, setChatError] = useState('')
+  const [lastFailedPrompt, setLastFailedPrompt] = useState('')
 
-  const cards = [
-    { label: 'Pipeline ouvert', value: formatCfa(stats?.pipeline), note: `${stats?.ouverts ?? '—'} prospects actifs`, tone: 'blue', icon: '↗' },
-    { label: 'Commandes en attente', value: stats?.commandes_en_attente ?? '—', note: 'À confirmer ou finaliser', tone: 'amber', icon: '◷' },
-    { label: 'Ventes gagnées', value: stats?.gagne ?? '—', note: 'Commandes conclues', tone: 'green', icon: '✓' },
-    { label: 'Chiffre d’affaires', value: formatCfa(stats?.chiffre_affaires), note: 'Enregistré dans le CRM', tone: 'violet', icon: '₣' }
-  ]
+  const [teamModalOpen, setTeamModalOpen] = useState(false)
+  const [selectedLead, setSelectedLead] = useState(null)
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editingLead, setEditingLead] = useState(null)
+
+  const threadEndRef = useRef(null)
+
+  const loadData = useCallback(async () => {
+    if (!activeWorker?.id) return
+    setError('')
+    try {
+      const [leadsRes, statsRes, workersRes] = await Promise.all([
+        fetch('/api/leads'),
+        fetch('/api/stats'),
+        fetch('/api/workers'),
+      ])
+      if (!leadsRes.ok || !statsRes.ok) {
+        throw new Error('Impossible de charger les données du CRM.')
+      }
+      const [leadsData, statsData, workersData] = await Promise.all([
+        leadsRes.json(),
+        statsRes.json(),
+        workersRes.ok ? workersRes.json() : Promise.resolve({ workers: [] }),
+      ])
+      setLeads(leadsData.leads || [])
+      setStats(statsData)
+      if (Array.isArray(workersData.workers)) {
+        setWorkers(workersData.workers)
+      }
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [activeWorker?.id])
+
+  const loadMentorThread = useCallback(async () => {
+    if (!activeWorker?.id) return
+    try {
+      const res = await fetch('/api/ai/threads')
+      if (!res.ok) {
+        setChatMessages([])
+        return
+      }
+      const data = await res.json()
+      setChatMessages(Array.isArray(data.messages) ? data.messages : [])
+    } catch {
+      setChatMessages([])
+    }
+  }, [activeWorker?.id])
+
+  useEffect(() => {
+    if (!activeWorker?.id) return
+    loadData()
+    loadMentorThread()
+    setChatError('')
+    setLastFailedPrompt('')
+  }, [activeWorker?.id, loadData, loadMentorThread])
+
+  useEffect(() => {
+    if (chatMessages.length > 0 && threadEndRef.current) {
+      threadEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  }, [chatMessages, chatLoading])
+
+  const myLeads = useMemo(() => {
+    if (!activeWorker) return []
+    if (isOwner) return leads
+    return leads.filter((lead) => matchWorkerResponsable(lead.responsable, activeWorker))
+  }, [leads, activeWorker, isOwner])
+
+  const myOpenLeads = useMemo(
+    () => myLeads.filter((l) => l.statut !== 'gagne' && l.statut !== 'perdu'),
+    [myLeads]
+  )
+
+  const myPipelineTotal = useMemo(
+    () => myOpenLeads.reduce((sum, l) => sum + (Number(l.montant_potentiel) || 0), 0),
+    [myOpenLeads]
+  )
+
+  const recentLeads = useMemo(() => myLeads.slice(0, 4), [myLeads])
+  const channels = useMemo(() => computeSourceBreakdown(myLeads).slice(0, 4), [myLeads])
+
+  async function handleQuickUpdate(id, updates) {
+    const res = await fetch(`/api/leads/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updates),
+    })
+    if (res.ok) {
+      await loadData()
+      const refreshed = await fetch(`/api/leads/${id}`)
+      if (refreshed.ok) setSelectedLead(await refreshed.json())
+    }
+  }
+
+  async function handleDelete(lead) {
+    if (lead.demo) return
+    const res = await fetch(`/api/leads/${lead.id}`, { method: 'DELETE' })
+    if (res.ok) {
+      setSelectedLead(null)
+      await loadData()
+    }
+  }
+
+  async function handleClearThread() {
+    setChatMessages([])
+    setChatError('')
+    setLastFailedPrompt('')
+    try {
+      await fetch('/api/ai/threads', { method: 'DELETE' })
+    } catch {
+      // ignore reset network issue
+    }
+  }
+
+  async function sendChatMessage(rawPrompt, { skipAppendUser = false } = {}) {
+    const prompt = String(rawPrompt || '').trim()
+    if (!prompt || chatLoading) return
+
+    setChatError('')
+    setLastFailedPrompt('')
+
+    const historySnapshot = chatMessages.map((msg) => ({
+      role: msg.role,
+      text: msg.text,
+    }))
+
+    if (!skipAppendUser) {
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: `user-${Date.now()}`,
+          role: 'user',
+          text: prompt,
+        },
+      ])
+      setChatInput('')
+    }
+
+    setChatLoading(true)
+    try {
+      const res = await fetch('/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: prompt,
+          history: historySnapshot,
+        }),
+      })
+
+      const contentType = res.headers.get('content-type') || ''
+      let data = {}
+      if (contentType.includes('application/json')) {
+        data = await res.json()
+      } else {
+        const rawText = await res.text()
+        throw new Error(`Erreur serveur (${res.status}) : ${rawText.slice(0, 100) || 'Réponse non JSON'}`)
+      }
+
+      if (!res.ok) {
+        throw new Error(data.error || 'Votre mentor IA n’a pas pu répondre.')
+      }
+
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: `assistant-${Date.now()}`,
+          role: 'assistant',
+          text: data.reply,
+          model: data.model,
+        },
+      ])
+    } catch (err) {
+      setChatError(err.message || 'Erreur lors de l’échange avec votre mentor IA.')
+      setLastFailedPrompt(prompt)
+    } finally {
+      setChatLoading(false)
+    }
+  }
+
+  function handleFormSubmit(event) {
+    event.preventDefault()
+    sendChatMessage(chatInput)
+  }
+
+  function handleTextareaKeyDown(event) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      sendChatMessage(chatInput)
+    }
+  }
+
+  const firstName = activeWorker?.firstName || activeWorker?.shortName || teamSession?.boutiqueName || 'Mon Espace'
+
+  const quickPrompts = isOwner
+    ? [
+        {
+          key: 'mentor',
+          label: 'Mentorat & Mindset',
+          icon: SparklesIcon,
+          prompt: 'J’ai besoin d’un conseil personnel de mentor sur ma discipline, ma motivation et ma clarté mentale aujourd’hui.',
+        },
+        {
+          key: 'briefing',
+          label: 'Briefing du jour',
+          icon: TrendIcon,
+          prompt: `Fais-moi un briefing complet de ma journée (${firstName}) : priorités boutique, rendez-vous et décisions importantes.`,
+        },
+        {
+          key: 'debrief',
+          label: 'Débriefing équipe',
+          icon: CustomersIcon,
+          prompt: 'Donne-moi un débriefing commercial de l’équipe aujourd’hui : charges, pipeline en cours et points d’attention.',
+        },
+        {
+          key: 'relances',
+          label: 'Relances urgentes',
+          icon: ClockIcon,
+          prompt: 'Quelles sont les relances urgentes à effectuer aujourd’hui et par quelle action commencer ?',
+        },
+      ]
+    : [
+        {
+          key: 'mentor',
+          label: 'Mentorat & Mindset',
+          icon: SparklesIcon,
+          prompt: 'J’ai besoin d’un conseil personnel de mentor pour renforcer ma discipline, ma motivation et ma régularité aujourd’hui.',
+        },
+        {
+          key: 'briefing',
+          label: 'Mon briefing du jour',
+          icon: TrendIcon,
+          prompt: `Fais-moi mon briefing personnel du jour (${firstName}) : mes dossiers prioritaires, mes rendez-vous et comment bien lancer ma journée.`,
+        },
+        {
+          key: 'relances',
+          label: 'Mes relances urgentes',
+          icon: ClockIcon,
+          prompt: 'Quelles sont mes relances urgentes à effectuer aujourd’hui et quel message simple envoyer ?',
+        },
+        {
+          key: 'temps',
+          label: 'Optimiser ma journée',
+          icon: CustomersIcon,
+          prompt: 'Aide-moi à structurer ma journée étape par étape pour rester concentré(e) et avancer sans stress.',
+        },
+      ]
 
   return (
-    <CrmShell active="dashboard" leadCount={stats?.total ?? 0}>
-      <div className="crm-page">
-        <div className="crm-page-heading">
-          <div>
-            <div className="crm-eyebrow">SUIVI DE VOTRE ACTIVITÉ</div>
-            <h1>Vue d’ensemble</h1>
-            <p>Un aperçu de vos demandes et commandes en cours.</p>
+    <CrmShell
+      active="home"
+      breadcrumb="Accueil/IA"
+      leadCount={stats?.total ?? leads.length}
+      overdueCount={stats?.alerte ?? 0}
+      workspaceCounts={stats?.workspaceCounts}
+      leads={myLeads}
+      onSelectLead={(lead) => setSelectedLead(lead)}
+    >
+      <div className="flex-1 flex flex-col justify-between px-4 sm:px-8 py-6 md:py-10 max-w-[1120px] w-full mx-auto">
+        {/* Centered Personal AI Mentor Hero Section */}
+        <section className="pt-2 pb-8 flex flex-col items-center text-center">
+          <div className="mb-4">
+            <MarylineHeroMark className="w-10 h-10" />
           </div>
-          <Link href="/leads" className="crm-primary-button"><span>＋</span> Voir les prospects</Link>
-        </div>
+          <h1 className="font-display text-[32px] sm:text-[42px] font-bold tracking-tight text-slate-950 leading-[1.12] text-balance">
+            Bonjour, {firstName}
+          </h1>
+          <p className="mt-2 text-[14.5px] text-slate-700 max-w-xl font-medium">
+            Votre mentor personnel et assistant privé : posez librement toute question (psychologie, discipline, motivation, organisation, clients ou ventes).
+          </p>
 
-        {error && <div className="crm-inline-error" role="alert">{error}</div>}
+          {/* Owner-only Team & PIN Management Button (never visible to agents) */}
+          {isOwner && (
+            <div className="mt-4 flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() => setTeamModalOpen(true)}
+                data-testid="owner-manage-team-btn"
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl liquid-glass-pill text-[12px] font-semibold text-slate-800 hover:text-slate-950 hover:bg-white/85 whitespace-nowrap shrink-0 accordee-transition"
+              >
+                <CustomersIcon className="w-3.5 h-3.5 text-slate-600" />
+                <span>Gérer l’équipe & PIN ({workers.length || 1})</span>
+              </button>
+            </div>
+          )}
 
-        <section className="crm-metrics crm-dashboard-metrics" aria-label="Indicateurs commerciaux">
-          {cards.map((card) => (
-            <article key={card.label} className="crm-metric-card">
-              <div className="crm-metric-top"><span>{card.label}</span><span className={`crm-metric-icon tone-${card.tone}`}>{card.icon}</span></div>
-              <strong className="crm-metric-value">{card.value}</strong>
-              <span className="crm-metric-detail">{card.note}</span>
-            </article>
-          ))}
-        </section>
+          {/* Interactive Liquid Glass Private AI Mentor Card */}
+          <div className="mt-5 w-full max-w-[740px] rounded-2xl liquid-glass-card text-left overflow-hidden">
+            {/* Top Context Strip (Scoped strictly to active user) */}
+            <div className="px-4 py-2.5 bg-white/40 border-b border-white/75 flex flex-wrap items-center justify-between gap-2 text-[12px] text-slate-700 tabular-nums">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="font-semibold text-slate-900 truncate">
+                  {activeWorker?.name || firstName}
+                </span>
+                <span className="text-slate-400" aria-hidden="true">·</span>
+                <span className="truncate">{activeWorker?.spaceLabel || 'Espace personnel'}</span>
+                <span className="text-slate-400" aria-hidden="true">·</span>
+                {isOwner ? (
+                  <>
+                    <span>
+                      Pipeline : <strong className="font-semibold text-slate-900">{formatCompactCfa(stats?.pipeline)}</strong>
+                    </span>
+                    <span className="text-slate-400" aria-hidden="true">·</span>
+                    <span>
+                      Relances dues : <strong className="font-semibold text-slate-900">{stats?.alerte ?? 0}</strong>
+                    </span>
+                  </>
+                ) : (
+                  <span>
+                    Mes dossiers ouverts : <strong className="font-semibold text-slate-900">{myOpenLeads.length}</strong> ·{' '}
+                    <strong className="font-semibold text-slate-900">{formatCompactCfa(myPipelineTotal)}</strong>
+                  </span>
+                )}
+              </div>
 
-        <div className="crm-dashboard-grid">
-          <section className="crm-panel crm-dashboard-panel">
-            <div className="crm-panel-heading"><div><h2>Prospects récents</h2><p>Dernières demandes ajoutées au suivi</p></div><Link href="/leads" className="crm-text-link">Tout voir <span>→</span></Link></div>
-            {leads.slice(0, 5).map((lead) => {
-              const stage = stageLabels[lead.statut] || ['Nouveau', 'blue']
+              {chatMessages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearThread}
+                  className="text-[11.5px] font-medium text-slate-600 hover:text-slate-950 whitespace-nowrap shrink-0"
+                >
+                  Nouvelle discussion
+                </button>
+              )}
+            </div>
+
+            {/* Private Conversation History Area */}
+            {(chatMessages.length > 0 || chatLoading || chatError) && (
+              <div
+                className="px-4 py-4 max-h-[380px] overflow-y-auto space-y-3.5 accordee-scroll bg-white/25 border-b border-white/70"
+                aria-live="polite"
+                data-testid="mentor-chat-thread"
+              >
+                {chatMessages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                  >
+                    {msg.role === 'user' ? (
+                      <div className="max-w-[85%] rounded-2xl rounded-br-md px-3.5 py-2.5 liquid-glass-btn-primary text-white text-[13.5px] leading-relaxed">
+                        {msg.text}
+                      </div>
+                    ) : (
+                      <div className="max-w-[94%] rounded-2xl rounded-bl-md px-4 py-3 bg-white/75 border border-white/95 shadow-sm">
+                        <div className="text-[11px] font-semibold text-emerald-800 mb-1.5">
+                          Mentor IA · Espace privé de {firstName}
+                        </div>
+                        <FormattedAssistantMessage text={msg.text} />
+                      </div>
+                    )}
+                  </div>
+                ))}
+
+                {chatLoading && (
+                  <div className="flex justify-start">
+                    <div className="rounded-2xl rounded-bl-md px-4 py-3 bg-white/70 border border-white/90 text-[13px] text-slate-600">
+                      Réflexion de votre mentor en cours…
+                    </div>
+                  </div>
+                )}
+
+                {chatError && (
+                  <div
+                    className="p-3 rounded-xl bg-red-50/90 border border-red-200 text-red-800 text-[12.5px] flex items-center justify-between gap-3"
+                    role="alert"
+                  >
+                    <span>{chatError}</span>
+                    {lastFailedPrompt && (
+                      <button
+                        type="button"
+                        onClick={() => sendChatMessage(lastFailedPrompt, { skipAppendUser: true })}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-red-200 text-red-900 font-medium text-[12px] whitespace-nowrap shrink-0 hover:bg-red-100/60"
+                      >
+                        Réessayer
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div ref={threadEndRef} />
+              </div>
+            )}
+
+            {/* Open Mentor Chat Form */}
+            <form onSubmit={handleFormSubmit} className="p-3.5 flex items-end gap-2.5 bg-white/30">
+              <textarea
+                rows={2}
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                onKeyDown={handleTextareaKeyDown}
+                placeholder="Posez librement votre question (discipline, mental, motivation, clients…)"
+                aria-label="Message pour votre mentor personnel IA"
+                className="flex-1 text-[13.5px] text-slate-900 placeholder:text-slate-500 outline-none bg-transparent resize-none py-1 px-1.5 max-h-28 leading-snug"
+              />
+              <button
+                type="submit"
+                disabled={chatLoading || !chatInput.trim()}
+                aria-label="Envoyer votre message au mentor IA"
+                className="h-9 px-3.5 rounded-xl liquid-glass-btn-primary text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45 accordee-transition"
+              >
+                <span>Envoyer</span>
+                <SendIcon className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          </div>
+
+          {/* 4 Optional Mentor & CRM Quick-Prompt Buttons */}
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            {quickPrompts.map((item) => {
+              const Icon = item.icon
               return (
-                <Link href="/leads" key={lead.id} className="crm-recent-row">
-                  <span className="crm-person-avatar">{(lead.nom || lead.telephone || '?').slice(0, 1).toUpperCase()}</span>
-                  <span className="crm-recent-name"><strong>{lead.nom || 'Nom à compléter'}</strong><small>{lead.produit || lead.telephone || 'Demande à compléter'}</small></span>
-                  <span className={`crm-stage-badge tone-${stage[1]}`}><i />{stage[0]}</span>
-                  <strong className="crm-recent-amount">{formatCfa(lead.montant_potentiel)}</strong>
-                </Link>
+                <button
+                  key={item.key}
+                  type="button"
+                  disabled={chatLoading}
+                  onClick={() => sendChatMessage(item.prompt)}
+                  className="inline-flex items-center gap-2 h-9 px-3.5 rounded-xl liquid-glass-pill hover:bg-white/90 text-[12.5px] font-medium text-slate-800 whitespace-nowrap shrink-0 disabled:opacity-50 accordee-transition"
+                >
+                  <Icon className="w-3.5 h-3.5 text-slate-600" />
+                  <span>{item.label}</span>
+                </button>
               )
             })}
-            {leads.length === 0 && <div className="crm-empty-state">Aucun prospect pour le moment.</div>}
+          </div>
+        </section>
+
+        {error && (
+          <div className="mb-6 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[13px]" role="alert">
+            {error}
+          </div>
+        )}
+
+        {/* Bottom Dual Grid Sections (Scoped cleanly to active member) */}
+        <div className="space-y-8 pt-2">
+          {/* Recent Leads Grid */}
+          <section aria-labelledby="recent-leads-heading">
+            <div className="flex items-center justify-between mb-3">
+              <h2 id="recent-leads-heading" className="text-[13px] font-semibold text-slate-900">
+                {isOwner ? 'Prospects récents' : 'Mes dossiers récents'}
+              </h2>
+              <Link
+                href="/leads"
+                className="inline-flex items-center gap-1 text-[12.5px] font-medium text-slate-700 hover:text-slate-950 accordee-transition"
+              >
+                <span>Tout voir</span>
+                <ArrowRightIcon className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+
+            {loading ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {[0, 1, 2, 3].map((idx) => (
+                  <div key={idx} className="h-[92px] rounded-xl border border-gray-200 bg-gray-50/50 animate-pulse" />
+                ))}
+              </div>
+            ) : recentLeads.length === 0 ? (
+              <div className="p-6 rounded-xl liquid-glass-card text-center space-y-3">
+                <p className="text-[13px] text-slate-600">
+                  {isOwner
+                    ? 'Aucun prospect enregistré pour le moment. Ajoutez votre premier client ou prospect pour démarrer le pipeline.'
+                    : 'Aucun dossier ne vous est encore assigné pour le moment.'}
+                </p>
+                {teamSession?.hasPermission?.('leads') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingLead(null)
+                      setEditorOpen(true)
+                    }}
+                    className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl liquid-glass-btn-primary text-white text-[12px] font-medium"
+                  >
+                    <span>Ajouter un prospect</span>
+                    <ArrowRightIcon className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {recentLeads.map((lead) => {
+                  const stage = getStageMeta(lead.statut)
+                  const source = getSourceMeta(lead.source)
+                  return (
+                    <button
+                      key={lead.id}
+                      type="button"
+                      onClick={() => setSelectedLead(lead)}
+                      className="group p-3.5 rounded-xl liquid-glass-card liquid-glass-card-hover text-left accordee-transition flex flex-col justify-between gap-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 w-full">
+                        <span
+                          className="w-6 h-6 rounded-md flex items-center justify-center text-[10px] font-semibold text-gray-900 shrink-0"
+                          style={{ background: getAvatarGradient(lead.nom || lead.telephone) }}
+                        >
+                          {getInitials(lead.nom, lead.telephone)}
+                        </span>
+                        <span className="text-[11.5px] font-mono-num font-medium text-gray-700">
+                          {formatCompactCfa(lead.montant_potentiel)}
+                        </span>
+                      </div>
+                      <div className="min-w-0 w-full">
+                        <div className="text-[13px] font-medium text-gray-900 truncate group-hover:text-black">
+                          {lead.nom || 'Nom à compléter'}
+                        </div>
+                        <div className="text-[11.5px] text-gray-500 truncate mt-0.5">
+                          {lead.produit || source.short} · {stage.label}
+                        </div>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
           </section>
 
-          <aside className="crm-dashboard-side">
-            <section className="crm-panel crm-followup-card">
-              <div className="crm-followup-icon">!</div>
-              <div className="crm-eyebrow">PROCHAINE ACTION</div>
-              <h2>{stats?.alerte ?? 0} relance{stats?.alerte === 1 ? '' : 's'} à faire</h2>
-              <p>Les prospects sans nouvelles depuis 7 jours apparaissent ici pour vous aider à garder le contact.</p>
-              <Link href="/leads?view=relances" className="crm-secondary-button">Voir les relances <span>→</span></Link>
-            </section>
-            <section className="crm-panel crm-tip-card">
-              <span className="crm-tip-label">VOTRE PIPELINE</span>
-              <div className="crm-conversion-value">{Math.round(stats?.taux_conversion ?? 0)}<small>%</small></div>
-              <p>Taux de conversion sur les prospects gagnés ou perdus.</p>
-              <Link href="/leads" className="crm-text-link">Ouvrir le pipeline <span>→</span></Link>
-            </section>
-          </aside>
+          {/* Connected Channels Grid */}
+          <section aria-labelledby="channels-heading">
+            <div className="flex items-center justify-between mb-3">
+              <h2 id="channels-heading" className="text-[13px] font-semibold text-slate-900">
+                {isOwner ? 'Canaux d’acquisition' : 'Mes canaux d’acquisition'}
+              </h2>
+              <Link
+                href="/dashboard"
+                className="inline-flex items-center gap-1 text-[12.5px] font-medium text-slate-700 hover:text-slate-950 accordee-transition"
+              >
+                <span>Voir la répartition</span>
+                <ArrowRightIcon className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {channels.map((channel) => (
+                <Link
+                  key={channel.value}
+                  href={`/leads?source=${channel.value}`}
+                  className="p-4 rounded-xl liquid-glass-card liquid-glass-card-hover accordee-transition flex flex-col justify-between gap-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 rounded-sm shrink-0"
+                        style={{ backgroundColor: channel.color }}
+                        aria-hidden="true"
+                      />
+                      <span className="text-[13px] font-semibold text-gray-900 truncate">
+                        {channel.label}
+                      </span>
+                    </div>
+                    <span className="text-[11.5px] font-mono-num text-gray-500 shrink-0">
+                      {channel.count} leads
+                    </span>
+                  </div>
+                  <p className="text-[12px] text-gray-500 line-clamp-2 leading-relaxed">
+                    {channel.desc}
+                  </p>
+                  <div className="text-[12px] font-mono-num font-medium text-gray-800 pt-1 border-t border-gray-100">
+                    {formatCfa(channel.amount)}
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </section>
         </div>
-        <p className="crm-demo-note">Les exemples affichés dans les prospects sont fictifs et modifiables.</p>
       </div>
+
+      {isOwner && (
+        <TeamDirectoryModal
+          open={teamModalOpen}
+          workers={workers}
+          onClose={() => setTeamModalOpen(false)}
+          onSaved={async () => {
+            await loadData()
+            if (teamSession?.refreshSession) await teamSession.refreshSession()
+            if (teamSession?.refreshTeamChat) await teamSession.refreshTeamChat()
+          }}
+          onAskAboutWorker={(worker) =>
+            sendChatMessage(
+              `Fais-moi un briefing CRM sur ${worker.name} (${worker.role}) : ses dossiers en cours et ses relances prioritaires.`
+            )
+          }
+        />
+      )}
+
+      <LeadDetailDrawer
+        lead={selectedLead}
+        onClose={() => setSelectedLead(null)}
+        onEdit={(lead) => {
+          setSelectedLead(null)
+          setEditingLead(lead)
+          setEditorOpen(true)
+        }}
+        onQuickUpdate={handleQuickUpdate}
+        onDelete={handleDelete}
+      />
+
+      <LeadEditorModal
+        open={editorOpen}
+        lead={editingLead}
+        onClose={() => setEditorOpen(false)}
+        onSaved={async () => {
+          await loadData()
+        }}
+      />
     </CrmShell>
   )
 }

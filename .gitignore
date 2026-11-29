@@ -4,6 +4,9 @@ out/
 build/
 .env*
 !.env.example
+.aistudio/
+.data/
+marylin-crm/.data/
 *.db
 *.db-*
 .claude/settings.local.json
