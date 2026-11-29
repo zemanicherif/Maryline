@@ -6,12 +6,17 @@
 
 CRM commercial pour le suivi des prospects, des commandes et de l’équipe, avec un assistant IA Gemini.
 
-## Lancer le projet
+## Base de données et déploiement Vercel
 
-Prérequis : Node.js.
+Le CRM utilise Supabase (PostgreSQL) lorsqu’il est déployé sur Vercel. Il ne démarre pas en mode stockage local sur Vercel : les données de démonstration locales ne sont pas importées automatiquement.
 
-1. Installer les dépendances depuis la racine du dépôt : `npm install`
-2. Créer `marylin-crm/.env.local` à partir de `.env.example`, puis renseigner `GEMINI_API_KEY`.
-3. Démarrer l’application depuis la racine : `npm run dev`
+1. Crée un projet Supabase.
+2. Dans Supabase, ouvre **SQL Editor**, exécute [`supabase/schema.sql`](./supabase/schema.sql), puis copie l’URL du projet et la clé `service_role` depuis les paramètres API.
+3. Dans Vercel, ouvre **Project Settings → Environment Variables** et ajoute `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` et `GEMINI_API_KEY`. Ajoute aussi `N8N_WEBHOOK_SECRET` si le webhook n8n est utilisé. Ces secrets doivent rester côté serveur ; ne les ajoute jamais au dépôt GitHub ni au code client.
+4. Redéploie le projet Vercel. La première requête initialise un espace CRM vide ; configure ensuite le compte propriétaire dans l’application.
 
-L’application sera disponible sur http://localhost:3000. Le fichier `.env.local` et les données locales du CRM ne sont pas suivis par Git.
+Sur un poste local, le CRM conserve son mode fichier existant. Copie `.env.example` vers `marylin-crm/.env.local` pour activer Gemini et Supabase en local ; sans configuration Supabase, les données restent dans `marylin-crm/.data/crm-store.json`.
+
+## Développement local
+
+Prérequis : Node.js. Installe les dépendances à la racine avec `npm install`, puis lance `npm run dev`. L’application sera disponible sur http://localhost:3000.

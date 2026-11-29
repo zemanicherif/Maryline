@@ -24,6 +24,7 @@ export default function WhatsAppAudioPlayer({
   const [currentTime, setCurrentTime] = useState(0)
   const [audioDuration, setAudioDuration] = useState(duration || 0)
   const [playbackRate, setPlaybackRate] = useState(1)
+  const [playbackError, setPlaybackError] = useState('')
 
   useEffect(() => {
     if (duration > 0) setAudioDuration(duration)
@@ -32,6 +33,7 @@ export default function WhatsAppAudioPlayer({
   useEffect(() => {
     const audio = audioRef.current
     if (!audio) return
+    setPlaybackError('')
 
     function onLoadedMetadata() {
       if (audio.duration && Number.isFinite(audio.duration) && audio.duration > 0) {
@@ -52,6 +54,11 @@ export default function WhatsAppAudioPlayer({
       setIsPlaying(false)
     }
 
+    function onError() {
+      setIsPlaying(false)
+      setPlaybackError('Impossible de lire ce vocal. Le fichier audio est peut-être incomplet ou incompatible.')
+    }
+
     function onPlay() {
       setIsPlaying(true)
       if (globalCurrentlyPlayingAudio && globalCurrentlyPlayingAudio !== audio) {
@@ -67,6 +74,7 @@ export default function WhatsAppAudioPlayer({
     audio.addEventListener('ended', onEnded)
     audio.addEventListener('pause', onPause)
     audio.addEventListener('play', onPlay)
+    audio.addEventListener('error', onError)
 
     return () => {
       audio.removeEventListener('loadedmetadata', onLoadedMetadata)
@@ -74,6 +82,7 @@ export default function WhatsAppAudioPlayer({
       audio.removeEventListener('ended', onEnded)
       audio.removeEventListener('pause', onPause)
       audio.removeEventListener('play', onPlay)
+      audio.removeEventListener('error', onError)
       if (globalCurrentlyPlayingAudio === audio) {
         globalCurrentlyPlayingAudio = null
       }
@@ -260,6 +269,11 @@ export default function WhatsAppAudioPlayer({
           </div>
         </div>
       </div>
+      {playbackError && (
+        <p className="mt-1 text-[11px] text-rose-700" role="alert">
+          {playbackError}
+        </p>
+      )}
     </div>
   )
 }

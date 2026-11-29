@@ -515,17 +515,13 @@ test('team chat helpers enforce symmetric DM channels, participant isolation, an
   assert.equal(fatouUnread.byChannel[dmMaryFatou], 1)
 })
 
-test('audio utils generate audible PCM WAV data URI and format seconds correctly', async () => {
-  const { formatAudioSeconds, generateVoiceWavDataUri } = await import('./audio-utils.js')
+test('audio utils format seconds correctly', async () => {
+  const { formatAudioSeconds } = await import('./audio-utils.js')
 
   assert.equal(formatAudioSeconds(0), '0:00')
   assert.equal(formatAudioSeconds(9), '0:09')
   assert.equal(formatAudioSeconds(65), '1:05')
   assert.equal(formatAudioSeconds(125), '2:05')
-
-  const wav = generateVoiceWavDataUri(2, 200)
-  assert.ok(wav.startsWith('data:audio/wav;base64,'))
-  assert.ok(wav.length > 1000)
 })
 
 test('product photo and color helpers normalize slides, sync variants, and advance carousel cleanly', async () => {

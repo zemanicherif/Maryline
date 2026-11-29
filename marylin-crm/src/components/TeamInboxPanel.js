@@ -7,7 +7,6 @@ import {
   getDirectChannelId,
   getInitials,
 } from '../lib/crm-metrics'
-import { generateVoiceWavDataUri } from '../lib/audio-utils'
 import { useTeamSession } from '../lib/team-session-context'
 import WhatsAppAudioPlayer from './WhatsAppAudioPlayer'
 import {
@@ -74,6 +73,7 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
   const mediaRecorderRef = useRef(null)
   const audioChunksRef = useRef([])
   const streamRef = useRef(null)
+  const recordingAttemptRef = useRef(0)
   const pointerStartXRef = useRef(0)
   const messagesEndRef = useRef(null)
 
@@ -171,6 +171,12 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
 
   // --- Real-time Hold-to-Talk / WhatsApp Voice Logic ---
   function startRecordingInternal() {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setErrorMsg('L’enregistrement audio n’est pas disponible dans ce navigateur.')
+      return
+    }
+
+    setErrorMsg('')
     audioChunksRef.current = []
     recordStartTimeRef.current = Date.now()
     setIsRecording(true)
@@ -184,55 +190,62 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
       setRecordSeconds((s) => s + 1)
     }, 1000)
 
-    // Non-blocking microphone acquisition with robust MediaRecorder configuration
-    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-      navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
-        .then((stream) => {
-          streamRef.current = stream
-          const options = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-            ? { mimeType: 'audio/webm;codecs=opus' }
-            : MediaRecorder.isTypeSupported('audio/mp4')
-            ? { mimeType: 'audio/mp4' }
-            : {}
-          const recorder = new MediaRecorder(stream, options)
-          mediaRecorderRef.current = recorder
-          recorder.ondataavailable = (e) => {
-            if (e.data && e.data.size > 0) {
-              audioChunksRef.current.push(e.data)
-            }
+    const attempt = ++recordingAttemptRef.current
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+      .then((stream) => {
+        if (attempt !== recordingAttemptRef.current) {
+          stream.getTracks().forEach((track) => track.stop())
+          return
+        }
+
+        streamRef.current = stream
+        const options = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? { mimeType: 'audio/webm;codecs=opus' }
+          : MediaRecorder.isTypeSupported('audio/mp4')
+          ? { mimeType: 'audio/mp4' }
+          : {}
+        const recorder = new MediaRecorder(stream, options)
+        mediaRecorderRef.current = recorder
+        recorder.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) {
+            audioChunksRef.current.push(event.data)
           }
-          if (recorder.state === 'inactive') {
-            recorder.start(100) // collect chunks every 100ms
-          }
-        })
-        .catch(() => {
-          // Microphone access denied or unavailable
-        })
-    }
+        }
+        recorder.onerror = () => {
+          setErrorMsg('Une erreur a interrompu l’enregistrement. Réessaie.')
+        }
+        recorder.start(100)
+      })
+      .catch(() => {
+        if (attempt !== recordingAttemptRef.current) return
+        streamRef.current?.getTracks().forEach((track) => track.stop())
+        streamRef.current = null
+        if (timerRef.current) clearInterval(timerRef.current)
+        setIsRecording(false)
+        setIsLockedMode(false)
+        setRecordSeconds(0)
+        setErrorMsg('Le micro est inaccessible. Autorise son utilisation dans le navigateur, puis réessaie.')
+      })
   }
 
   async function stopAndSendVoice(wasCancelled = false) {
     if (timerRef.current) clearInterval(timerRef.current)
     const elapsedSec = Math.max(1, Math.round((Date.now() - recordStartTimeRef.current) / 1000) || recordSeconds || 1)
+    recordingAttemptRef.current += 1
     setIsRecording(false)
     setIsLockedMode(false)
     setDragOffset(0)
 
-    // Stop live stream tracks
-    if (streamRef.current) {
-      try {
-        streamRef.current.getTracks().forEach((t) => t.stop())
-      } catch {}
-      streamRef.current = null
-    }
-
     if (wasCancelled || isDragCancelled) {
+      recordingAttemptRef.current += 1
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         try {
           mediaRecorderRef.current.stop()
         } catch {}
       }
       mediaRecorderRef.current = null
+      streamRef.current?.getTracks().forEach((track) => track.stop())
+      streamRef.current = null
       playToneChirp(350, 0.08)
       if (onStatusFlash) onStatusFlash('Vocal annulé.')
       return
@@ -243,33 +256,45 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
     // Extract captured audio from MediaRecorder
     let audioDataUri = null
     const recorder = mediaRecorderRef.current
-    if (recorder && recorder.state === 'recording') {
-      try {
-        recorder.requestData()
-        await new Promise((resolve) => {
-          recorder.onstop = () => resolve()
+    if (recorder && recorder.state !== 'inactive') {
+      await new Promise((resolve) => {
+        recorder.addEventListener('stop', resolve, { once: true })
+        try {
           recorder.stop()
-        })
-      } catch {}
+        } catch {
+          recorder.removeEventListener('stop', resolve)
+          resolve()
+        }
+      })
     }
     mediaRecorderRef.current = null
+    streamRef.current?.getTracks().forEach((track) => track.stop())
+    streamRef.current = null
 
     if (audioChunksRef.current.length > 0) {
       try {
         const mimeType = recorder?.mimeType || 'audio/webm'
         const blob = new Blob(audioChunksRef.current, { type: mimeType })
-        audioDataUri = await new Promise((resolve) => {
+        if (blob.size > 0) {
+          audioDataUri = await new Promise((resolve, reject) => {
           const reader = new FileReader()
-          reader.onloadend = () => resolve(reader.result)
-          reader.onerror = () => resolve(null)
+          reader.onload = () => resolve(reader.result)
+          reader.onerror = () => reject(new Error('Impossible de lire le vocal enregistré.'))
           reader.readAsDataURL(blob)
-        })
-      } catch {}
+          })
+        }
+      } catch (error) {
+        setErrorMsg(error.message || 'Impossible de lire le vocal enregistré.')
+        setRecordSeconds(0)
+        return
+      }
     }
 
-    // If microphone chunks were captured, use them. Otherwise fallback gracefully to generated speech WAV for iframe sandbox environments.
     if (!audioDataUri || !audioDataUri.startsWith('data:audio/')) {
-      audioDataUri = generateVoiceWavDataUri(elapsedSec, 185)
+      recordingAttemptRef.current += 1
+      setErrorMsg('Aucun audio du micro n’a été capturé. Vérifie l’autorisation du micro et réessaie.')
+      setRecordSeconds(0)
+      return
     }
 
     // Send the voice message
@@ -303,14 +328,17 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
   // Pointer event handlers for WhatsApp "Hold-to-Talk" & "Release-to-Send"
   const handlePointerDown = (e) => {
     if (sending || isRecording) return
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      startRecordingInternal()
+      return
+    }
     pointerStartXRef.current = e.clientX || (e.touches && e.touches[0]?.clientX) || 0
     startRecordingInternal()
 
     function onWindowPointerUp() {
       window.removeEventListener('pointerup', onWindowPointerUp)
+      window.removeEventListener('pointercancel', onWindowPointerCancel)
       window.removeEventListener('pointermove', onWindowPointerMove)
-      window.removeEventListener('mouseup', onWindowPointerUp)
-      window.removeEventListener('touchend', onWindowPointerUp)
       const durationHeldMs = Date.now() - recordStartTimeRef.current
       if (durationHeldMs < 350) {
         // Quick tap: switch to hands-free locked recording mode
@@ -318,6 +346,12 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
       } else {
         stopAndSendVoice(false)
       }
+    }
+
+    function onWindowPointerCancel() {
+      window.removeEventListener('pointerup', onWindowPointerUp)
+      window.removeEventListener('pointermove', onWindowPointerMove)
+      stopAndSendVoice(true)
     }
 
     function onWindowPointerMove(ev) {
@@ -335,20 +369,9 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
       }
     }
 
-    window.addEventListener('pointerup', onWindowPointerUp)
-    window.addEventListener('mouseup', onWindowPointerUp)
-    window.addEventListener('touchend', onWindowPointerUp)
+    window.addEventListener('pointerup', onWindowPointerUp, { once: true })
+    window.addEventListener('pointercancel', onWindowPointerCancel, { once: true })
     window.addEventListener('pointermove', onWindowPointerMove)
-  }
-
-  const handleMicClick = (e) => {
-    e.preventDefault()
-    if (!isRecording) {
-      startRecordingInternal()
-      setIsLockedMode(true)
-    } else {
-      stopAndSendVoice(false)
-    }
   }
 
   const cancelRecording = () => {
@@ -869,9 +892,6 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
                   whileHover={{ scale: 1.05 }}
                   whileTap={{ scale: 0.94 }}
                   onPointerDown={handlePointerDown}
-                  onMouseDown={handlePointerDown}
-                  onTouchStart={handlePointerDown}
-                  onClick={handleMicClick}
                   data-testid="whatsapp-mic-hold-btn"
                   aria-label="Enregistrer un vocal WhatsApp (maintenir pour parler, relâcher pour envoyer)"
                   title="Maintenir pour parler · Relâcher pour envoyer"

@@ -9,7 +9,6 @@ import {
   isDirectChannelForMember,
 } from './crm-metrics'
 import { emitTeamChatEvent } from './team-chat-bus'
-import { generateVoiceWavDataUri } from './audio-utils'
 import { normalizeProductPhotos, syncColorsToVariants } from './product-photos'
 import {
   ALL_OWNER_PERMISSIONS,
@@ -24,6 +23,8 @@ import {
 
 const STORE_DIR = path.join(process.cwd(), '.data')
 const STORE_FILE = path.join(STORE_DIR, 'crm-store.json')
+const STORE_REVISION = Symbol('storeRevision')
+const SUPABASE_TABLE = 'maryline_crm_state'
 
 const SOURCE_VALUES = ['whatsapp', 'facebook_ads', 'instagram_reels', 'tiktok_reels', 'boutique']
 const STAGE_VALUES = [
@@ -1150,21 +1151,6 @@ function createInitialTeamChatState() {
       'Bonjour Maryline, le coffret VIP de Khady Ndiaye est préparé et étiqueté au showroom Plateau.',
       -0.4
     ),
-    {
-      id: 7,
-      channelId: TEAM_GENERAL_CHANNEL_ID,
-      senderId: 'maryline',
-      senderName: 'Maryline Diop',
-      senderShortName: 'Maryline',
-      senderRole: 'Propriétaire & Fondatrice',
-      senderGradient: 'linear-gradient(135deg, #EEF2FF 0%, #E0E7FF 100%)',
-      recipientId: null,
-      type: 'audio',
-      audioUrl: generateVoiceWavDataUri(10, 190),
-      duration: 10,
-      text: '🎤 Message vocal · Consignes prioritaires essayages & livraisons du jour',
-      createdAt: isoDaysOffset(-0.25),
-    },
   ]
 
   const teamNotifications = [
@@ -1226,34 +1212,136 @@ function createInitialTeamChatState() {
   }
 }
 
-function saveStore(store = globalThis.__marylinCrmStore) {
+function getSupabaseConfig() {
+  const url = process.env.SUPABASE_URL?.trim()
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
+
+  if (!url && !serviceKey) {
+    if (process.env.VERCEL === '1') {
+      throw new Error('Configure SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY dans les variables d’environnement Vercel.')
+    }
+    return null
+  }
+
+  if (!url || !serviceKey) {
+    throw new Error('SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY doivent être configurées ensemble.')
+  }
+
+  return { url: url.replace(/\/+$/, ''), serviceKey }
+}
+
+async function supabaseRequest(config, method, query = '', body, prefer) {
+  const response = await fetch(`${config.url}/rest/v1/${SUPABASE_TABLE}${query}`, {
+    method,
+    headers: {
+      apikey: config.serviceKey,
+      Authorization: `Bearer ${config.serviceKey}`,
+      'Content-Type': 'application/json',
+      ...(prefer ? { Prefer: prefer } : {}),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    cache: 'no-store',
+  })
+
+  if (!response.ok) {
+    const message = await response.text()
+    const error = new Error(`Supabase ${method} ${SUPABASE_TABLE} a échoué (${response.status}): ${message.slice(0, 300)}`)
+    error.status = response.status
+    throw error
+  }
+
+  if (response.status === 204) return []
+  return response.json()
+}
+
+async function loadStoreFromSupabase(config) {
+  const rows = await supabaseRequest(config, 'GET', '?id=eq.main&select=state,revision')
+  if (rows.length) {
+    const store = rows[0].state
+    store[STORE_REVISION] = Number(rows[0].revision)
+    return store
+  }
+
+  const initialStore = createBlankStore()
+  try {
+    const inserted = await supabaseRequest(
+      config,
+      'POST',
+      '',
+      { id: 'main', state: initialStore, revision: 1 },
+      'return=representation'
+    )
+    if (inserted.length) {
+      inserted[0].state[STORE_REVISION] = Number(inserted[0].revision)
+      return inserted[0].state
+    }
+  } catch (error) {
+    if (error.status !== 409) throw error
+  }
+
+  const latest = await supabaseRequest(config, 'GET', '?id=eq.main&select=state,revision')
+  if (!latest.length) {
+    throw new Error('La ligne de données CRM Supabase n’a pas pu être initialisée.')
+  }
+  latest[0].state[STORE_REVISION] = Number(latest[0].revision)
+  return latest[0].state
+}
+
+async function saveStore(store = globalThis.__marylinCrmStore) {
   if (!store) return
+
+  const config = getSupabaseConfig()
+  if (config) {
+    const revision = Number(store[STORE_REVISION])
+    if (!Number.isInteger(revision) || revision < 1) {
+      throw new Error('La version des données CRM Supabase est invalide. Rechargez la page et réessayez.')
+    }
+
+    const updated = await supabaseRequest(
+      config,
+      'PATCH',
+      `?id=eq.main&revision=eq.${revision}&select=revision`,
+      { state: store, revision: revision + 1, updated_at: new Date().toISOString() },
+      'return=representation'
+    )
+    if (!updated.length) {
+      throw new Error('Les données CRM ont changé dans une autre session. Actualisez la page puis réessayez.')
+    }
+    store[STORE_REVISION] = Number(updated[0].revision)
+    return
+  }
+
   try {
     fs.mkdirSync(STORE_DIR, { recursive: true })
     const tmpFile = `${STORE_FILE}.tmp`
     fs.writeFileSync(tmpFile, JSON.stringify(store), 'utf8')
     fs.renameSync(tmpFile, STORE_FILE)
-  } catch {
-    // ignore read-only test sandbox fs errors
+  } catch (error) {
+    throw new Error(`Impossible d’enregistrer la base CRM locale : ${error.message}`)
   }
 }
 
 function loadStoreFromDisk() {
+  if (!fs.existsSync(STORE_FILE)) return null
   try {
-    if (!fs.existsSync(STORE_FILE)) return null
     const raw = fs.readFileSync(STORE_FILE, 'utf8')
     const parsed = JSON.parse(raw)
     if (parsed && typeof parsed === 'object' && parsed.settings) {
       return parsed
     }
-  } catch {
-    // ignore corrupted disk cache and start clean
+    throw new Error('Le fichier de données CRM local ne contient pas une base valide.')
+  } catch (error) {
+    throw new Error(`Impossible de lire la base CRM locale : ${error.message}`)
   }
-  return null
 }
 
-function getStore() {
-  if (!globalThis.__marylinCrmStore) {
+async function getStore() {
+  const config = getSupabaseConfig()
+  let store
+
+  if (config) {
+    store = await loadStoreFromSupabase(config)
+  } else if (!globalThis.__marylinCrmStore) {
     const fromDisk = loadStoreFromDisk()
     if (
       fromDisk &&
@@ -1264,14 +1352,22 @@ function getStore() {
       globalThis.__marylinCrmStore = fromDisk
     } else {
       globalThis.__marylinCrmStore = createInitialStore()
-      saveStore(globalThis.__marylinCrmStore)
+      await saveStore(globalThis.__marylinCrmStore)
     }
+    store = globalThis.__marylinCrmStore
+  } else {
+    store = globalThis.__marylinCrmStore
   }
-  const store = globalThis.__marylinCrmStore
+
   if (!Array.isArray(store.workers) || store.workers.length === 0) {
-    const seeded = createInitialStore()
-    store.workers = seeded.workers
-    store.nextWorkerId = seeded.nextWorkerId
+    if (config) {
+      store.workers = []
+      store.nextWorkerId = 1
+    } else {
+      const seeded = createInitialStore()
+      store.workers = seeded.workers
+      store.nextWorkerId = seeded.nextWorkerId
+    }
   } else {
     for (const w of store.workers) {
       w.permissions = normalizeMemberPermissions(w.permissions, w.space)
@@ -1297,6 +1393,20 @@ function getStore() {
     store.teamNotifications = []
     store.nextTeamNotificationId = 1
   }
+
+  const syntheticVoiceIds = new Set(
+    store.teamMessages
+      .filter((message) => message.type === 'audio' && message.audioUrl?.startsWith('data:audio/wav;base64,'))
+      .map((message) => message.id)
+  )
+  if (syntheticVoiceIds.size > 0) {
+    store.teamMessages = store.teamMessages.filter((message) => !syntheticVoiceIds.has(message.id))
+    store.teamNotifications = store.teamNotifications.filter(
+      (notification) => !syntheticVoiceIds.has(notification.messageId)
+    )
+    await saveStore(store)
+  }
+
   return store
 }
 
@@ -1317,7 +1427,7 @@ export async function getDb() {
 }
 
 export async function createLead(leadData) {
-  const store = getStore()
+  const store = await getStore()
 
   if (!SOURCE_VALUES.includes(leadData.source)) throw new Error('Source de prospect invalide')
   if (leadData.statut && !STAGE_VALUES.includes(leadData.statut)) throw new Error('Étape de vente invalide')
@@ -1350,6 +1460,7 @@ export async function createLead(leadData) {
       }
       existing.dernier_contact = now
       existing.date_maj = now
+      await saveStore(store)
     }
     return existing.id
   }
@@ -1386,12 +1497,12 @@ export async function createLead(leadData) {
   }
 
   store.crmLeads.push(newLead)
-  saveStore(store)
+  await saveStore(store)
   return id
 }
 
 export async function getLeads(filters = {}) {
-  const store = getStore()
+  const store = await getStore()
   let results = store.crmLeads.slice()
 
   if (filters.source) {
@@ -1420,13 +1531,13 @@ export async function getLeads(filters = {}) {
 }
 
 export async function getLeadById(id) {
-  const store = getStore()
+  const store = await getStore()
   const numericId = Number(id)
   return store.crmLeads.find((lead) => lead.id === numericId) || null
 }
 
 export async function updateLead(id, updates) {
-  const store = getStore()
+  const store = await getStore()
   const numericId = Number(id)
   const lead = store.crmLeads.find((item) => item.id === numericId)
   if (!lead) return
@@ -1470,18 +1581,18 @@ export async function updateLead(id, updates) {
       lead.date_cloture = null
     }
   }
-  saveStore(store)
+  await saveStore(store)
 }
 
 export async function deleteLead(id) {
-  const store = getStore()
+  const store = await getStore()
   const numericId = Number(id)
   store.crmLeads = store.crmLeads.filter((lead) => !(lead.id === numericId && lead.demo === 0))
-  saveStore(store)
+  await saveStore(store)
 }
 
 export async function getLeadStats() {
-  const store = getStore()
+  const store = await getStore()
   const leads = store.crmLeads
   const nowMs = Date.now()
   const dayMs = 86400000
@@ -1561,7 +1672,7 @@ export async function getLeadStats() {
 }
 
 export async function addInteraction(leadId, interactionData) {
-  const store = getStore()
+  const store = await getStore()
   const now = new Date().toISOString()
   const id = store.nextInteractionId++
   store.interactions.push({
@@ -1580,14 +1691,14 @@ export async function addInteraction(leadId, interactionData) {
 }
 
 export async function getInteractions(leadId) {
-  const store = getStore()
+  const store = await getStore()
   return store.interactions
     .filter((item) => item.lead_id === Number(leadId))
     .sort((a, b) => String(b.date_interaction).localeCompare(String(a.date_interaction)))
 }
 
 export async function addPayment(leadId, paymentData) {
-  const store = getStore()
+  const store = await getStore()
   const id = store.nextPaymentId++
   store.payments.push({
     id,
@@ -1602,14 +1713,14 @@ export async function addPayment(leadId, paymentData) {
 }
 
 export async function getPayments(leadId) {
-  const store = getStore()
+  const store = await getStore()
   return store.payments
     .filter((item) => item.lead_id === Number(leadId))
     .sort((a, b) => String(b.date_paiement).localeCompare(String(a.date_paiement)))
 }
 
 export async function getWorkspaceCounts() {
-  const store = getStore()
+  const store = await getStore()
   const nowMs = Date.now()
   const dayMs = 86400000
   const overdueTasks = store.crmLeads.filter((lead) => {
@@ -1644,14 +1755,14 @@ export async function getWorkspaceCounts() {
 
 // --- Inbox ---
 export async function getInboxItems() {
-  const store = getStore()
+  const store = await getStore()
   return store.inboxItems
     .slice()
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
 }
 
 export async function updateInboxItem(id, updates) {
-  const store = getStore()
+  const store = await getStore()
   if (id === 'all' && updates.markAllRead) {
     for (const item of store.inboxItems) {
       if (!item.archived) item.unread = false
@@ -1667,14 +1778,14 @@ export async function updateInboxItem(id, updates) {
 
 // --- Messages ---
 export async function getMessageThreads() {
-  const store = getStore()
+  const store = await getStore()
   return store.messageThreads
     .slice()
     .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
 }
 
 export async function sendMessageToThread(threadId, { text, author = 'Maryline' }) {
-  const store = getStore()
+  const store = await getStore()
   const thread = store.messageThreads.find((t) => t.id === Number(threadId))
   if (!thread) throw new Error('Conversation introuvable')
   const cleanText = String(text || '').trim()
@@ -1702,7 +1813,7 @@ export async function sendMessageToThread(threadId, { text, author = 'Maryline' 
 }
 
 export async function markThreadRead(threadId) {
-  const store = getStore()
+  const store = await getStore()
   const thread = store.messageThreads.find((t) => t.id === Number(threadId))
   if (!thread) return null
   thread.unread_count = 0
@@ -1710,7 +1821,7 @@ export async function markThreadRead(threadId) {
 }
 
 export async function createMessageThread({ contact_name, lead_id = null, channel = 'whatsapp', context = '', initial_text = '' }) {
-  const store = getStore()
+  const store = await getStore()
   const now = new Date().toISOString()
   const cleanName = String(contact_name || '').trim()
   if (!cleanName) throw new Error('Nom du contact requis')
@@ -1739,14 +1850,14 @@ export async function createMessageThread({ contact_name, lead_id = null, channe
 
 // --- Emails ---
 export async function getEmails() {
-  const store = getStore()
+  const store = await getStore()
   return store.emails
     .slice()
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
 }
 
 export async function createOrSendEmail({ to_email, subject, body, lead_id = null, folder = 'sent', from_name = 'MARYLINE' }) {
-  const store = getStore()
+  const store = await getStore()
   const cleanTo = String(to_email || '').trim()
   const cleanSubject = String(subject || '').trim()
   const cleanBody = String(body || '').trim()
@@ -1782,7 +1893,7 @@ export async function createOrSendEmail({ to_email, subject, body, lead_id = nul
 }
 
 export async function updateEmailItem(id, updates) {
-  const store = getStore()
+  const store = await getStore()
   const email = store.emails.find((e) => e.id === Number(id))
   if (!email) return null
   if (updates.unread !== undefined) email.unread = Boolean(updates.unread)
@@ -1809,14 +1920,14 @@ export async function updateEmailItem(id, updates) {
 
 // --- Meetings ---
 export async function getMeetings() {
-  const store = getStore()
+  const store = await getStore()
   return store.meetings
     .slice()
     .sort((a, b) => `${a.date} ${a.start_time}`.localeCompare(`${b.date} ${b.start_time}`))
 }
 
 export async function createMeeting(data) {
-  const store = getStore()
+  const store = await getStore()
   const title = String(data.title || '').trim()
   if (!title) throw new Error('Titre du rendez-vous requis')
   const meeting = {
@@ -1838,7 +1949,7 @@ export async function createMeeting(data) {
 }
 
 export async function updateMeeting(id, updates) {
-  const store = getStore()
+  const store = await getStore()
   const meeting = store.meetings.find((m) => m.id === Number(id))
   if (!meeting) return null
   for (const key of ['title', 'lead_id', 'lead_name', 'type', 'location', 'date', 'start_time', 'end_time', 'owner', 'status', 'notes']) {
@@ -1848,13 +1959,13 @@ export async function updateMeeting(id, updates) {
 }
 
 export async function deleteMeeting(id) {
-  const store = getStore()
+  const store = await getStore()
   store.meetings = store.meetings.filter((m) => m.id !== Number(id))
 }
 
 // --- Notes ---
 export async function getNotes() {
-  const store = getStore()
+  const store = await getStore()
   return store.notes
     .slice()
     .sort((a, b) => {
@@ -1864,7 +1975,7 @@ export async function getNotes() {
 }
 
 export async function createNote(data) {
-  const store = getStore()
+  const store = await getStore()
   const now = new Date().toISOString()
   const note = {
     id: store.nextNoteId++,
@@ -1882,7 +1993,7 @@ export async function createNote(data) {
 }
 
 export async function updateNote(id, updates) {
-  const store = getStore()
+  const store = await getStore()
   const note = store.notes.find((n) => n.id === Number(id))
   if (!note) return null
   for (const key of ['title', 'category', 'lead_id', 'lead_name', 'pinned', 'content']) {
@@ -1893,20 +2004,20 @@ export async function updateNote(id, updates) {
 }
 
 export async function deleteNote(id) {
-  const store = getStore()
+  const store = await getStore()
   store.notes = store.notes.filter((n) => n.id !== Number(id))
 }
 
 // --- Whiteboards ---
 export async function getWhiteboards() {
-  const store = getStore()
+  const store = await getStore()
   return store.whiteboards
     .slice()
     .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
 }
 
 export async function createWhiteboard(data) {
-  const store = getStore()
+  const store = await getStore()
   const now = new Date().toISOString()
   const board = {
     id: store.nextWhiteboardId++,
@@ -1921,7 +2032,7 @@ export async function createWhiteboard(data) {
 }
 
 export async function updateWhiteboard(id, updates) {
-  const store = getStore()
+  const store = await getStore()
   const board = store.whiteboards.find((b) => b.id === Number(id))
   if (!board) return null
   if (updates.title !== undefined) board.title = String(updates.title).trim() || board.title
@@ -1933,21 +2044,21 @@ export async function updateWhiteboard(id, updates) {
 }
 
 export async function deleteWhiteboard(id) {
-  const store = getStore()
+  const store = await getStore()
   if (store.whiteboards.length <= 1) return
   store.whiteboards = store.whiteboards.filter((b) => b.id !== Number(id))
 }
 
 // --- Products Catalog ---
 export async function getProducts() {
-  const store = getStore()
+  const store = await getStore()
   return store.products
     .slice()
     .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
 }
 
 export async function createProduct(data) {
-  const store = getStore()
+  const store = await getStore()
   const name = String(data.name || '').trim()
   if (!name) throw new Error('Le nom du produit est requis')
   const price = Math.max(0, Number(data.price) || 0)
@@ -1970,12 +2081,12 @@ export async function createProduct(data) {
     updated_at: new Date().toISOString(),
   }
   store.products.unshift(product)
-  saveStore(store)
+  await saveStore(store)
   return product
 }
 
 export async function updateProduct(id, updates) {
-  const store = getStore()
+  const store = await getStore()
   const product = store.products.find((p) => p.id === Number(id))
   if (!product) return null
   if (updates.name !== undefined) product.name = String(updates.name).trim() || product.name
@@ -1993,26 +2104,26 @@ export async function updateProduct(id, updates) {
   }
   if (updates.active !== undefined) product.active = Boolean(updates.active)
   product.updated_at = new Date().toISOString()
-  saveStore(store)
+  await saveStore(store)
   return product
 }
 
 export async function deleteProduct(id) {
-  const store = getStore()
+  const store = await getStore()
   store.products = store.products.filter((p) => p.id !== Number(id))
-  saveStore(store)
+  await saveStore(store)
 }
 
 // --- Boutique Orders ---
 export async function getOrders() {
-  const store = getStore()
+  const store = await getStore()
   return store.orders
     .slice()
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
 }
 
 export async function createOrder(data) {
-  const store = getStore()
+  const store = await getStore()
   const customerName = String(data.customer_name || '').trim()
   if (!customerName) throw new Error('Le nom de la cliente est requis')
   const rawItems = Array.isArray(data.items) ? data.items : []
@@ -2054,34 +2165,34 @@ export async function createOrder(data) {
     total,
   }
   store.orders.unshift(order)
-  saveStore(store)
+  await saveStore(store)
   return order
 }
 
 export async function updateOrder(id, updates) {
-  const store = getStore()
+  const store = await getStore()
   const order = store.orders.find((o) => o.id === Number(id))
   if (!order) return null
   for (const key of ['status', 'delivery_method', 'expected_date', 'notes', 'customer_phone']) {
     if (updates[key] !== undefined) order[key] = updates[key]
   }
-  saveStore(store)
+  await saveStore(store)
   return order
 }
 
 export async function deleteOrder(id) {
-  const store = getStore()
+  const store = await getStore()
   store.orders = store.orders.filter((o) => o.id !== Number(id))
-  saveStore(store)
+  await saveStore(store)
 }
 
 // --- Settings, Integrations & Support ---
 export async function getSettings() {
-  return { ...getStore().settings }
+  return { ...(await getStore()).settings }
 }
 
 export async function updateSettings(updates) {
-  const store = getStore()
+  const store = await getStore()
   for (const key of ['boutique_name', 'boutique_subtitle', 'currency', 'default_owner', 'email_signature']) {
     if (updates[key] !== undefined) store.settings[key] = String(updates[key]).trim() || store.settings[key]
   }
@@ -2090,16 +2201,16 @@ export async function updateSettings(updates) {
   }
   if (updates.whatsapp_autoreply !== undefined) store.settings.whatsapp_autoreply = Boolean(updates.whatsapp_autoreply)
   if (updates.inbox_sound !== undefined) store.settings.inbox_sound = Boolean(updates.inbox_sound)
-  saveStore(store)
+  await saveStore(store)
   return { ...store.settings }
 }
 
 export async function getIntegrations() {
-  return getStore().integrations.map((item) => ({ ...item }))
+  return (await getStore()).integrations.map((item) => ({ ...item }))
 }
 
 export async function updateIntegration(id, updates) {
-  const store = getStore()
+  const store = await getStore()
   const item = store.integrations.find((i) => i.id === id)
   if (!item) return null
   if (updates.connected !== undefined) item.connected = Boolean(updates.connected)
@@ -2108,7 +2219,7 @@ export async function updateIntegration(id, updates) {
 }
 
 export async function triggerIntegrationSync(id) {
-  const store = getStore()
+  const store = await getStore()
   const item = store.integrations.find((i) => i.id === id)
   if (!item) return null
   item.connected = true
@@ -2118,13 +2229,13 @@ export async function triggerIntegrationSync(id) {
 }
 
 export async function getSupportTickets() {
-  return getStore().supportTickets
+  return (await getStore()).supportTickets
     .slice()
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
 }
 
 export async function createSupportTicket(data) {
-  const store = getStore()
+  const store = await getStore()
   const subject = String(data.subject || '').trim()
   if (!subject) throw new Error('Le sujet du ticket est requis')
   const ticket = {
@@ -2142,7 +2253,7 @@ export async function createSupportTicket(data) {
 }
 
 export async function updateSupportTicket(id, updates) {
-  const store = getStore()
+  const store = await getStore()
   const ticket = store.supportTickets.find((t) => t.id === Number(id))
   if (!ticket) return null
   if (updates.status !== undefined) ticket.status = updates.status
@@ -2160,19 +2271,19 @@ const WORKER_GRADIENTS = [
 ]
 
 export async function getWorkers() {
-  const store = getStore()
+  const store = await getStore()
   return store.workers.map((worker) => sanitizeWorkerPublic(worker))
 }
 
 export async function getLoginProfiles() {
-  const store = getStore()
+  const store = await getStore()
   return store.workers
     .filter((w) => w.active !== false)
     .map((worker) => toLoginProfileSummary(worker))
 }
 
 export async function getWorkerPublicById(id) {
-  const store = getStore()
+  const store = await getStore()
   const cleanId = String(id || '').trim().toLowerCase()
   if (!cleanId) return null
   const worker = store.workers.find((w) => w.id === cleanId)
@@ -2180,7 +2291,7 @@ export async function getWorkerPublicById(id) {
 }
 
 export async function getWorkspaceAuthStatus() {
-  const store = getStore()
+  const store = await getStore()
   const initialized = Boolean(store.settings?.initialized && store.workers.length > 0)
   return {
     initialized,
@@ -2190,7 +2301,7 @@ export async function getWorkspaceAuthStatus() {
 }
 
 export async function setupOwnerWorkspace(data = {}) {
-  const store = getStore()
+  const store = await getStore()
   if (store.settings?.initialized && store.workers.length > 0) {
     throw new Error('Cet espace entreprise est déjà configuré. Connectez-vous avec votre prénom et code PIN.')
   }
@@ -2253,20 +2364,20 @@ export async function setupOwnerWorkspace(data = {}) {
 
   store.workers = [owner]
   store.nextWorkerId = 2
-  saveStore(store)
+  await saveStore(store)
   return sanitizeWorkerPublic(owner)
 }
 
 export async function loadDemoWorkspace() {
   const demoStore = createInitialStore()
   globalThis.__marylinCrmStore = demoStore
-  saveStore(demoStore)
+  await saveStore(demoStore)
   const owner = demoStore.workers.find((w) => w.space === 'proprietaire') || demoStore.workers[0]
   return sanitizeWorkerPublic(owner)
 }
 
 export async function clearDemoActivityKeepCatalog() {
-  const store = getStore()
+  const store = await getStore()
   const owner = store.workers.find((w) => w.space === 'proprietaire') || createInitialStore().workers[0]
   store.crmLeads = []
   store.nextLeadId = 1
@@ -2302,7 +2413,7 @@ export async function clearDemoActivityKeepCatalog() {
     boutique_subtitle: store.settings?.boutique_subtitle || 'Atelier & Showroom Dakar',
     default_owner: store.settings?.default_owner || owner.firstName || 'MARYLINE',
   }
-  saveStore(store)
+  await saveStore(store)
   return {
     ok: true,
     productsCount: Array.isArray(store.products) ? store.products.length : 0,
@@ -2315,7 +2426,7 @@ export async function resetWorkspaceToBlank() {
 }
 
 export async function verifyWorkerCredentials({ firstName = '', memberId = '', pin = '' } = {}) {
-  const store = getStore()
+  const store = await getStore()
   const cleanPin = normalizePin(pin)
   if (!isValidPin(cleanPin)) {
     return { ok: false, error: 'Code PIN à 4 chiffres invalide.' }
@@ -2351,7 +2462,7 @@ export async function verifyWorkerPin(memberId, rawPin) {
 }
 
 export async function createWorker(data) {
-  const store = getStore()
+  const store = await getStore()
   const firstName = String(data.firstName || '').trim()
   const lastName = String(data.lastName || '').trim()
   const fullName = String(data.name || `${firstName} ${lastName}`.trim()).trim()
@@ -2417,12 +2528,12 @@ export async function createWorker(data) {
   }
 
   store.workers.push(worker)
-  saveStore(store)
+  await saveStore(store)
   return sanitizeWorkerPublic(worker)
 }
 
 export async function updateWorker(id, updates) {
-  const store = getStore()
+  const store = await getStore()
   const worker = store.workers.find((w) => w.id === String(id))
   if (!worker) return null
 
@@ -2479,25 +2590,25 @@ export async function updateWorker(id, updates) {
           .filter(Boolean)
   }
 
-  saveStore(store)
+  await saveStore(store)
   return sanitizeWorkerPublic(worker)
 }
 
 export async function deleteWorker(id) {
-  const store = getStore()
+  const store = await getStore()
   const target = store.workers.find((w) => w.id === String(id))
   if (!target) return false
   if (target.space === 'proprietaire') {
     throw new Error('Le compte propriétaire principal ne peut pas être supprimé.')
   }
   store.workers = store.workers.filter((w) => w.id !== String(id))
-  saveStore(store)
+  await saveStore(store)
   return true
 }
 
 // --- Isolated Private AI Mentor Threads (per memberId) ---
 export async function getMentorThread(memberId) {
-  const store = getStore()
+  const store = await getStore()
   const cleanId = String(memberId || '').trim().toLowerCase()
   if (!cleanId) return []
   const list = store.mentorThreads[cleanId]
@@ -2505,7 +2616,7 @@ export async function getMentorThread(memberId) {
 }
 
 export async function appendMentorMessages(memberId, newMessages = []) {
-  const store = getStore()
+  const store = await getStore()
   const cleanId = String(memberId || '').trim().toLowerCase()
   if (!cleanId) return []
   if (!Array.isArray(store.mentorThreads[cleanId])) {
@@ -2525,21 +2636,21 @@ export async function appendMentorMessages(memberId, newMessages = []) {
   if (existing.length > 80) {
     store.mentorThreads[cleanId] = existing.slice(-80)
   }
-  saveStore(store)
+  await saveStore(store)
   return store.mentorThreads[cleanId].map((m) => ({ ...m }))
 }
 
 export async function clearMentorThread(memberId) {
-  const store = getStore()
+  const store = await getStore()
   const cleanId = String(memberId || '').trim().toLowerCase()
   if (!cleanId) return
   store.mentorThreads[cleanId] = []
-  saveStore(store)
+  await saveStore(store)
 }
 
 // --- Internal Team Chat & In-Site Notifications ---
 export async function getTeamChatSnapshot(memberId = '') {
-  const store = getStore()
+  const store = await getStore()
   const fallbackId = store.workers[0]?.id || ''
   const cleanMember = String(memberId || fallbackId).trim().toLowerCase()
   const members = await getWorkers()
@@ -2566,10 +2677,16 @@ export async function getTeamChatSnapshot(memberId = '') {
 }
 
 export async function sendTeamChatMessage({ senderId, channelId, recipientId, text, type = 'text', audioUrl = null, duration = 0 }) {
-  const store = getStore()
+  const store = await getStore()
   const cleanSenderId = String(senderId || '').trim().toLowerCase()
   const cleanText = String(text || '').trim()
   if (!cleanText && !audioUrl) throw new Error('Le message ne peut pas être vide')
+  if (
+    type === 'audio' &&
+    (typeof audioUrl !== 'string' || !audioUrl.startsWith('data:audio/') || audioUrl.startsWith('data:audio/wav;base64,'))
+  ) {
+    throw new Error('Le vocal n’a pas été enregistré correctement. Autorisez le micro puis réessayez.')
+  }
 
   const sender = store.workers.find((w) => w.id === cleanSenderId)
   if (!sender) throw new Error('Expéditeur introuvable dans l’équipe')
@@ -2606,7 +2723,7 @@ export async function sendTeamChatMessage({ senderId, channelId, recipientId, te
     senderGradient: sender.gradient,
     recipientId: resolvedRecipientId,
     type: type === 'audio' ? 'audio' : 'text',
-    audioUrl: type === 'audio' ? (audioUrl || generateVoiceWavDataUri(duration || 4, 180)) : null,
+    audioUrl: type === 'audio' ? audioUrl : null,
     duration: Math.max(1, Number(duration) || 4),
     text: resolvedText,
     createdAt: now,
@@ -2640,7 +2757,7 @@ export async function sendTeamChatMessage({ senderId, channelId, recipientId, te
     return notif
   })
 
-  saveStore(store)
+  await saveStore(store)
 
   emitTeamChatEvent('message:created', {
     message,
@@ -2654,7 +2771,7 @@ export async function sendTeamChatMessage({ senderId, channelId, recipientId, te
 }
 
 export async function markTeamChannelRead({ memberId, channelId, notificationId, markAllRead = false }) {
-  const store = getStore()
+  const store = await getStore()
   const cleanMember = String(memberId || '').trim().toLowerCase()
   if (!cleanMember) throw new Error('Identifiant du collaborateur requis')
 
@@ -2675,7 +2792,7 @@ export async function markTeamChannelRead({ memberId, channelId, notificationId,
 
   const unreadState = computeTeamUnreadState(store.teamNotifications, cleanMember)
   if (updatedCount > 0) {
-    saveStore(store)
+    await saveStore(store)
     emitTeamChatEvent('notifications:read', {
       memberId: cleanMember,
       channelId: channelId || null,
