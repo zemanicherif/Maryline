@@ -11,6 +11,7 @@ import {
   memberHasPermission,
 } from './auth-session'
 import MemberPinLoginScreen from '../components/MemberPinLoginScreen'
+import OwnerSetupScreen from '../components/OwnerSetupScreen'
 
 const TeamSessionContext = createContext(null)
 
@@ -415,11 +416,18 @@ export function TeamSessionProvider({ children }) {
           Vérification de votre session…
         </div>
       ) : !authenticated ? (
-        <MemberPinLoginScreen
-          boutiqueName={boutiqueName || 'MARYLINE'}
-          loading={authLoading}
-          onLogin={loginWithCredentials}
-        />
+        initialized ? (
+          <MemberPinLoginScreen
+            boutiqueName={boutiqueName || 'MARYLINE'}
+            loading={authLoading}
+            onLogin={loginWithCredentials}
+          />
+        ) : (
+          <OwnerSetupScreen
+            onSetup={setupOwner}
+            onLoadDemo={loadDemoWorkspace}
+          />
+        )
       ) : !routeAllowed ? (
         <div className="min-h-screen flex items-center justify-center p-6">
           <div className="w-full max-w-md liquid-glass-modal rounded-3xl p-7 text-center space-y-4 border border-white/85 shadow-xl">
