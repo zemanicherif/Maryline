@@ -3,6 +3,7 @@ FROM node:20-alpine
 WORKDIR /app
 
 COPY package*.json ./
+COPY marylin-crm/package*.json ./marylin-crm/
 
 RUN npm install
 
