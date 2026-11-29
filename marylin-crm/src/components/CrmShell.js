@@ -9,14 +9,12 @@ import {
   CloseIcon,
   CustomersIcon,
   DashboardIcon,
-  EmailsIcon,
   HomeSparkIcon,
   InboxIcon,
   IntegrationsIcon,
   LeadsIcon,
   MeetingsIcon,
   MessagesIcon,
-  NotesIcon,
   OrdersIcon,
   ProductsIcon,
   SearchIcon,
@@ -24,7 +22,6 @@ import {
   SidebarToggleIcon,
   SupportIcon,
   TasksIcon,
-  WhiteboardsIcon,
 } from './Icons'
 import { formatCfa, formatRelativeActivity, getAvatarGradient, getInitials, getStageMeta } from '../lib/crm-metrics'
 import { useSidebar } from '../lib/sidebar-context'
@@ -60,7 +57,6 @@ export default function CrmShell({
     ? sidebarContext.toggleCollapsed
     : () => setLocalCollapsed((prev) => !prev)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const [spaceOpen, setSpaceOpen] = useState(true)
   const [companyOpen, setCompanyOpen] = useState(true)
   const [supportOpen, setSupportOpen] = useState(true)
   const [cmdOpen, setCmdOpen] = useState(false)
@@ -125,7 +121,7 @@ export default function CrmShell({
   const teamUnread = teamSession?.unreadState?.totalUnread ?? counts.teamUnread ?? 0
   const inboxUnread = (counts.inboxUnread ?? 0) + teamUnread
   const messagesUnread = counts.messagesUnread ?? 0
-  const emailsUnread = counts.emailsUnread ?? 0
+  const meetingsUpcoming = counts.meetingsUpcoming ?? 0
   const productsCount = counts.productsCount ?? 0
   const ordersActive = counts.ordersActive ?? 0
   const openTickets = counts.openTickets ?? 0
@@ -135,19 +131,13 @@ export default function CrmShell({
     { href: '/dashboard', label: 'Tableau de bord', icon: DashboardIcon, key: 'dashboard' },
     { href: '/inbox', label: 'Boîte de réception', icon: InboxIcon, key: 'inbox', badge: inboxUnread > 0 ? inboxUnread : null, badgeTone: teamUnread > 0 ? 'emerald' : undefined },
     { href: '/messages', label: 'Messages', icon: MessagesIcon, key: 'messages', badge: messagesUnread > 0 ? messagesUnread : null },
-  ]
-
-  const spaceLinks = [
-    { href: '/emails', label: 'E-mails', icon: EmailsIcon, key: 'emails', badge: emailsUnread > 0 ? emailsUnread : null },
-    { href: '/meetings', label: 'Rendez-vous', icon: MeetingsIcon, key: 'meetings' },
-    { href: '/tasks', label: 'Relances & tâches', icon: TasksIcon, key: 'tasks', badge: resolvedOverdue > 0 ? resolvedOverdue : null, badgeTone: 'amber' },
-    { href: '/notes', label: 'Notes', icon: NotesIcon, key: 'notes' },
-    { href: '/whiteboards', label: 'Tableaux blancs', icon: WhiteboardsIcon, key: 'whiteboards' },
+    { href: '/meetings', label: 'Réunions', icon: MeetingsIcon, key: 'meetings', badge: meetingsUpcoming > 0 ? meetingsUpcoming : null },
   ]
 
   const companyLinks = [
     { href: '/products', label: 'Catalogue produits', icon: ProductsIcon, key: 'products', badge: productsCount > 0 ? productsCount : null },
     { href: '/orders', label: 'Suivi commandes', icon: OrdersIcon, key: 'orders', badge: ordersActive > 0 ? ordersActive : null, badgeTone: 'emerald' },
+    { href: '/tasks', label: 'Relances & tâches', icon: TasksIcon, key: 'tasks', badge: resolvedOverdue > 0 ? resolvedOverdue : null, badgeTone: 'amber' },
     { href: '/leads', label: 'Prospects', icon: LeadsIcon, key: 'leads', badge: resolvedLeadsCount },
     { href: '/customers', label: 'Clients', icon: CustomersIcon, key: 'customers' },
   ]
@@ -358,15 +348,6 @@ export default function CrmShell({
             <div className="mt-0.5 space-y-0.5">
               {mainNav.map((item) => renderNavItem(item, isMobile))}
             </div>
-          </div>
-
-          <div className="pt-1.5 border-t border-emerald-950/[0.06]">
-            {renderSectionLabel('MON ESPACE', 'ESP...', spaceOpen, () => setSpaceOpen((v) => !v), isMobile)}
-            {(spaceOpen || isCollapsedMode) && (
-              <div className="mt-0.5 space-y-0.5">
-                {spaceLinks.map((item) => renderNavItem(item, isMobile))}
-              </div>
-            )}
           </div>
 
           <div className="pt-1.5 border-t border-emerald-950/[0.06]">
@@ -743,13 +724,10 @@ export default function CrmShell({
                     { label: 'Tableau de bord', href: '/dashboard' },
                     { label: 'Boîte de réception', href: '/inbox' },
                     { label: 'Messages', href: '/messages' },
-                    { label: 'E-mails', href: '/emails' },
-                    { label: 'Rendez-vous', href: '/meetings' },
-                    { label: 'Relances & tâches', href: '/tasks' },
-                    { label: 'Notes', href: '/notes' },
-                    { label: 'Tableaux blancs', href: '/whiteboards' },
+                    { label: 'Réunions & RDV', href: '/meetings' },
                     { label: 'Catalogue produits', href: '/products' },
                     { label: 'Suivi des commandes', href: '/orders' },
+                    { label: 'Relances & tâches', href: '/tasks' },
                     { label: 'Pipeline prospects', href: '/leads' },
                     { label: 'Clients gagnés', href: '/customers' },
                     { label: 'Paramètres', href: '/settings' },

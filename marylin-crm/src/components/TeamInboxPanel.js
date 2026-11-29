@@ -184,24 +184,29 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
       setRecordSeconds((s) => s + 1)
     }, 1000)
 
-    // Non-blocking microphone acquisition with 1s timeout
+    // Non-blocking microphone acquisition with robust MediaRecorder configuration
     if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-      const getMediaPromise = navigator.mediaDevices.getUserMedia({ audio: true })
-      const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 1000))
-      Promise.race([getMediaPromise, timeoutPromise])
+      navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
         .then((stream) => {
           streamRef.current = stream
-          const recorder = new MediaRecorder(stream)
+          const options = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+            ? { mimeType: 'audio/webm;codecs=opus' }
+            : MediaRecorder.isTypeSupported('audio/mp4')
+            ? { mimeType: 'audio/mp4' }
+            : {}
+          const recorder = new MediaRecorder(stream, options)
           mediaRecorderRef.current = recorder
           recorder.ondataavailable = (e) => {
             if (e.data && e.data.size > 0) {
               audioChunksRef.current.push(e.data)
             }
           }
-          if (recorder.state === 'inactive') recorder.start()
+          if (recorder.state === 'inactive') {
+            recorder.start(100) // collect chunks every 100ms
+          }
         })
         .catch(() => {
-          // Fallback gracefully to synthesized audio
+          // Microphone access denied or unavailable
         })
     }
   }
@@ -235,11 +240,12 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
 
     playToneChirp(1150, 0.08)
 
-    // Extract captured audio or synthesize audible WAV
+    // Extract captured audio from MediaRecorder
     let audioDataUri = null
     const recorder = mediaRecorderRef.current
-    if (recorder && recorder.state !== 'inactive') {
+    if (recorder && recorder.state === 'recording') {
       try {
+        recorder.requestData()
         await new Promise((resolve) => {
           recorder.onstop = () => resolve()
           recorder.stop()
@@ -250,7 +256,8 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
 
     if (audioChunksRef.current.length > 0) {
       try {
-        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' })
+        const mimeType = recorder?.mimeType || 'audio/webm'
+        const blob = new Blob(audioChunksRef.current, { type: mimeType })
         audioDataUri = await new Promise((resolve) => {
           const reader = new FileReader()
           reader.onloadend = () => resolve(reader.result)
@@ -260,6 +267,7 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
       } catch {}
     }
 
+    // If microphone chunks were captured, use them. Otherwise fallback gracefully to generated speech WAV for iframe sandbox environments.
     if (!audioDataUri || !audioDataUri.startsWith('data:audio/')) {
       audioDataUri = generateVoiceWavDataUri(elapsedSec, 185)
     }

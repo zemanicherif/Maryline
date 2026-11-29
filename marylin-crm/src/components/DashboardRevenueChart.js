@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import {
   ResponsiveContainer,
   AreaChart,
@@ -34,6 +35,20 @@ function CustomLiquidTooltip({ active, payload, label }) {
 }
 
 export default function DashboardRevenueChart({ data, variant = 'line' }) {
+  const [mounted, setMounted] = useState(false)
+
+  useEffect(() => {
+    setMounted(true)
+  }, [])
+
+  if (!mounted) {
+    return (
+      <div className="w-full h-full flex items-center justify-center text-[12px] text-slate-400">
+        Chargement du graphique…
+      </div>
+    )
+  }
+
   if (variant === 'line') {
     return (
       <ResponsiveContainer width="100%" height="100%">

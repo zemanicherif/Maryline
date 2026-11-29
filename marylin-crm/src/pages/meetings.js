@@ -138,14 +138,14 @@ export default function MeetingsPage() {
   return (
     <CrmShell
       active="meetings"
-      breadcrumb="Rendez-vous"
+      breadcrumb="Réunions & Rendez-vous"
       workspaceCounts={counts}
       leads={leads}
       onNewLead={() => setEditorOpen(true)}
     >
       {/* Toolbar */}
       <div className="px-4 md:px-6 min-h-[48px] py-2 liquid-glass-bar flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex p-0.5 rounded-lg liquid-glass-pill" role="tablist" aria-label="Période des rendez-vous">
+        <div className="inline-flex p-0.5 rounded-lg liquid-glass-pill" role="tablist" aria-label="Période des réunions et rendez-vous">
           {[
             { key: 'today', label: "Aujourd'hui" },
             { key: 'week', label: 'Semaine' },
@@ -172,7 +172,7 @@ export default function MeetingsPage() {
           className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-gray-800 hover:bg-white/90 whitespace-nowrap shrink-0 accordee-transition"
         >
           <PlusIcon className="w-3.5 h-3.5" />
-          <span>Nouveau rendez-vous</span>
+          <span>Planifier une réunion / RDV</span>
         </button>
       </div>
 
@@ -283,13 +283,13 @@ export default function MeetingsPage() {
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/25 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
-          aria-label="Nouveau rendez-vous"
+          aria-label="Nouvelle réunion ou rendez-vous"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setModalOpen(false)
           }}
         >
           <form onSubmit={handleCreate} className="w-full max-w-lg liquid-glass-modal rounded-2xl p-6 space-y-4">
-            <h2 className="text-[16px] font-semibold text-gray-900">Planifier un rendez-vous</h2>
+            <h2 className="text-[16px] font-semibold text-gray-900">Planifier une réunion ou un rendez-vous</h2>
             <label className="block space-y-1">
               <span className="text-[12px] font-medium text-gray-700">Titre *</span>
               <input
