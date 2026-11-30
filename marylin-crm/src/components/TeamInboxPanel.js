@@ -214,7 +214,7 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
         recorder.onerror = () => {
           setErrorMsg('Une erreur a interrompu l’enregistrement. Réessaie.')
         }
-        recorder.start(100)
+        recorder.start()
       })
       .catch(() => {
         if (attempt !== recordingAttemptRef.current) return
