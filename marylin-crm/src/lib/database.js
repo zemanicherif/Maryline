@@ -2369,7 +2369,9 @@ export async function setupOwnerWorkspace(data = {}) {
 }
 
 export async function loadDemoWorkspace() {
+  const currentStore = await getStore()
   const demoStore = createInitialStore()
+  demoStore[STORE_REVISION] = currentStore[STORE_REVISION]
   globalThis.__marylinCrmStore = demoStore
   await saveStore(demoStore)
   const owner = demoStore.workers.find((w) => w.space === 'proprietaire') || demoStore.workers[0]
