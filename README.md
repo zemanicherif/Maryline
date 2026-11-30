@@ -15,6 +15,8 @@ Le CRM utilise Supabase (PostgreSQL) lorsqu’il est déployé sur Vercel. Il ne
 3. Dans Vercel, ouvre **Project Settings → Environment Variables** et ajoute `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` et `GEMINI_API_KEY`. Ajoute aussi `N8N_WEBHOOK_SECRET` si le webhook n8n est utilisé. Ces secrets doivent rester côté serveur ; ne les ajoute jamais au dépôt GitHub ni au code client.
 4. Redéploie le projet Vercel. La première requête initialise un espace CRM vide ; configure ensuite le compte propriétaire dans l’application.
 
+Avec Supabase, les nouveaux messages vocaux sont enregistrés comme fichiers privés dans le bucket Storage `maryline-team-audio`, créé automatiquement au premier envoi. Les fichiers ne sont pas intégrés en base64 dans l’état JSON du CRM ; la lecture passe par une route serveur protégée par la session du collaborateur.
+
 Sur un poste local, le CRM conserve son mode fichier existant. Copie `.env.example` vers `marylin-crm/.env.local` pour activer Gemini et Supabase en local ; sans configuration Supabase, les données restent dans `marylin-crm/.data/crm-store.json`.
 
 ## Développement local

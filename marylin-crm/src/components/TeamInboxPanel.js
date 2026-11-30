@@ -51,6 +51,42 @@ function playToneChirp(freq = 750, duration = 0.06) {
   } catch {}
 }
 
+function validateRecordedAudio(blob) {
+  return new Promise((resolve, reject) => {
+    const audio = new Audio()
+    const objectUrl = URL.createObjectURL(blob)
+    const timeout = window.setTimeout(() => {
+      cleanup()
+      reject(new Error('Le navigateur n’arrive pas à lire le vocal enregistré. Réessaie avec un message plus court.'))
+    }, 10000)
+
+    function cleanup() {
+      window.clearTimeout(timeout)
+      audio.removeEventListener('loadedmetadata', onLoadedMetadata)
+      audio.removeEventListener('error', onError)
+      audio.removeAttribute('src')
+      audio.load()
+      URL.revokeObjectURL(objectUrl)
+    }
+
+    function onLoadedMetadata() {
+      cleanup()
+      resolve()
+    }
+
+    function onError() {
+      cleanup()
+      reject(new Error('Le vocal enregistré est illisible. Réessaie ou vérifie le micro.'))
+    }
+
+    audio.preload = 'metadata'
+    audio.addEventListener('loadedmetadata', onLoadedMetadata, { once: true })
+    audio.addEventListener('error', onError, { once: true })
+    audio.src = objectUrl
+    audio.load()
+  })
+}
+
 export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_ID, onStatusFlash }) {
   const teamSession = useTeamSession()
   const [selectedChannel, setSelectedChannel] = useState(initialChannel || TEAM_GENERAL_CHANNEL_ID)
@@ -276,11 +312,12 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
         const mimeType = recorder?.mimeType || 'audio/webm'
         const blob = new Blob(audioChunksRef.current, { type: mimeType })
         if (blob.size > 0) {
+          await validateRecordedAudio(blob)
           audioDataUri = await new Promise((resolve, reject) => {
-          const reader = new FileReader()
-          reader.onload = () => resolve(reader.result)
-          reader.onerror = () => reject(new Error('Impossible de lire le vocal enregistré.'))
-          reader.readAsDataURL(blob)
+            const reader = new FileReader()
+            reader.onload = () => resolve(reader.result)
+            reader.onerror = () => reject(new Error('Impossible de lire le vocal enregistré.'))
+            reader.readAsDataURL(blob)
           })
         }
       } catch (error) {

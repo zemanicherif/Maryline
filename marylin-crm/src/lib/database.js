@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { TEAM_MEMBERS } from './team-directory'
 import {
   TEAM_GENERAL_CHANNEL_ID,
@@ -10,6 +11,7 @@ import {
 } from './crm-metrics'
 import { emitTeamChatEvent } from './team-chat-bus'
 import { normalizeProductPhotos, syncColorsToVariants } from './product-photos'
+import { getTeamAudioExtension, MAX_TEAM_AUDIO_BYTES, parseTeamAudioDataUri } from './audio-storage-utils'
 import {
   ALL_OWNER_PERMISSIONS,
   DEFAULT_MEMBER_PINS,
@@ -25,6 +27,7 @@ const STORE_DIR = path.join(process.cwd(), '.data')
 const STORE_FILE = path.join(STORE_DIR, 'crm-store.json')
 const STORE_REVISION = Symbol('storeRevision')
 const SUPABASE_TABLE = 'maryline_crm_state'
+const SUPABASE_AUDIO_BUCKET = 'maryline-team-audio'
 
 const SOURCE_VALUES = ['whatsapp', 'facebook_ads', 'instagram_reels', 'tiktok_reels', 'boutique']
 const STAGE_VALUES = [
@@ -1228,6 +1231,94 @@ function getSupabaseConfig() {
   }
 
   return { url: url.replace(/\/+$/, ''), serviceKey }
+}
+
+function getSupabaseStorageHeaders(config, contentType) {
+  return {
+    apikey: config.serviceKey,
+    Authorization: `Bearer ${config.serviceKey}`,
+    ...(contentType ? { 'Content-Type': contentType } : {}),
+  }
+}
+
+export async function uploadTeamAudio(audioDataUri) {
+  const config = getSupabaseConfig()
+  if (!config) return null
+
+  const { mimeType, bytes } = parseTeamAudioDataUri(audioDataUri)
+  const extension = getTeamAudioExtension(mimeType)
+  const bucketUrl = `${config.url}/storage/v1/bucket`
+  const bucketResponse = await fetch(bucketUrl, {
+    method: 'POST',
+    headers: getSupabaseStorageHeaders(config, 'application/json'),
+    body: JSON.stringify({
+      id: SUPABASE_AUDIO_BUCKET,
+      name: SUPABASE_AUDIO_BUCKET,
+      public: false,
+      file_size_limit: MAX_TEAM_AUDIO_BYTES,
+      allowed_mime_types: ['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'audio/wav', 'audio/x-wav'],
+    }),
+  })
+  if (!bucketResponse.ok && bucketResponse.status !== 409) {
+    const detail = await bucketResponse.text()
+    throw new Error(`Impossible de préparer le stockage des vocaux (${bucketResponse.status}) : ${detail.slice(0, 200)}`)
+  }
+
+  const objectPath = `${randomUUID()}.${extension}`
+  const objectUrl = `${config.url}/storage/v1/object/${SUPABASE_AUDIO_BUCKET}/${objectPath}`
+  const uploadResponse = await fetch(objectUrl, {
+    method: 'POST',
+    headers: {
+      ...getSupabaseStorageHeaders(config, mimeType),
+      'x-upsert': 'false',
+      'cache-control': '3600',
+    },
+    body: bytes,
+  })
+  if (!uploadResponse.ok) {
+    const detail = await uploadResponse.text()
+    throw new Error(`Impossible d’enregistrer le vocal dans Supabase (${uploadResponse.status}) : ${detail.slice(0, 200)}`)
+  }
+
+  return objectPath
+}
+
+export async function getTeamMessageAudioPath(messageId, memberId) {
+  const store = await getStore()
+  const cleanMember = String(memberId || '').trim().toLowerCase()
+  if (!store.workers.some((worker) => worker.id === cleanMember && worker.active !== false)) return null
+  const message = store.teamMessages.find((item) => String(item.id) === String(messageId))
+  if (
+    !message ||
+    (message.channelId !== TEAM_GENERAL_CHANNEL_ID && !isDirectChannelForMember(message.channelId, cleanMember))
+  ) {
+    return null
+  }
+  return message?.audioPath || null
+}
+
+export async function readTeamAudio(objectPath) {
+  const config = getSupabaseConfig()
+  if (!config) throw new Error('Le stockage Supabase des vocaux n’est pas configuré.')
+  if (!/^[0-9a-f-]+\.(?:webm|mp4|ogg|mp3|wav)$/i.test(String(objectPath || ''))) {
+    throw new Error('Le chemin du vocal est invalide.')
+  }
+
+  const response = await fetch(
+    `${config.url}/storage/v1/object/${SUPABASE_AUDIO_BUCKET}/${objectPath}`,
+    { headers: getSupabaseStorageHeaders(config) }
+  )
+  if (!response.ok) {
+    const detail = await response.text()
+    const error = new Error(`Impossible de récupérer le vocal dans Supabase (${response.status}) : ${detail.slice(0, 200)}`)
+    error.status = response.status
+    throw error
+  }
+
+  return {
+    bytes: Buffer.from(await response.arrayBuffer()),
+    mimeType: response.headers.get('content-type')?.split(';')[0] || 'application/octet-stream',
+  }
 }
 
 async function supabaseRequest(config, method, query = '', body, prefer) {
@@ -2661,6 +2752,9 @@ export async function getTeamChatSnapshot(memberId = '') {
     .filter((msg) => msg.channelId === TEAM_GENERAL_CHANNEL_ID || isDirectChannelForMember(msg.channelId, cleanMember))
     .slice()
     .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
+    .map(({ audioPath, ...msg }) => audioPath
+      ? { ...msg, audioUrl: `/api/team-chat/audio?id=${encodeURIComponent(msg.id)}` }
+      : msg)
 
   const memberNotifications = store.teamNotifications
     .filter((n) => String(n.recipientId || '').toLowerCase() === cleanMember)
@@ -2678,13 +2772,23 @@ export async function getTeamChatSnapshot(memberId = '') {
   }
 }
 
-export async function sendTeamChatMessage({ senderId, channelId, recipientId, text, type = 'text', audioUrl = null, duration = 0 }) {
+export async function sendTeamChatMessage({
+  senderId,
+  channelId,
+  recipientId,
+  text,
+  type = 'text',
+  audioUrl = null,
+  audioPath = null,
+  duration = 0,
+}) {
   const store = await getStore()
   const cleanSenderId = String(senderId || '').trim().toLowerCase()
   const cleanText = String(text || '').trim()
-  if (!cleanText && !audioUrl) throw new Error('Le message ne peut pas être vide')
+  if (!cleanText && !audioUrl && !audioPath) throw new Error('Le message ne peut pas être vide')
   if (
     type === 'audio' &&
+    !audioPath &&
     (typeof audioUrl !== 'string' || !audioUrl.startsWith('data:audio/') || audioUrl.startsWith('data:audio/wav;base64,'))
   ) {
     throw new Error('Le vocal n’a pas été enregistré correctement. Autorisez le micro puis réessayez.')
@@ -2715,8 +2819,9 @@ export async function sendTeamChatMessage({ senderId, channelId, recipientId, te
 
   const now = new Date().toISOString()
   const resolvedText = cleanText || (type === 'audio' ? '🎤 Message vocal' : '')
+  const messageId = store.nextTeamMessageId++
   const message = {
-    id: store.nextTeamMessageId++,
+    id: messageId,
     channelId: resolvedChannelId,
     senderId: sender.id,
     senderName: sender.name,
@@ -2725,7 +2830,12 @@ export async function sendTeamChatMessage({ senderId, channelId, recipientId, te
     senderGradient: sender.gradient,
     recipientId: resolvedRecipientId,
     type: type === 'audio' ? 'audio' : 'text',
-    audioUrl: type === 'audio' ? audioUrl : null,
+    audioUrl: type === 'audio'
+      ? audioPath
+        ? `/api/team-chat/audio?id=${encodeURIComponent(messageId)}`
+        : audioUrl
+      : null,
+    ...(type === 'audio' && audioPath ? { audioPath } : {}),
     duration: Math.max(1, Number(duration) || 4),
     text: resolvedText,
     createdAt: now,

@@ -3,7 +3,17 @@ import {
   getWorkspaceCounts,
   markTeamChannelRead,
   sendTeamChatMessage,
+  uploadTeamAudio,
 } from '../../lib/database'
+import { getSessionMemberIdFromRequest } from '../../lib/server-auth'
+
+export const config = {
+  api: {
+    bodyParser: {
+      sizeLimit: '4.5mb',
+    },
+  },
+}
 
 export default async function handler(req, res) {
   try {
@@ -18,9 +28,31 @@ export default async function handler(req, res) {
 
     if (req.method === 'POST') {
       const { senderId, channelId, recipientId, text, type, audioUrl, duration } = req.body || {}
-      const result = await sendTeamChatMessage({ senderId, channelId, recipientId, text, type, audioUrl, duration })
+      const cleanSenderId = String(senderId || '').trim().toLowerCase()
+      let audioPath = null
+      if (type === 'audio') {
+        const sessionMemberId = getSessionMemberIdFromRequest(req)
+        if (!sessionMemberId) {
+          return res.status(401).json({ error: 'Connecte-toi avant d’envoyer un vocal.' })
+        }
+        if (sessionMemberId !== cleanSenderId) {
+          return res.status(403).json({ error: 'La session ne correspond pas à l’expéditeur du vocal.' })
+        }
+        audioPath = await uploadTeamAudio(audioUrl)
+      }
+
+      const result = await sendTeamChatMessage({
+        senderId: cleanSenderId,
+        channelId,
+        recipientId,
+        text,
+        type,
+        audioUrl: audioPath ? null : audioUrl,
+        audioPath,
+        duration,
+      })
       const [snapshot, counts] = await Promise.all([
-        getTeamChatSnapshot(senderId || 'maryline'),
+        getTeamChatSnapshot(cleanSenderId || 'maryline'),
         getWorkspaceCounts(),
       ])
       return res.status(201).json({ ...result, snapshot, counts })
