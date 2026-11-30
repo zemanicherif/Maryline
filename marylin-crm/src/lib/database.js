@@ -1485,19 +1485,6 @@ async function getStore() {
     store.nextTeamNotificationId = 1
   }
 
-  const syntheticVoiceIds = new Set(
-    store.teamMessages
-      .filter((message) => message.type === 'audio' && message.audioUrl?.startsWith('data:audio/wav;base64,'))
-      .map((message) => message.id)
-  )
-  if (syntheticVoiceIds.size > 0) {
-    store.teamMessages = store.teamMessages.filter((message) => !syntheticVoiceIds.has(message.id))
-    store.teamNotifications = store.teamNotifications.filter(
-      (notification) => !syntheticVoiceIds.has(notification.messageId)
-    )
-    await saveStore(store)
-  }
-
   return store
 }
 
@@ -2789,7 +2776,7 @@ export async function sendTeamChatMessage({
   if (
     type === 'audio' &&
     !audioPath &&
-    (typeof audioUrl !== 'string' || !audioUrl.startsWith('data:audio/') || audioUrl.startsWith('data:audio/wav;base64,'))
+    (typeof audioUrl !== 'string' || !audioUrl.startsWith('data:audio/'))
   ) {
     throw new Error('Le vocal n’a pas été enregistré correctement. Autorisez le micro puis réessayez.')
   }

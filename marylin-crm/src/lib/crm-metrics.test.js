@@ -516,12 +516,21 @@ test('team chat helpers enforce symmetric DM channels, participant isolation, an
 })
 
 test('audio utils format seconds correctly', async () => {
-  const { formatAudioSeconds } = await import('./audio-utils.js')
+  const { encodePcmWav, formatAudioSeconds } = await import('./audio-utils.js')
 
   assert.equal(formatAudioSeconds(0), '0:00')
   assert.equal(formatAudioSeconds(9), '0:09')
   assert.equal(formatAudioSeconds(65), '1:05')
   assert.equal(formatAudioSeconds(125), '2:05')
+
+  const wav = encodePcmWav([new Float32Array([0, 0.5]), new Float32Array([-0.5, 1])], 16000)
+  const bytes = await wav.arrayBuffer()
+  const view = new DataView(bytes)
+  assert.equal(wav.type, 'audio/wav')
+  assert.equal(bytes.byteLength, 52)
+  assert.equal(view.getUint32(24, true), 16000)
+  assert.equal(view.getUint32(40, true), 8)
+  assert.equal(view.getInt16(46, true), 16384)
 })
 
 test('product photo and color helpers normalize slides, sync variants, and advance carousel cleanly', async () => {

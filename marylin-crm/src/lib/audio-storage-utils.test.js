@@ -10,6 +10,12 @@ test('parseTeamAudioDataUri accepts recorder codec parameters and returns raw by
   assert.equal(parsed.mimeType, 'audio/webm')
   assert.deepEqual(parsed.bytes, expected)
   assert.equal(getTeamAudioExtension(parsed.mimeType), 'webm')
+
+  const wavDataUri = `data:audio/wav;base64,${expected.toString('base64')}`
+  const parsedWav = parseTeamAudioDataUri(wavDataUri)
+  assert.equal(parsedWav.mimeType, 'audio/wav')
+  assert.deepEqual(parsedWav.bytes, expected)
+  assert.equal(getTeamAudioExtension(parsedWav.mimeType), 'wav')
 })
 
 test('parseTeamAudioDataUri rejects unsupported, empty, and malformed audio data', () => {

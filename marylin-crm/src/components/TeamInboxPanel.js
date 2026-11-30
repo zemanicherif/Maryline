@@ -7,6 +7,7 @@ import {
   getDirectChannelId,
   getInitials,
 } from '../lib/crm-metrics'
+import { encodePcmWav } from '../lib/audio-utils'
 import { useTeamSession } from '../lib/team-session-context'
 import WhatsAppAudioPlayer from './WhatsAppAudioPlayer'
 import {
@@ -25,6 +26,7 @@ const QUICK_PROMPTS = [
   'Commande confirmée, prête pour préparation au showroom.',
   'Peux-tu contacter cette cliente en priorité aujourd’hui ?',
 ]
+const MAX_RECORDING_SECONDS = 90
 
 function formatMessageTime(iso) {
   if (!iso) return ''
@@ -55,28 +57,36 @@ function validateRecordedAudio(blob) {
   return new Promise((resolve, reject) => {
     const audio = new Audio()
     const objectUrl = URL.createObjectURL(blob)
+    let settled = false
     const timeout = window.setTimeout(() => {
-      cleanup()
-      reject(new Error('Le navigateur n’arrive pas à lire le vocal enregistré. Réessaie avec un message plus court.'))
+      finish(new Error('Le navigateur ne reconnaît pas le format du vocal. Vérifie le micro et réessaie.'))
     }, 10000)
 
-    function cleanup() {
+    function finish(error) {
+      if (settled) return
+      settled = true
       window.clearTimeout(timeout)
       audio.removeEventListener('loadedmetadata', onLoadedMetadata)
       audio.removeEventListener('error', onError)
       audio.removeAttribute('src')
       audio.load()
       URL.revokeObjectURL(objectUrl)
+      if (error) reject(error)
+      else resolve()
     }
 
     function onLoadedMetadata() {
-      cleanup()
-      resolve()
+      finish()
     }
 
     function onError() {
-      cleanup()
-      reject(new Error('Le vocal enregistré est illisible. Réessaie ou vérifie le micro.'))
+      const code = audio.error?.code
+      const messages = {
+        2: 'La lecture du vocal a été interrompue. Réessaie.',
+        3: 'Le navigateur n’a pas pu décoder le vocal. Réessaie.',
+        4: `Format audio non pris en charge (${blob.type || 'inconnu'}). Essaie un autre navigateur.`,
+      }
+      finish(new Error(messages[code] || 'Le vocal n’a pas pu être vérifié. Réessaie.'))
     }
 
     audio.preload = 'metadata'
@@ -106,8 +116,7 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
 
   const recordStartTimeRef = useRef(0)
   const timerRef = useRef(null)
-  const mediaRecorderRef = useRef(null)
-  const audioChunksRef = useRef([])
+  const audioCaptureRef = useRef(null)
   const streamRef = useRef(null)
   const recordingAttemptRef = useRef(0)
   const pointerStartXRef = useRef(0)
@@ -207,13 +216,12 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
 
   // --- Real-time Hold-to-Talk / WhatsApp Voice Logic ---
   function startRecordingInternal() {
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    if (!navigator.mediaDevices?.getUserMedia) {
       setErrorMsg('L’enregistrement audio n’est pas disponible dans ce navigateur.')
       return
     }
 
     setErrorMsg('')
-    audioChunksRef.current = []
     recordStartTimeRef.current = Date.now()
     setIsRecording(true)
     setRecordSeconds(0)
@@ -223,44 +231,67 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
 
     if (timerRef.current) clearInterval(timerRef.current)
     timerRef.current = setInterval(() => {
-      setRecordSeconds((s) => s + 1)
+      setRecordSeconds((seconds) => seconds + 1)
+      if (Date.now() - recordStartTimeRef.current >= MAX_RECORDING_SECONDS * 1000) {
+        stopAndSendVoice(false)
+      }
     }, 1000)
 
     const attempt = ++recordingAttemptRef.current
+    const AudioContext = window.AudioContext || window.webkitAudioContext
+    let audioContext
+    try {
+      try {
+        audioContext = new AudioContext({ sampleRate: 16000 })
+      } catch {
+        audioContext = new AudioContext()
+      }
+    } catch {
+      if (timerRef.current) clearInterval(timerRef.current)
+      setIsRecording(false)
+      setErrorMsg('Le navigateur ne peut pas démarrer la capture audio. Essaie un autre navigateur.')
+      return
+    }
+    const resumePromise = audioContext.resume()
+    const capture = { audioContext, chunks: [], sampleCount: 0, source: null, processor: null, silentGain: null }
+    audioCaptureRef.current = capture
     navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
-      .then((stream) => {
+      .then(async (stream) => {
         if (attempt !== recordingAttemptRef.current) {
           stream.getTracks().forEach((track) => track.stop())
+          if (audioContext.state !== 'closed') await audioContext.close()
           return
         }
 
         streamRef.current = stream
-        const options = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-          ? { mimeType: 'audio/webm;codecs=opus' }
-          : MediaRecorder.isTypeSupported('audio/mp4')
-          ? { mimeType: 'audio/mp4' }
-          : {}
-        const recorder = new MediaRecorder(stream, options)
-        mediaRecorderRef.current = recorder
-        recorder.ondataavailable = (event) => {
-          if (event.data && event.data.size > 0) {
-            audioChunksRef.current.push(event.data)
-          }
+        await resumePromise
+        const source = audioContext.createMediaStreamSource(stream)
+        const processor = audioContext.createScriptProcessor(4096, 1, 1)
+        const silentGain = audioContext.createGain()
+        silentGain.gain.value = 0
+        processor.onaudioprocess = (event) => {
+          const input = event.inputBuffer.getChannelData(0)
+          capture.chunks.push(input.slice())
+          capture.sampleCount += input.length
         }
-        recorder.onerror = () => {
-          setErrorMsg('Une erreur a interrompu l’enregistrement. Réessaie.')
-        }
-        recorder.start()
+        source.connect(processor)
+        processor.connect(silentGain)
+        silentGain.connect(audioContext.destination)
+        capture.source = source
+        capture.processor = processor
+        capture.silentGain = silentGain
       })
-      .catch(() => {
+      .catch(async () => {
         if (attempt !== recordingAttemptRef.current) return
         streamRef.current?.getTracks().forEach((track) => track.stop())
         streamRef.current = null
+        audioCaptureRef.current = null
+        if (audioContext.state !== 'closed') await audioContext.close()
         if (timerRef.current) clearInterval(timerRef.current)
         setIsRecording(false)
         setIsLockedMode(false)
         setRecordSeconds(0)
-        setErrorMsg('Le micro est inaccessible. Autorise son utilisation dans le navigateur, puis réessaie.')
+        setErrorMsg('Le micro est inaccessible ou la capture audio a échoué. Vérifie son autorisation puis réessaie.')
       })
   }
 
@@ -274,12 +305,15 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
 
     if (wasCancelled || isDragCancelled) {
       recordingAttemptRef.current += 1
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        try {
-          mediaRecorderRef.current.stop()
-        } catch {}
+      const capture = audioCaptureRef.current
+      audioCaptureRef.current = null
+      if (capture) {
+        if (capture.processor) capture.processor.onaudioprocess = null
+        capture.source?.disconnect()
+        capture.processor?.disconnect()
+        capture.silentGain?.disconnect()
+        if (capture.audioContext.state !== 'closed') await capture.audioContext.close()
       }
-      mediaRecorderRef.current = null
       streamRef.current?.getTracks().forEach((track) => track.stop())
       streamRef.current = null
       playToneChirp(350, 0.08)
@@ -289,29 +323,27 @@ export default function TeamInboxPanel({ initialChannel = TEAM_GENERAL_CHANNEL_I
 
     playToneChirp(1150, 0.08)
 
-    // Extract captured audio from MediaRecorder
+    // Encode the captured microphone samples as a broadly supported WAV file.
     let audioDataUri = null
-    const recorder = mediaRecorderRef.current
-    if (recorder && recorder.state !== 'inactive') {
-      await new Promise((resolve) => {
-        recorder.addEventListener('stop', resolve, { once: true })
-        try {
-          recorder.stop()
-        } catch {
-          recorder.removeEventListener('stop', resolve)
-          resolve()
-        }
-      })
+    const capture = audioCaptureRef.current
+    audioCaptureRef.current = null
+    if (capture) {
+      if (capture.processor) capture.processor.onaudioprocess = null
+      capture.source?.disconnect()
+      capture.processor?.disconnect()
+      capture.silentGain?.disconnect()
+      if (capture.audioContext.state !== 'closed') await capture.audioContext.close()
     }
-    mediaRecorderRef.current = null
     streamRef.current?.getTracks().forEach((track) => track.stop())
     streamRef.current = null
 
-    if (audioChunksRef.current.length > 0) {
+    if (capture?.sampleCount > 0) {
       try {
-        const mimeType = recorder?.mimeType || 'audio/webm'
-        const blob = new Blob(audioChunksRef.current, { type: mimeType })
-        if (blob.size > 0) {
+        const blob = encodePcmWav(capture.chunks, capture.audioContext.sampleRate)
+        if (blob.size > 44) {
+          if (blob.size > 3 * 1024 * 1024) {
+            throw new Error('Le vocal dépasse la limite de taille. Enregistre un message plus court.')
+          }
           await validateRecordedAudio(blob)
           audioDataUri = await new Promise((resolve, reject) => {
             const reader = new FileReader()
