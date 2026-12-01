@@ -6,6 +6,7 @@ export default function OwnerSetupScreen({ onSetup, onLoadDemo }) {
   const [boutiqueSubtitle, setBoutiqueSubtitle] = useState('')
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
+  const [phone, setPhone] = useState('')
   const [role, setRole] = useState('Propriétaire & Gérant(e)')
   const [pin, setPin] = useState('')
   const [pinConfirm, setPinConfirm] = useState('')
@@ -42,6 +43,7 @@ export default function OwnerSetupScreen({ onSetup, onLoadDemo }) {
         boutiqueSubtitle: boutiqueSubtitle.trim(),
         firstName: firstName.trim(),
         lastName: lastName.trim(),
+        phone: phone.trim(),
         role: role.trim() || 'Propriétaire & Gérant(e)',
         pin,
       })
@@ -74,7 +76,7 @@ export default function OwnerSetupScreen({ onSetup, onLoadDemo }) {
             Configurer votre espace entreprise
           </h1>
           <p className="mt-1.5 text-[13.5px] text-slate-600 max-w-lg leading-relaxed">
-            Créez votre profil propriétaire pour démarrer votre espace personnel. Vous pourrez ensuite ajouter vos commerciaux avec leurs droits et codes PIN à 4 chiffres.
+            Cette configuration se fait une seule fois. Après sa création, vous entrerez dans votre espace propriétaire ; lors de vos prochaines visites, vous vous connecterez avec votre prénom et votre PIN. Vous pourrez ensuite créer les accès de vos employés.
           </p>
         </div>
 
@@ -132,6 +134,19 @@ export default function OwnerSetupScreen({ onSetup, onLoadDemo }) {
                 value={lastName}
                 onChange={(e) => setLastName(e.target.value)}
                 placeholder="Ex. Diallo"
+                className="mt-1 w-full h-10 px-3.5 rounded-xl liquid-glass-input text-[13.5px] text-slate-950 outline-none"
+              />
+            </label>
+
+            <label className="block text-[12px] font-semibold text-slate-800">
+              Téléphone du gérant
+              <input
+                id="setup-owner-phone"
+                type="tel"
+                autoComplete="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="Ex. +221 77 000 00 00"
                 className="mt-1 w-full h-10 px-3.5 rounded-xl liquid-glass-input text-[13.5px] text-slate-950 outline-none"
               />
             </label>

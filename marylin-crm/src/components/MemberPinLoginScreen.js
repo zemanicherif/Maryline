@@ -53,7 +53,7 @@ export default function MemberPinLoginScreen({
             {resolvedTitle} · Connexion
           </h1>
           <p className="mt-1.5 text-[13.5px] text-slate-600 max-w-sm leading-relaxed">
-            Entrez votre prénom et votre code PIN personnel à 4 chiffres pour ouvrir votre espace privé.
+            Votre espace entreprise est déjà configuré. Connectez-vous avec votre prénom et le code PIN à 4 chiffres que le propriétaire vous a attribué.
           </p>
         </div>
 
