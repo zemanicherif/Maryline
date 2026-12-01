@@ -1,5 +1,17 @@
 export const MAX_TEAM_AUDIO_BYTES = 3 * 1024 * 1024
 
+export function isExistingTeamAudioBucketResponse(status, responseBody = '') {
+  if (status === 409) return true
+
+  try {
+    const body = JSON.parse(responseBody)
+    return body?.code === 'BucketAlreadyExists' ||
+      (Number(body?.statusCode) === 409 && body?.error === 'Duplicate')
+  } catch {
+    return false
+  }
+}
+
 export function parseTeamAudioDataUri(audioDataUri) {
   const match = /^data:(audio\/(?:webm|mp4|ogg|mpeg|wav|x-wav))(?:;[^,]*)?;base64,([A-Za-z0-9+/]+={0,2})$/i.exec(
     String(audioDataUri || '')

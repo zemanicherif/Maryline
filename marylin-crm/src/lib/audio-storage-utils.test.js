@@ -1,6 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { getTeamAudioExtension, parseTeamAudioDataUri } from './audio-storage-utils.js'
+import {
+  getTeamAudioExtension,
+  isExistingTeamAudioBucketResponse,
+  parseTeamAudioDataUri,
+} from './audio-storage-utils.js'
+
+test('isExistingTeamAudioBucketResponse ignores duplicate bucket responses from Supabase', () => {
+  assert.equal(isExistingTeamAudioBucketResponse(409), true)
+  assert.equal(isExistingTeamAudioBucketResponse(400, JSON.stringify({
+    statusCode: '409',
+    error: 'Duplicate',
+    message: 'The resource already exists',
+    code: 'BucketAlreadyExists',
+  })), true)
+  assert.equal(isExistingTeamAudioBucketResponse(400, JSON.stringify({ code: 'InvalidBucketName' })), false)
+  assert.equal(isExistingTeamAudioBucketResponse(500, 'not json'), false)
+})
 
 test('parseTeamAudioDataUri accepts recorder codec parameters and returns raw bytes', () => {
   const expected = Buffer.from('valid test audio bytes')

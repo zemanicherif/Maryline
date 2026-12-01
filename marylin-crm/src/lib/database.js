@@ -11,7 +11,12 @@ import {
 } from './crm-metrics'
 import { emitTeamChatEvent } from './team-chat-bus'
 import { normalizeProductPhotos, syncColorsToVariants } from './product-photos'
-import { getTeamAudioExtension, MAX_TEAM_AUDIO_BYTES, parseTeamAudioDataUri } from './audio-storage-utils'
+import {
+  getTeamAudioExtension,
+  isExistingTeamAudioBucketResponse,
+  MAX_TEAM_AUDIO_BYTES,
+  parseTeamAudioDataUri,
+} from './audio-storage-utils'
 import {
   ALL_OWNER_PERMISSIONS,
   DEFAULT_MEMBER_PINS,
@@ -1259,9 +1264,11 @@ export async function uploadTeamAudio(audioDataUri) {
       allowed_mime_types: ['audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'audio/wav', 'audio/x-wav'],
     }),
   })
-  if (!bucketResponse.ok && bucketResponse.status !== 409) {
+  if (!bucketResponse.ok) {
     const detail = await bucketResponse.text()
-    throw new Error(`Impossible de préparer le stockage des vocaux (${bucketResponse.status}) : ${detail.slice(0, 200)}`)
+    if (!isExistingTeamAudioBucketResponse(bucketResponse.status, detail)) {
+      throw new Error(`Impossible de préparer le stockage des vocaux (${bucketResponse.status}) : ${detail.slice(0, 200)}`)
+    }
   }
 
   const objectPath = `${randomUUID()}.${extension}`
