@@ -905,6 +905,8 @@ function createInitialStore() {
     nextOrderId: 7,
     settings: {
       initialized: true,
+      demoMode: true,
+      setupCompleted: false,
       boutique_name: 'MARYLINE',
       boutique_subtitle: 'Atelier & Showroom Dakar',
       currency: 'CFA',
@@ -1029,6 +1031,8 @@ function createBlankStore() {
     nextOrderId: 1,
     settings: {
       initialized: false,
+      demoMode: false,
+      setupCompleted: false,
       boutique_name: '',
       boutique_subtitle: '',
       currency: 'CFA',
@@ -2385,9 +2389,12 @@ export async function getWorkspaceAuthStatus() {
   }
 }
 
-export async function setupOwnerWorkspace(data = {}) {
-  const store = await getStore()
-  if (store.settings?.initialized && store.workers.length > 0) {
+export async function setupOwnerWorkspace(data = {}, { replaceDemo = false } = {}) {
+  const currentStore = await getStore()
+  if (currentStore.settings?.setupCompleted) {
+    throw new Error('La configuration propriétaire a déjà été effectuée. Connectez-vous avec votre prénom et votre PIN.')
+  }
+  if (currentStore.settings?.initialized && currentStore.workers.length > 0 && !replaceDemo) {
     throw new Error('Cet espace entreprise est déjà configuré. Connectez-vous avec votre prénom et code PIN.')
   }
 
@@ -2408,6 +2415,12 @@ export async function setupOwnerWorkspace(data = {}) {
     throw new Error('Votre code PIN personnel doit contenir exactement 4 chiffres.')
   }
 
+  if (replaceDemo && data.confirmReplaceDemo !== true) {
+    throw new Error('Confirmez le remplacement des données de démonstration avant de continuer.')
+  }
+
+  const store = replaceDemo ? createBlankStore() : currentStore
+  store[STORE_REVISION] = currentStore[STORE_REVISION]
   const slugBase = normalizeFirstNameKey(firstName).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'owner'
   const fullName = `${firstName}${lastName ? ` ${lastName}` : ''}`.trim()
   const domainSlug = normalizeFirstNameKey(boutiqueName).replace(/[^a-z0-9]+/g, '') || 'entreprise'
@@ -2415,6 +2428,8 @@ export async function setupOwnerWorkspace(data = {}) {
   store.settings = {
     ...store.settings,
     initialized: true,
+    demoMode: false,
+    setupCompleted: true,
     boutique_name: boutiqueName,
     boutique_subtitle: boutiqueSubtitle,
     default_owner: firstName,
@@ -2450,12 +2465,18 @@ export async function setupOwnerWorkspace(data = {}) {
   store.workers = [owner]
   store.nextWorkerId = 2
   await saveStore(store)
+  globalThis.__marylinCrmStore = store
   return sanitizeWorkerPublic(owner)
 }
 
 export async function loadDemoWorkspace() {
   const currentStore = await getStore()
+  if (currentStore.settings?.setupCompleted) {
+    throw new Error('L’espace propriétaire est déjà configuré. Les données de démonstration ne peuvent plus le remplacer.')
+  }
   const demoStore = createInitialStore()
+  demoStore.settings.demoMode = true
+  demoStore.settings.setupCompleted = false
   demoStore[STORE_REVISION] = currentStore[STORE_REVISION]
   globalThis.__marylinCrmStore = demoStore
   await saveStore(demoStore)

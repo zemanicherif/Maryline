@@ -1,7 +1,12 @@
 import { useState } from 'react'
 import { ArrowRightIcon, LockIcon, MarylineHeroMark } from './Icons'
 
-export default function OwnerSetupScreen({ onSetup, onLoadDemo, previewOnly = false }) {
+export default function OwnerSetupScreen({
+  onSetup,
+  onLoadDemo,
+  previewOnly = false,
+  replaceDemo = false,
+}) {
   const [boutiqueName, setBoutiqueName] = useState('')
   const [boutiqueSubtitle, setBoutiqueSubtitle] = useState('')
   const [firstName, setFirstName] = useState('')
@@ -10,6 +15,8 @@ export default function OwnerSetupScreen({ onSetup, onLoadDemo, previewOnly = fa
   const [role, setRole] = useState('Propriétaire & Gérant(e)')
   const [pin, setPin] = useState('')
   const [pinConfirm, setPinConfirm] = useState('')
+  const [setupCode, setSetupCode] = useState('')
+  const [confirmReplaceDemo, setConfirmReplaceDemo] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [demoLoading, setDemoLoading] = useState(false)
   const [error, setError] = useState('')
@@ -36,6 +43,14 @@ export default function OwnerSetupScreen({ onSetup, onLoadDemo, previewOnly = fa
       setError('Les deux codes PIN ne correspondent pas.')
       return
     }
+    if (!previewOnly && setupCode.trim().length < 24) {
+      setError('Saisissez le code privé de configuration fourni par la propriétaire.')
+      return
+    }
+    if (replaceDemo && !confirmReplaceDemo) {
+      setError('Confirmez que vous souhaitez effacer les données de démonstration.')
+      return
+    }
 
     setSubmitting(true)
     try {
@@ -47,6 +62,9 @@ export default function OwnerSetupScreen({ onSetup, onLoadDemo, previewOnly = fa
         phone: phone.trim(),
         role: role.trim() || 'Propriétaire & Gérant(e)',
         pin,
+        setupCode: setupCode.trim(),
+        replaceDemo,
+        confirmReplaceDemo,
       })
     } catch (err) {
       setError(err?.message || 'Impossible de créer votre espace propriétaire.')
@@ -87,6 +105,22 @@ export default function OwnerSetupScreen({ onSetup, onLoadDemo, previewOnly = fa
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          {replaceDemo && !previewOnly && (
+            <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/80 p-4">
+              <p className="text-[12.5px] leading-relaxed text-amber-950">
+                La validation créera l’espace Maryline à zéro et remplacera les données de démonstration actuelles : prospects, produits, commandes, messages et autres contenus du CRM.
+              </p>
+              <label className="flex items-start gap-2 text-[12px] font-medium text-amber-950">
+                <input
+                  type="checkbox"
+                  checked={confirmReplaceDemo}
+                  onChange={(event) => setConfirmReplaceDemo(event.target.checked)}
+                  className="mt-0.5 accent-amber-700"
+                />
+                <span>Je confirme l’effacement des données de démonstration et la création de l’espace Maryline.</span>
+              </label>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <label className="block text-[12px] font-semibold text-slate-800">
               Nom de l’entreprise / boutique *
@@ -212,6 +246,29 @@ export default function OwnerSetupScreen({ onSetup, onLoadDemo, previewOnly = fa
             </label>
           </div>
 
+          {!previewOnly && (
+            <label className="block text-[12px] font-semibold text-slate-800">
+              Code privé de première configuration *
+              <input
+                id="setup-owner-access-code"
+                type="password"
+                autoComplete="off"
+                required
+                minLength={24}
+                value={setupCode}
+                onChange={(event) => {
+                  setError('')
+                  setSetupCode(event.target.value)
+                }}
+                placeholder="Code privé fourni par la propriétaire"
+                className="mt-1 w-full h-11 px-4 rounded-xl liquid-glass-input text-[13.5px] text-slate-950 outline-none"
+              />
+              <span className="mt-1 block font-normal text-slate-500">
+                Ce code n’est pas le PIN de connexion. Il autorise uniquement la création initiale de l’espace.
+              </span>
+            </label>
+          )}
+
           {error && (
             <div
               role="alert"
@@ -223,7 +280,7 @@ export default function OwnerSetupScreen({ onSetup, onLoadDemo, previewOnly = fa
 
           <button
             type="submit"
-            disabled={previewOnly || submitting || demoLoading}
+            disabled={previewOnly || submitting || demoLoading || (replaceDemo && !confirmReplaceDemo)}
             data-testid="setup-owner-submit-btn"
             className="w-full h-11 px-5 rounded-xl liquid-glass-btn-primary text-white text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50 accordee-transition"
           >
@@ -232,6 +289,8 @@ export default function OwnerSetupScreen({ onSetup, onLoadDemo, previewOnly = fa
                 ? 'Aperçu uniquement · enregistrement désactivé'
                 : submitting
                 ? 'Création de votre espace…'
+                : replaceDemo
+                ? 'Effacer la démo et créer l’espace Maryline'
                 : 'Créer mon espace propriétaire'}
             </span>
             <ArrowRightIcon className="w-4 h-4" />

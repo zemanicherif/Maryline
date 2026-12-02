@@ -411,7 +411,7 @@ export function TeamSessionProvider({ children }) {
 
   return (
     <TeamSessionContext.Provider value={value}>
-      {router.pathname === '/setup-preview' ? (
+      {router.pathname === '/setup-preview' || router.pathname === '/setup' ? (
         children
       ) : authLoading ? (
         <div className="min-h-screen flex items-center justify-center p-6 text-[13.5px] text-slate-600">

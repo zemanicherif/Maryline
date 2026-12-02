@@ -1,4 +1,8 @@
 import { getWorkspaceAuthStatus, setupOwnerWorkspace } from '../../../lib/database'
+import {
+  isOwnerSetupCodeConfigured,
+  verifyOwnerSetupCode,
+} from '../../../lib/owner-setup-authorization'
 import { setSessionCookie } from '../../../lib/server-auth'
 
 export default async function handler(req, res) {
@@ -8,7 +12,20 @@ export default async function handler(req, res) {
   }
 
   try {
-    const owner = await setupOwnerWorkspace(req.body || {})
+    if (!isOwnerSetupCodeConfigured()) {
+      return res.status(503).json({
+        error: 'Le code privé de première configuration n’est pas encore défini dans Vercel.',
+      })
+    }
+
+    const body = req.body || {}
+    if (!verifyOwnerSetupCode(body.setupCode)) {
+      return res.status(403).json({ error: 'Le code privé de configuration est incorrect.' })
+    }
+
+    const owner = await setupOwnerWorkspace(body, {
+      replaceDemo: body.replaceDemo === true,
+    })
     setSessionCookie(res, owner.id)
     const status = await getWorkspaceAuthStatus()
     return res.status(201).json({
