@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ArrowRightIcon, LockIcon, MarylineHeroMark } from './Icons'
 
-export default function OwnerSetupScreen({ onSetup, onLoadDemo }) {
+export default function OwnerSetupScreen({ onSetup, onLoadDemo, previewOnly = false }) {
   const [boutiqueName, setBoutiqueName] = useState('')
   const [boutiqueSubtitle, setBoutiqueSubtitle] = useState('')
   const [firstName, setFirstName] = useState('')
@@ -16,6 +16,7 @@ export default function OwnerSetupScreen({ onSetup, onLoadDemo }) {
 
   async function handleSubmit(e) {
     e.preventDefault()
+    if (previewOnly) return
     if (submitting || demoLoading) return
     setError('')
 
@@ -72,6 +73,11 @@ export default function OwnerSetupScreen({ onSetup, onLoadDemo }) {
       <div className="w-full max-w-2xl liquid-glass-modal rounded-3xl p-6 sm:p-8 border border-white/85 shadow-2xl">
         <div className="flex flex-col items-center text-center">
           <MarylineHeroMark className="w-11 h-11 mb-3" />
+          {previewOnly && (
+            <div className="mb-3 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-[11px] font-semibold text-amber-800">
+              Aperçu de présentation · aucune information ne sera enregistrée
+            </div>
+          )}
           <h1 className="font-display text-[24px] sm:text-[28px] font-bold tracking-tight text-slate-950 text-balance">
             Configurer votre espace entreprise
           </h1>
@@ -217,16 +223,22 @@ export default function OwnerSetupScreen({ onSetup, onLoadDemo }) {
 
           <button
             type="submit"
-            disabled={submitting || demoLoading}
+            disabled={previewOnly || submitting || demoLoading}
             data-testid="setup-owner-submit-btn"
             className="w-full h-11 px-5 rounded-xl liquid-glass-btn-primary text-white text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50 accordee-transition"
           >
-            <span>{submitting ? 'Création de votre espace…' : 'Créer mon espace propriétaire'}</span>
+            <span>
+              {previewOnly
+                ? 'Aperçu uniquement · enregistrement désactivé'
+                : submitting
+                ? 'Création de votre espace…'
+                : 'Créer mon espace propriétaire'}
+            </span>
             <ArrowRightIcon className="w-4 h-4" />
           </button>
         </form>
 
-        {onLoadDemo && (
+        {onLoadDemo && !previewOnly && (
           <div className="mt-5 pt-4 border-t border-slate-900/[0.06] flex flex-col sm:flex-row items-center justify-between gap-2 text-[12px] text-slate-500">
             <span>Vous souhaitez simplement explorer un exemple rempli avant la livraison ?</span>
             <button
