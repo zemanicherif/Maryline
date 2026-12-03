@@ -3,6 +3,7 @@ import {
   createWhatsAppScheduledMessage,
   getWhatsAppScheduledMessages,
 } from '../../../lib/whatsapp-service'
+import { isWhatsAppDemoMode, whatsAppDemoStore } from '../../../lib/whatsapp-demo'
 import { getWhatsAppMemberFromRequest } from '../../../lib/whatsapp-auth'
 
 export default async function handler(req, res) {
@@ -13,24 +14,40 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const customerId = String(req.query.customerId || '')
       return res.status(200).json({
-        scheduledMessages: await getWhatsAppScheduledMessages(customerId || undefined),
+        scheduledMessages: isWhatsAppDemoMode()
+          ? whatsAppDemoStore.getScheduledMessages(customerId || undefined)
+          : await getWhatsAppScheduledMessages(customerId || undefined),
+        demo: isWhatsAppDemoMode(),
       })
     }
 
     if (req.method === 'POST') {
-      const message = await createWhatsAppScheduledMessage({
-        customerId: String(req.body?.customerId || ''),
-        body: req.body?.body,
-        scheduledFor: req.body?.scheduledFor,
-        memberId: member.id,
-      })
-      return res.status(201).json({ scheduledMessage: message })
+      if (isWhatsAppDemoMode() && req.body?.demoAction === 'run-due') {
+        const messages = whatsAppDemoStore.processDueMessages({ force: true })
+        return res.status(200).json({ processed: messages.length, scheduledMessages: messages, demo: true })
+      }
+      const scheduledMessage = isWhatsAppDemoMode()
+        ? whatsAppDemoStore.createScheduledMessage({
+            customerId: String(req.body?.customerId || ''),
+            body: req.body?.body,
+            scheduledFor: req.body?.scheduledFor,
+            memberId: member.id,
+          })
+        : await createWhatsAppScheduledMessage({
+            customerId: String(req.body?.customerId || ''),
+            body: req.body?.body,
+            scheduledFor: req.body?.scheduledFor,
+            memberId: member.id,
+          })
+      return res.status(201).json({ scheduledMessage, demo: isWhatsAppDemoMode() })
     }
 
     if (req.method === 'DELETE') {
       const id = String(req.body?.id || '')
       if (!id) return res.status(400).json({ error: 'Identifiant de programmation requis.' })
-      const scheduledMessage = await cancelWhatsAppScheduledMessage(id)
+      const scheduledMessage = isWhatsAppDemoMode()
+        ? whatsAppDemoStore.cancelScheduledMessage(id)
+        : await cancelWhatsAppScheduledMessage(id)
       if (!scheduledMessage) return res.status(404).json({ error: 'Message programmé introuvable ou déjà traité.' })
       return res.status(200).json({ scheduledMessage })
     }

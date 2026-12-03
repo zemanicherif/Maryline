@@ -1,4 +1,5 @@
 import { getWhatsAppUsage, sendWhatsAppMessage } from '../../../lib/whatsapp-service'
+import { isWhatsAppDemoMode, whatsAppDemoStore } from '../../../lib/whatsapp-demo'
 import { getWhatsAppMemberFromRequest } from '../../../lib/whatsapp-auth'
 
 export const config = {
@@ -67,13 +68,23 @@ export default async function handler(req, res) {
       }
     }
 
-    const message = await sendWhatsAppMessage({
-      customerId,
-      memberId: member.id,
-      body: String(req.body?.text || ''),
-      audio,
-    })
-    const usage = await getWhatsAppUsage()
+    const result = isWhatsAppDemoMode()
+      ? whatsAppDemoStore.sendMessage({
+          customerId,
+          memberId: member.id,
+          body: String(req.body?.text || ''),
+          audio,
+        })
+      : {
+          message: await sendWhatsAppMessage({
+            customerId,
+            memberId: member.id,
+            body: String(req.body?.text || ''),
+            audio,
+          }),
+          usage: await getWhatsAppUsage(),
+        }
+    const { message, usage } = result
     return res.status(201).json({ message, usage })
   } catch (error) {
     console.error('WhatsApp send message API error:', error)

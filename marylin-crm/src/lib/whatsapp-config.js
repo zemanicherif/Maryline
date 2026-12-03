@@ -1,8 +1,11 @@
+import { isWhatsAppDemoMode } from './whatsapp-demo.js'
+
 function isSet(env, name) {
   return Boolean(String(env[name] || '').trim())
 }
 
 export function getWhatsAppSetupStatus(env = process.env) {
+  const demo = isWhatsAppDemoMode(env)
   const meta = {
     api: isSet(env, 'WHATSAPP_ACCESS_TOKEN') && isSet(env, 'WHATSAPP_PHONE_NUMBER_ID'),
     webhook: isSet(env, 'WHATSAPP_VERIFY_TOKEN') && isSet(env, 'WHATSAPP_APP_SECRET'),
@@ -15,9 +18,10 @@ export function getWhatsAppSetupStatus(env = process.env) {
   }
 
   return {
+    demo,
     meta,
     supabase,
     scheduler: isSet(env, 'WHATSAPP_CRON_SECRET'),
-    ready: meta.api && meta.webhook && supabase.storage && supabase.realtime,
+    ready: demo || (meta.api && meta.webhook && supabase.storage && supabase.realtime),
   }
 }

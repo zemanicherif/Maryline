@@ -1,7 +1,12 @@
 import { constantTimeStringEqual } from '../../../lib/whatsapp-security'
 import { processDueWhatsAppMessages } from '../../../lib/whatsapp-service'
+import { isWhatsAppDemoMode } from '../../../lib/whatsapp-demo'
 
 export default async function handler(req, res) {
+  if (isWhatsAppDemoMode()) {
+    return res.status(404).json({ error: 'Le worker externe est désactivé en mode démo local.' })
+  }
+
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST'])
     return res.status(405).end(`Method ${req.method} Not Allowed`)

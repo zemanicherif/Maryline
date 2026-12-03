@@ -5,6 +5,7 @@ import {
   verifyWhatsAppWebhookSignature,
 } from '../../../lib/whatsapp-security'
 import { persistWhatsAppWebhookEvents } from '../../../lib/whatsapp-service'
+import { isWhatsAppDemoMode } from '../../../lib/whatsapp-demo'
 
 export const config = {
   api: {
@@ -30,6 +31,10 @@ async function readRawBody(req) {
 }
 
 export default async function handler(req, res) {
+  if (isWhatsAppDemoMode()) {
+    return res.status(404).json({ error: 'Le webhook Meta est désactivé en mode démo local.' })
+  }
+
   if (req.method === 'GET') {
     const challenge = getWhatsAppWebhookChallenge(req.query, process.env.WHATSAPP_VERIFY_TOKEN)
     if (!challenge) return res.status(403).send('Vérification WhatsApp refusée.')

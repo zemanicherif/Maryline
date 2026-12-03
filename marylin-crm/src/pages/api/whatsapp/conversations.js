@@ -6,6 +6,7 @@ import {
   getWhatsAppUsage,
 } from '../../../lib/whatsapp-service'
 import { getWhatsAppSetupStatus } from '../../../lib/whatsapp-config'
+import { isWhatsAppDemoMode, whatsAppDemoStore } from '../../../lib/whatsapp-demo'
 import { getWhatsAppMemberFromRequest } from '../../../lib/whatsapp-auth'
 
 export default async function handler(req, res) {
@@ -15,6 +16,21 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       const setup = getWhatsAppSetupStatus()
+      if (isWhatsAppDemoMode()) {
+        const customers = whatsAppDemoStore.getCustomers()
+        const customerId = String(req.query.customerId || '')
+        const selectedCustomer = customerId ? whatsAppDemoStore.getCustomer(customerId) : null
+        if (customerId && !selectedCustomer) return res.status(404).json({ error: 'Client de démonstration introuvable.' })
+        return res.status(200).json({
+          configured: true,
+          demo: true,
+          setup,
+          customers,
+          messages: selectedCustomer ? whatsAppDemoStore.getMessages(customerId) : [],
+          selectedCustomer,
+          usage: whatsAppDemoStore.getUsage(),
+        })
+      }
       if (!setup.ready) {
         return res.status(200).json({
           configured: false,
@@ -49,6 +65,17 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
+      if (isWhatsAppDemoMode()) {
+        if (req.body?.demoAction === 'receive') {
+          const message = whatsAppDemoStore.receiveMessage({
+            customerId: String(req.body.customerId || ''),
+            body: req.body.body,
+          })
+          return res.status(201).json({ message, demo: true })
+        }
+        const customer = whatsAppDemoStore.addCustomer(req.body || {})
+        return res.status(201).json({ customer, demo: true })
+      }
       const customer = await createWhatsAppCustomer(req.body || {})
       return res.status(201).json({ customer })
     }

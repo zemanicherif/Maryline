@@ -2,6 +2,15 @@
 
 Ce guide connecte MARYLINE CRM à l’API officielle WhatsApp Cloud API de Meta. Il faut un compte Meta développeur, un projet Supabase et le domaine Vercel du CRM. Les clés restent dans les variables d’environnement : ne les colle jamais dans une conversation, un ticket ou le code.
 
+## Tester d’abord en démo locale (sans Meta)
+
+1. Dans `marylin-crm/.env.local`, ajoute `WHATSAPP_DEMO_MODE=true`.
+2. Démarre le CRM localement, connecte-toi puis ouvre `/whatsapp`.
+3. La démo fournit deux clients fictifs : une fenêtre de réponse ouverte et une fenêtre fermée. Tu peux simuler un message entrant, envoyer un texte ou enregistrer un vocal, créer/modifier une commande et programmer/annuler un message. Le bouton de test du planificateur simule l’heure d’exécution.
+4. Les envois et réceptions sont stockés uniquement en mémoire dans le serveur de développement. Ils ne contactent ni Meta ni Supabase et sont réinitialisés au redémarrage du serveur. Le quota initial de démonstration est fictif.
+
+Le mode démo est désactivé par défaut et le serveur refuse de l’activer lorsque `NODE_ENV=production`. Ne déploie pas cette option comme un remplacement du numéro de test Meta : la démo ne teste pas le webhook réel, la connexion Supabase, ni l’acceptation des formats audio par Meta.
+
 ## 1. Préparer WhatsApp chez Meta
 
 1. Connecte-toi à [Meta for Developers](https://developers.facebook.com/) et crée une application de type **Business**.

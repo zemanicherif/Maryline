@@ -105,7 +105,9 @@ export default function IntegrationsPage() {
                       className={`text-[11.5px] font-medium px-2 py-0.5 rounded-md border shrink-0 ${
                         item.id === 'whatsapp'
                           ? whatsappSetup?.ready
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                            ? whatsappSetup?.demo
+                              ? 'bg-sky-50 text-sky-800 border-sky-200'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
                             : 'bg-amber-50 text-amber-800 border-amber-200'
                           : item.connected
                           ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
@@ -113,13 +115,15 @@ export default function IntegrationsPage() {
                       }`}
                     >
                       {item.id === 'whatsapp'
-                        ? whatsappSetup?.ready ? 'Configuration prête' : 'À configurer'
+                        ? whatsappSetup?.demo ? 'Démo locale' : whatsappSetup?.ready ? 'Configuration prête' : 'À configurer'
                         : item.connected ? 'Connecté' : 'En pause'}
                     </span>
                   </div>
                   <p className="text-[12.5px] text-slate-600 leading-relaxed">
                     {item.id === 'whatsapp'
-                      ? 'WhatsApp Cloud API officiel de Meta. La présence des variables ne remplace pas un test réel du webhook et du numéro.'
+                      ? whatsappSetup?.demo
+                        ? 'Mode démo local actif : conversations et envois simulés, aucun message transmis à WhatsApp ou Meta.'
+                        : 'WhatsApp Cloud API officiel de Meta. La présence des variables ne remplace pas un test réel du webhook et du numéro.'
                       : item.description}
                   </p>
                   {item.id === 'whatsapp' && whatsappSetup && (
@@ -136,7 +140,7 @@ export default function IntegrationsPage() {
                 <div className="pt-3 border-t border-emerald-950/[0.06] flex flex-wrap items-center justify-between gap-2">
                   <div className="text-[11.5px] text-slate-500 font-mono-num">
                     {item.id === 'whatsapp'
-                      ? 'Webhook : /api/whatsapp'
+                      ? whatsappSetup?.demo ? 'Données fictives, réinitialisées au redémarrage du serveur local' : 'Webhook : /api/whatsapp'
                       : <>{item.events_count} événements <span aria-hidden="true">·</span> {formatRelativeActivity(item.last_sync)}</>}
                   </div>
                   {item.id === 'whatsapp' ? (

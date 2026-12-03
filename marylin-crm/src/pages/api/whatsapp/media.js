@@ -1,5 +1,6 @@
 import { getWhatsAppMemberFromRequest } from '../../../lib/whatsapp-auth'
 import { getWhatsAppMessageMedia } from '../../../lib/whatsapp-service'
+import { isWhatsAppDemoMode, whatsAppDemoStore } from '../../../lib/whatsapp-demo'
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
@@ -15,7 +16,9 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Identifiant de vocal invalide.' })
     }
 
-    const audio = await getWhatsAppMessageMedia(messageId)
+    const audio = isWhatsAppDemoMode()
+      ? whatsAppDemoStore.getMedia(messageId)
+      : await getWhatsAppMessageMedia(messageId)
     if (!audio) return res.status(404).json({ error: 'Ce vocal n’existe pas ou ne vous est pas accessible.' })
     res.setHeader('Content-Type', audio.mimeType)
     res.setHeader('Content-Length', audio.bytes.length)

@@ -29,6 +29,7 @@ export default function WhatsAppPage() {
   const [activeCustomerId, setActiveCustomerId] = useState('')
   const [usage, setUsage] = useState(null)
   const [configured, setConfigured] = useState(null)
+  const [demoMode, setDemoMode] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
@@ -74,6 +75,7 @@ export default function WhatsAppPage() {
     }
     if (requestId !== loadVersionRef.current) return data
     setConfigured(Boolean(data.configured))
+    setDemoMode(Boolean(data.demo))
     setCustomers(data.customers || [])
     setUsage(data.usage || null)
     if (customerId) {
@@ -127,6 +129,10 @@ export default function WhatsAppPage() {
 
   useEffect(() => {
     if (!configured) return undefined
+    if (demoMode) {
+      setRealtimeStatus('Simulation locale')
+      return undefined
+    }
     let unsubscribe
     let cancelled = false
     setRealtimeStatus('Connexion en cours…')
@@ -146,7 +152,7 @@ export default function WhatsAppPage() {
       cancelled = true
       if (unsubscribe) unsubscribe()
     }
-  }, [configured, refreshConversation])
+  }, [configured, demoMode, refreshConversation])
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30000)
@@ -305,6 +311,40 @@ export default function WhatsAppPage() {
     }
   }
 
+  async function simulateIncomingMessage() {
+    if (!selectedCustomer || !demoMode) return
+    try {
+      const response = await fetch('/api/whatsapp/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ demoAction: 'receive', customerId: selectedCustomer.id }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Impossible de simuler le message reçu.')
+      await loadConversation(selectedCustomer.id)
+    } catch (simulationError) {
+      console.error('WhatsApp demo incoming message error:', simulationError)
+      setError(simulationError.message || 'Impossible de simuler le message reçu.')
+    }
+  }
+
+  async function runScheduledDemo() {
+    try {
+      const response = await fetch('/api/whatsapp/scheduled', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ demoAction: 'run-due' }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Impossible de simuler l’exécution.')
+      if (selectedCustomer) await loadConversation(selectedCustomer.id)
+      setError(data.processed ? '' : 'Aucun message programmé à exécuter.')
+    } catch (simulationError) {
+      console.error('WhatsApp demo scheduled worker error:', simulationError)
+      setError(simulationError.message || 'Impossible de simuler l’exécution.')
+    }
+  }
+
   async function sendAudio(blob, duration) {
     setSending(true)
     setError('')
@@ -410,7 +450,9 @@ export default function WhatsAppPage() {
         <div className="px-4 md:px-6 py-3 liquid-glass-bar flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-[18px] font-semibold text-slate-900">WhatsApp Business</h1>
-            <p className="text-[12px] text-slate-500">Conversations réelles, liées à chaque numéro WhatsApp.</p>
+            <p className="text-[12px] text-slate-500">
+              {demoMode ? 'Démonstration locale — données fictives, aucun message réel.' : 'Conversations réelles, liées à chaque numéro WhatsApp.'}
+            </p>
           </div>
           <div className="flex items-center gap-3">
             {configured && (
@@ -432,8 +474,23 @@ export default function WhatsAppPage() {
                 Ajouter un client
               </button>
             )}
+            {demoMode && selectedCustomer && (
+              <button
+                type="button"
+                onClick={simulateIncomingMessage}
+                className="h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-slate-800"
+              >
+                Simuler message reçu
+              </button>
+            )}
           </div>
         </div>
+
+        {demoMode && (
+          <div role="status" className="mx-4 mt-3 rounded-xl border border-sky-300 bg-sky-50 px-4 py-2.5 text-[12px] text-sky-900">
+            Mode démo local : envoyer, recevoir, enregistrer un vocal, créer une commande et programmer un message ne contacte jamais Meta. Les données fictives reviennent à leur état initial au redémarrage du serveur local.
+          </div>
+        )}
 
         {quota?.warning && (
           <div role="status" className="mx-4 mt-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-[12px] text-amber-900">
@@ -663,6 +720,11 @@ export default function WhatsAppPage() {
 
                   <section className="p-4 rounded-2xl liquid-glass-card space-y-3">
                     <h2 className="text-[12px] font-semibold text-slate-900">Programmer un message</h2>
+                    {demoMode && (
+                      <p className="text-[10.5px] text-slate-500">
+                        Le test ci-dessous simule l’arrivée de l’heure prévue, sans contacter WhatsApp.
+                      </p>
+                    )}
                     <form onSubmit={createScheduledMessage} className="space-y-2">
                       <textarea
                         required
@@ -687,6 +749,15 @@ export default function WhatsAppPage() {
                         Programmer
                       </button>
                     </form>
+                    {demoMode && (
+                      <button
+                        type="button"
+                        onClick={runScheduledDemo}
+                        className="h-8 px-3 rounded-lg liquid-glass-pill text-[11px] text-slate-800"
+                      >
+                        Tester l’exécution maintenant
+                      </button>
+                    )}
                     <div className="space-y-2 max-h-40 overflow-y-auto">
                       {scheduledMessages.map((message) => (
                         <div key={message.id} className="border-t border-slate-900/[0.06] pt-2 text-[10.5px]">
