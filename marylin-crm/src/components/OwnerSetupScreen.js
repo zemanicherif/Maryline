@@ -15,7 +15,6 @@ export default function OwnerSetupScreen({
   const [role, setRole] = useState('Propriétaire & Gérant(e)')
   const [pin, setPin] = useState('')
   const [pinConfirm, setPinConfirm] = useState('')
-  const [setupCode, setSetupCode] = useState('')
   const [confirmReplaceDemo, setConfirmReplaceDemo] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [demoLoading, setDemoLoading] = useState(false)
@@ -43,10 +42,6 @@ export default function OwnerSetupScreen({
       setError('Les deux codes PIN ne correspondent pas.')
       return
     }
-    if (!previewOnly && setupCode.trim().length < 24) {
-      setError('Saisissez le code privé de configuration fourni par la propriétaire.')
-      return
-    }
     if (replaceDemo && !confirmReplaceDemo) {
       setError('Confirmez que vous souhaitez effacer les données de démonstration.')
       return
@@ -62,7 +57,6 @@ export default function OwnerSetupScreen({
         phone: phone.trim(),
         role: role.trim() || 'Propriétaire & Gérant(e)',
         pin,
-        setupCode: setupCode.trim(),
         replaceDemo,
         confirmReplaceDemo,
       })
@@ -245,29 +239,6 @@ export default function OwnerSetupScreen({
               />
             </label>
           </div>
-
-          {!previewOnly && (
-            <label className="block text-[12px] font-semibold text-slate-800">
-              Code privé de première configuration *
-              <input
-                id="setup-owner-access-code"
-                type="password"
-                autoComplete="off"
-                required
-                minLength={24}
-                value={setupCode}
-                onChange={(event) => {
-                  setError('')
-                  setSetupCode(event.target.value)
-                }}
-                placeholder="Code privé fourni par la propriétaire"
-                className="mt-1 w-full h-11 px-4 rounded-xl liquid-glass-input text-[13.5px] text-slate-950 outline-none"
-              />
-              <span className="mt-1 block font-normal text-slate-500">
-                Ce code n’est pas le PIN de connexion. Il autorise uniquement la création initiale de l’espace.
-              </span>
-            </label>
-          )}
 
           {error && (
             <div
