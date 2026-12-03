@@ -64,3 +64,27 @@ test('demo orders and scheduled messages can be created, updated, cancelled, and
   })
   assert.equal(store.cancelScheduledMessage(cancellable.id).status, 'cancelled')
 })
+
+test('demo team reminders support a future date, appear in tasks, and can be completed', () => {
+  const now = Date.now()
+  const store = createWhatsAppDemoStore(() => now)
+  const customer = store.getCustomers().find((item) => item.name.includes('Awa'))
+  const reminder = store.createTeamReminder({
+    customerId: customer.id,
+    title: 'Rappeler pour confirmer la taille',
+    remindAt: new Date(now + 60 * 60 * 1000).toISOString(),
+    memberId: 'demo-user',
+  })
+
+  assert.equal(store.getTeamReminders()[0].customer_name, customer.name)
+  assert.equal(store.updateTeamReminderStatus(reminder.id, 'done').status, 'done')
+  assert.equal(store.updateTeamReminderStatus(reminder.id, 'cancelled'), null)
+  assert.throws(
+    () => store.createTeamReminder({
+      customerId: customer.id,
+      title: 'Date passée',
+      remindAt: new Date(now - 1000).toISOString(),
+    }),
+    /date et une heure futures/
+  )
+})

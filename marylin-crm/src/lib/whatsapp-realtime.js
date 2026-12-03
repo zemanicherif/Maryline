@@ -5,6 +5,7 @@ const REALTIME_TABLES = [
   'whatsapp_messages',
   'whatsapp_orders',
   'whatsapp_scheduled_messages',
+  'whatsapp_team_reminders',
   'whatsapp_monthly_usage',
 ]
 

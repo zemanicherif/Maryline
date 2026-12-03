@@ -111,6 +111,7 @@ function createInitialState(now) {
     messages,
     orders: [],
     scheduledMessages: [],
+    teamReminders: [],
     media,
     monthlyCount: 798,
   }
@@ -273,6 +274,46 @@ export function createWhatsAppDemoStore(now = () => Date.now()) {
     return message
   }
 
+  function createTeamReminder({ customerId, title, remindAt, memberId }) {
+    const customer = requireCustomer(customerId)
+    const cleanTitle = String(title || '').trim()
+    const remindTime = new Date(remindAt).getTime()
+    if (!cleanTitle || cleanTitle.length > 200) {
+      throw new Error('Le rappel doit avoir un titre de 1 à 200 caractères.')
+    }
+    if (!Number.isFinite(remindTime) || remindTime <= now()) {
+      throw new Error('Choisis une date et une heure futures pour ce rappel.')
+    }
+    const timestamp = new Date(now()).toISOString()
+    const reminder = {
+      id: randomUUID(),
+      customer_id: customerId,
+      customer_name: customer.name,
+      customer_phone: customer.phone_number,
+      title: cleanTitle,
+      remind_at: new Date(remindTime).toISOString(),
+      status: 'pending',
+      created_by: memberId || 'demo-member',
+      completed_at: null,
+      created_at: timestamp,
+      updated_at: timestamp,
+    }
+    state.teamReminders.push(reminder)
+    return reminder
+  }
+
+  function updateTeamReminderStatus(id, status) {
+    if (!['done', 'cancelled'].includes(status)) {
+      throw new Error('Le statut du rappel doit être terminé ou annulé.')
+    }
+    const reminder = state.teamReminders.find((item) => item.id === id && item.status === 'pending')
+    if (!reminder) return null
+    reminder.status = status
+    reminder.completed_at = status === 'done' ? new Date(now()).toISOString() : null
+    reminder.updated_at = new Date(now()).toISOString()
+    return reminder
+  }
+
   function processDueMessages({ force = false } = {}) {
     const due = state.scheduledMessages.filter((message) =>
       message.status === 'pending'
@@ -298,6 +339,7 @@ export function createWhatsAppDemoStore(now = () => Date.now()) {
     cancelScheduledMessage,
     createOrder,
     createScheduledMessage,
+    createTeamReminder,
     getCustomer,
     getCustomers: () => state.customers.slice().sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
     getMedia: (messageId) => state.media.get(messageId) || null,
@@ -308,11 +350,15 @@ export function createWhatsAppDemoStore(now = () => Date.now()) {
     getScheduledMessages: (customerId) => state.scheduledMessages
       .filter((message) => !customerId || message.customer_id === customerId)
       .sort((a, b) => a.scheduled_for.localeCompare(b.scheduled_for)),
+    getTeamReminders: (customerId) => state.teamReminders
+      .filter((reminder) => !customerId || reminder.customer_id === customerId)
+      .sort((a, b) => a.remind_at.localeCompare(b.remind_at)),
     getUsage,
     processDueMessages,
     receiveMessage,
     sendMessage,
     updateOrderStatus,
+    updateTeamReminderStatus,
   }
 }
 

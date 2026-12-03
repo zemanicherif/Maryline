@@ -445,6 +445,74 @@ export async function cancelWhatsAppScheduledMessage(id) {
   return rows[0] || null
 }
 
+export async function getWhatsAppTeamReminders(customerId) {
+  const params = {
+    select: '*',
+    order: 'remind_at.asc',
+    limit: '500',
+  }
+  if (customerId) params.customer_id = `eq.${customerId}`
+  const [reminders, customers] = await Promise.all([
+    supabaseTableRequest('whatsapp_team_reminders', 'GET', params),
+    getWhatsAppCustomers(),
+  ])
+  const customerById = new Map(customers.map((customer) => [customer.id, customer]))
+  return reminders.map((reminder) => ({
+    ...reminder,
+    customer_name: customerById.get(reminder.customer_id)?.name || 'Client WhatsApp',
+    customer_phone: customerById.get(reminder.customer_id)?.phone_number || '',
+  }))
+}
+
+export async function createWhatsAppTeamReminder({ customerId, title, remindAt, memberId }) {
+  const customer = await getWhatsAppCustomer(customerId)
+  if (!customer) throw new Error('Le client WhatsApp sélectionné est introuvable.')
+
+  const cleanTitle = String(title || '').trim()
+  const remindTime = new Date(remindAt).getTime()
+  if (!cleanTitle || cleanTitle.length > 200) {
+    throw new Error('Le rappel doit avoir un titre de 1 à 200 caractères.')
+  }
+  if (!Number.isFinite(remindTime) || remindTime <= Date.now()) {
+    throw new Error('Choisis une date et une heure futures pour ce rappel.')
+  }
+
+  const rows = await supabaseTableRequest(
+    'whatsapp_team_reminders',
+    'POST',
+    {},
+    {
+      customer_id: customerId,
+      title: cleanTitle,
+      remind_at: new Date(remindTime).toISOString(),
+      status: 'pending',
+      created_by: String(memberId || '').slice(0, 120),
+    },
+    'return=representation'
+  )
+  if (!rows[0]) throw new Error('Supabase n’a pas retourné le rappel créé.')
+  return { ...rows[0], customer_name: customer.name, customer_phone: customer.phone_number || '' }
+}
+
+export async function updateWhatsAppTeamReminderStatus(id, status) {
+  if (!['done', 'cancelled'].includes(status)) {
+    throw new Error('Le statut du rappel doit être terminé ou annulé.')
+  }
+  const now = new Date().toISOString()
+  const rows = await supabaseTableRequest(
+    'whatsapp_team_reminders',
+    'PATCH',
+    { id: `eq.${id}`, status: 'eq.pending', select: '*' },
+    {
+      status,
+      completed_at: status === 'done' ? now : null,
+      updated_at: now,
+    },
+    'return=representation'
+  )
+  return rows[0] || null
+}
+
 async function callWhatsAppRpc(name, body) {
   const config = getSupabaseConfig()
   const response = await fetch(`${config.url}/rest/v1/rpc/${name}`, {

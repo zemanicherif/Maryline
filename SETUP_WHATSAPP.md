@@ -48,8 +48,9 @@ Dans **Supabase → SQL Editor**, exécute d’abord `supabase/schema.sql` si le
 2. `supabase/migrations/202612030002_whatsapp_realtime_opt_in.sql`
 3. `supabase/migrations/202612030003_whatsapp_played_status.sql`
 4. `supabase/migrations/202612030004_reclaim_stale_whatsapp_jobs.sql`
+5. `supabase/migrations/202612030005_whatsapp_team_reminders.sql`
 
-Elles créent les tables clients, messages, commandes, programmations et compteur mensuel ; activent RLS et Realtime ; et créent le bucket privé des vocaux. Les accès de lecture Realtime sont réservés aux jetons de membres du CRM. Les clés serveur ne doivent jamais être copiées dans le navigateur.
+Elles créent les tables clients, messages, commandes, programmations, compteur mensuel et rappels internes ; activent RLS et Realtime ; et créent le bucket privé des vocaux. Les rappels internes apparaissent dans **Relances & tâches** à l’heure prévue et ne contactent pas le client. Les accès de lecture Realtime sont réservés aux jetons de membres du CRM. Les clés serveur ne doivent jamais être copiées dans le navigateur.
 
 ## 4. Vérifier la connexion
 

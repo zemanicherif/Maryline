@@ -14,8 +14,12 @@ import {
 
 export default function TasksPage() {
   const [leads, setLeads] = useState([])
+  const [whatsappReminders, setWhatsappReminders] = useState([])
+  const [whatsappRemindersAvailable, setWhatsappRemindersAvailable] = useState(false)
+  const [remindersError, setRemindersError] = useState('')
   const [stats, setStats] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [now, setNow] = useState(Date.now())
   const [tab, setTab] = useState('all')
   const [scope, setScope] = useState('everyone')
   const [selectedLead, setSelectedLead] = useState(null)
@@ -26,9 +30,26 @@ export default function TasksPage() {
 
   async function loadData() {
     try {
-      const [leadsRes, statsRes] = await Promise.all([fetch('/api/leads'), fetch('/api/stats')])
+      const [leadsRes, statsRes, remindersRes] = await Promise.all([
+        fetch('/api/leads'),
+        fetch('/api/stats'),
+        fetch('/api/whatsapp/reminders'),
+      ])
       if (leadsRes.ok) setLeads((await leadsRes.json()).leads || [])
       if (statsRes.ok) setStats(await statsRes.json())
+      if (remindersRes.ok) {
+        const remindersData = await remindersRes.json()
+        setWhatsappReminders(remindersData.reminders || [])
+        setWhatsappRemindersAvailable(Boolean(remindersData.available))
+        setRemindersError('')
+      } else if (remindersRes.status !== 401) {
+        setWhatsappRemindersAvailable(false)
+        setRemindersError('Les rappels WhatsApp ne sont pas disponibles. Vérifie la configuration WhatsApp.')
+      } else {
+        setWhatsappReminders([])
+        setWhatsappRemindersAvailable(false)
+        setRemindersError('')
+      }
     } finally {
       setLoading(false)
     }
@@ -36,6 +57,11 @@ export default function TasksPage() {
 
   useEffect(() => {
     loadData()
+  }, [])
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30000)
+    return () => window.clearInterval(timer)
   }, [])
 
   const scopedLeads = useMemo(() => {
@@ -59,6 +85,22 @@ export default function TasksPage() {
       window.setTimeout(() => setNotice(''), 3000)
     }
   }
+
+  async function completeWhatsAppReminder(reminder) {
+    const response = await fetch('/api/whatsapp/reminders', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: reminder.id, status: 'done' }),
+    })
+    const data = await response.json()
+    if (!response.ok) {
+      setRemindersError(data.error || 'Impossible de terminer ce rappel.')
+      return
+    }
+    await loadData()
+  }
+
+  const pendingWhatsAppReminders = whatsappReminders.filter((reminder) => reminder.status === 'pending')
 
   const sections = [
     { key: 'overdue', title: 'En retard', items: grouped.overdue, tone: 'text-red-600', pill: 'Urgent' },
@@ -133,6 +175,47 @@ export default function TasksPage() {
       </div>
 
       <div className="p-4 md:p-6 space-y-6">
+        {whatsappRemindersAvailable && (pendingWhatsAppReminders.length > 0 || remindersError) && (
+          <section className="p-4 md:p-5 rounded-2xl liquid-glass-card space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-[14px] font-semibold text-slate-900">Rappels WhatsApp pour l’équipe</h2>
+                <p className="text-[11.5px] text-slate-500 mt-1">
+                  Ce sont des rappels internes du CRM, pas des messages envoyés aux clients.
+                </p>
+              </div>
+              <span className="text-[11px] px-2 py-1 rounded-lg bg-white/70 text-slate-600">
+                {pendingWhatsAppReminders.length} à faire
+              </span>
+            </div>
+            {remindersError && (
+              <p role="status" className="text-[12px] text-amber-800">{remindersError}</p>
+            )}
+            {pendingWhatsAppReminders.map((reminder) => {
+              const isDue = new Date(reminder.remind_at).getTime() <= now
+              return (
+                <article key={reminder.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-900/[0.06] pt-3">
+                  <div className="min-w-0">
+                    <div className={`text-[12.5px] font-medium ${isDue ? 'text-amber-800' : 'text-slate-800'}`}>
+                      {reminder.title}
+                    </div>
+                    <div className="text-[11.5px] text-slate-500 mt-0.5">
+                      {reminder.customer_name} · {new Date(reminder.remind_at).toLocaleString('fr-FR')}
+                      {isDue ? ' · À faire maintenant' : ' · À venir'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => completeWhatsAppReminder(reminder)}
+                    className="h-8 px-3 rounded-lg bg-emerald-700 text-white text-[11.5px] font-medium"
+                  >
+                    Marquer terminé
+                  </button>
+                </article>
+              )
+            })}
+          </section>
+        )}
         {loading ? (
           <div className="py-12 text-center text-[13px] text-slate-500">Chargement des relances…</div>
         ) : sections.length === 0 ? (

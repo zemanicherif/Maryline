@@ -20,11 +20,17 @@ function formatWindowRemaining(milliseconds) {
   return hours ? `${hours} h ${String(minutes).padStart(2, '0')} min` : `${minutes} min`
 }
 
+function formatLocalDateTimeInput(milliseconds) {
+  const date = new Date(milliseconds - new Date(milliseconds).getTimezoneOffset() * 60000)
+  return date.toISOString().slice(0, 16)
+}
+
 export default function WhatsAppPage() {
   const [customers, setCustomers] = useState([])
   const [messages, setMessages] = useState([])
   const [orders, setOrders] = useState([])
   const [scheduledMessages, setScheduledMessages] = useState([])
+  const [teamReminders, setTeamReminders] = useState([])
   const [selectedCustomer, setSelectedCustomer] = useState(null)
   const [activeCustomerId, setActiveCustomerId] = useState('')
   const [usage, setUsage] = useState(null)
@@ -48,6 +54,7 @@ export default function WhatsAppPage() {
   const loadVersionRef = useRef(0)
   const [orderForm, setOrderForm] = useState({ item: '', amount: '' })
   const [scheduleForm, setScheduleForm] = useState({ body: '', scheduledFor: '' })
+  const [reminderForm, setReminderForm] = useState({ title: '', remindAt: '' })
 
   const loadConversation = useCallback(async (customerId) => {
     const requestId = ++loadVersionRef.current
@@ -59,19 +66,24 @@ export default function WhatsAppPage() {
     if (!response.ok) throw new Error(data.error || 'Impossible de charger la conversation WhatsApp.')
     let relatedOrders = []
     let relatedScheduledMessages = []
+    let relatedTeamReminders = []
     if (customerId) {
-      const [ordersResponse, scheduledResponse] = await Promise.all([
+      const [ordersResponse, scheduledResponse, remindersResponse] = await Promise.all([
         fetch(`/api/whatsapp/orders?customerId=${encodeURIComponent(customerId)}`),
         fetch(`/api/whatsapp/scheduled?customerId=${encodeURIComponent(customerId)}`),
+        fetch(`/api/whatsapp/reminders?customerId=${encodeURIComponent(customerId)}`),
       ])
-      const [ordersData, scheduledData] = await Promise.all([
+      const [ordersData, scheduledData, remindersData] = await Promise.all([
         ordersResponse.json(),
         scheduledResponse.json(),
+        remindersResponse.json(),
       ])
       if (!ordersResponse.ok) throw new Error(ordersData.error || 'Impossible de charger les commandes WhatsApp.')
       if (!scheduledResponse.ok) throw new Error(scheduledData.error || 'Impossible de charger les programmations WhatsApp.')
+      if (!remindersResponse.ok) throw new Error(remindersData.error || 'Impossible de charger les rappels de l’équipe.')
       relatedOrders = ordersData.orders || []
       relatedScheduledMessages = scheduledData.scheduledMessages || []
+      relatedTeamReminders = remindersData.reminders || []
     }
     if (requestId !== loadVersionRef.current) return data
     setConfigured(Boolean(data.configured))
@@ -83,11 +95,13 @@ export default function WhatsAppPage() {
       setMessages(data.messages || [])
       setOrders(relatedOrders)
       setScheduledMessages(relatedScheduledMessages)
+      setTeamReminders(relatedTeamReminders)
     } else {
       setSelectedCustomer(null)
       setMessages([])
       setOrders([])
       setScheduledMessages([])
+      setTeamReminders([])
     }
     return data
   }, [])
@@ -170,6 +184,9 @@ export default function WhatsAppPage() {
 
   const serviceWindow = getWhatsAppCustomerServiceWindow(selectedCustomer?.last_inbound_at, now)
   const quota = usage ? getWhatsAppQuotaState(usage.sent) : null
+  const dueTeamReminders = teamReminders.filter((reminder) =>
+    reminder.status === 'pending' && new Date(reminder.remind_at).getTime() <= now
+  )
 
   async function selectCustomer(customer) {
     setActiveCustomerId(customer.id)
@@ -308,6 +325,45 @@ export default function WhatsAppPage() {
     } catch (scheduleError) {
       console.error('WhatsApp scheduled message cancellation error:', scheduleError)
       setError(scheduleError.message || 'Impossible d’annuler ce message.')
+    }
+  }
+
+  async function createTeamReminder(event) {
+    event.preventDefault()
+    if (!selectedCustomer) return
+    try {
+      const response = await fetch('/api/whatsapp/reminders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerId: selectedCustomer.id,
+          title: reminderForm.title,
+          remindAt: new Date(reminderForm.remindAt).toISOString(),
+        }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Impossible de créer ce rappel.')
+      setReminderForm({ title: '', remindAt: '' })
+      await loadConversation(selectedCustomer.id)
+    } catch (reminderError) {
+      console.error('WhatsApp team reminder error:', reminderError)
+      setError(reminderError.message || 'Impossible de créer ce rappel.')
+    }
+  }
+
+  async function updateTeamReminder(id, status) {
+    try {
+      const response = await fetch('/api/whatsapp/reminders', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, status }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Impossible de modifier ce rappel.')
+      await loadConversation(selectedCustomer.id)
+    } catch (reminderError) {
+      console.error('WhatsApp team reminder update error:', reminderError)
+      setError(reminderError.message || 'Impossible de modifier ce rappel.')
     }
   }
 
@@ -502,6 +558,11 @@ export default function WhatsAppPage() {
             La limite de 1 000 messages gratuits est atteinte. Aucun nouvel envoi ne sera autorisé ce mois-ci.
           </div>
         )}
+        {dueTeamReminders.length > 0 && (
+          <div role="alert" className="mx-4 mt-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-[12px] text-amber-900">
+            Rappel d’équipe à faire : {dueTeamReminders.map((reminder) => reminder.title).join(' · ')}
+          </div>
+        )}
         {error && (
           <div role="alert" className="mx-4 mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-[12px] text-red-800">
             {error}
@@ -668,6 +729,67 @@ export default function WhatsAppPage() {
               {selectedCustomer && (
                 <>
                   <section className="p-4 rounded-2xl liquid-glass-card space-y-3">
+                    <div>
+                      <h2 className="text-[12px] font-semibold text-slate-900">Rappel pour l’équipe</h2>
+                      <p className="mt-1 text-[10.5px] text-slate-500">
+                        Rappel interne dans le CRM : aucun message ne sera envoyé au client.
+                      </p>
+                    </div>
+                    <form onSubmit={createTeamReminder} className="space-y-2">
+                      <input
+                        required
+                        maxLength={200}
+                        value={reminderForm.title}
+                        onChange={(event) => setReminderForm((current) => ({ ...current, title: event.target.value }))}
+                        placeholder="Ex. Appeler pour confirmer la taille"
+                        aria-label="Objet du rappel d’équipe"
+                        className="w-full h-8 px-2 rounded-lg liquid-glass-input text-[11px]"
+                      />
+                      <input
+                        required
+                        type="datetime-local"
+                        min={formatLocalDateTimeInput(now)}
+                        value={reminderForm.remindAt}
+                        onChange={(event) => setReminderForm((current) => ({ ...current, remindAt: event.target.value }))}
+                        aria-label="Date et heure du rappel d’équipe"
+                        className="w-full h-8 px-2 rounded-lg liquid-glass-input text-[10.5px]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!reminderForm.title.trim() || !reminderForm.remindAt}
+                        className="h-8 px-3 rounded-lg bg-slate-800 text-white text-[11px] disabled:opacity-40"
+                      >
+                        Créer le rappel interne
+                      </button>
+                    </form>
+                    <div className="space-y-2 max-h-40 overflow-y-auto">
+                      {teamReminders.length === 0 ? (
+                        <p className="text-[10.5px] text-slate-500">Aucun rappel d’équipe prévu pour ce client.</p>
+                      ) : teamReminders.map((reminder) => {
+                        const due = reminder.status === 'pending' && new Date(reminder.remind_at).getTime() <= now
+                        return (
+                          <div key={reminder.id} className="border-t border-slate-900/[0.06] pt-2 text-[10.5px]">
+                            <div className={due ? 'font-medium text-amber-800' : 'text-slate-600'}>
+                              {new Date(reminder.remind_at).toLocaleString('fr-FR')} · {due ? 'À faire maintenant' : reminder.status === 'pending' ? 'À venir' : reminder.status === 'done' ? 'Terminé' : 'Annulé'}
+                            </div>
+                            <div className="text-slate-800 break-words">{reminder.title}</div>
+                            {reminder.status === 'pending' && (
+                              <div className="mt-1 flex gap-3">
+                                <button type="button" onClick={() => updateTeamReminder(reminder.id, 'done')} className="text-emerald-700">
+                                  Terminé
+                                </button>
+                                <button type="button" onClick={() => updateTeamReminder(reminder.id, 'cancelled')} className="text-red-700">
+                                  Annuler
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </section>
+
+                  <section className="p-4 rounded-2xl liquid-glass-card space-y-3">
                     <h2 className="text-[12px] font-semibold text-slate-900">Commandes de ce client</h2>
                     <form onSubmit={createOrder} className="space-y-2">
                       <input
@@ -720,6 +842,9 @@ export default function WhatsAppPage() {
 
                   <section className="p-4 rounded-2xl liquid-glass-card space-y-3">
                     <h2 className="text-[12px] font-semibold text-slate-900">Programmer un message</h2>
+                    <p className="text-[10.5px] text-slate-500">
+                      Le CRM tentera de l’envoyer à l’heure choisie, seulement si les 24 h du client sont toujours ouvertes. Le planificateur Supabase doit aussi être activé.
+                    </p>
                     {demoMode && (
                       <p className="text-[10.5px] text-slate-500">
                         Le test ci-dessous simule l’arrivée de l’heure prévue, sans contacter WhatsApp.
@@ -737,6 +862,8 @@ export default function WhatsAppPage() {
                       <input
                         required
                         type="datetime-local"
+                        min={formatLocalDateTimeInput(now)}
+                        max={serviceWindow.closesAt ? formatLocalDateTimeInput(new Date(serviceWindow.closesAt).getTime() - 60000) : undefined}
                         value={scheduleForm.scheduledFor}
                         onChange={(event) => setScheduleForm((current) => ({ ...current, scheduledFor: event.target.value }))}
                         className="w-full h-8 px-2 rounded-lg liquid-glass-input text-[10.5px]"
