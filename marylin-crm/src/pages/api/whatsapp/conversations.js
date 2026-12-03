@@ -5,6 +5,7 @@ import {
   getWhatsAppMessages,
   getWhatsAppUsage,
 } from '../../../lib/whatsapp-service'
+import { getWhatsAppSetupStatus } from '../../../lib/whatsapp-config'
 import { getWhatsAppMemberFromRequest } from '../../../lib/whatsapp-auth'
 
 export default async function handler(req, res) {
@@ -13,9 +14,11 @@ export default async function handler(req, res) {
     if (!member) return res.status(401).json({ error: 'Connexion requise.' })
 
     if (req.method === 'GET') {
-      if (!process.env.WHATSAPP_ACCESS_TOKEN?.trim() || !process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()) {
+      const setup = getWhatsAppSetupStatus()
+      if (!setup.ready) {
         return res.status(200).json({
           configured: false,
+          setup,
           customers: [],
           messages: [],
           selectedCustomer: null,
@@ -28,6 +31,7 @@ export default async function handler(req, res) {
       if (!customerId) {
         return res.status(200).json({
           configured: true,
+          setup,
           customers,
           messages: [],
           selectedCustomer: null,
@@ -41,7 +45,7 @@ export default async function handler(req, res) {
         getWhatsAppMessages(customerId),
         getWhatsAppUsage(),
       ])
-      return res.status(200).json({ configured: true, customers, messages, selectedCustomer, usage })
+      return res.status(200).json({ configured: true, setup, customers, messages, selectedCustomer, usage })
     }
 
     if (req.method === 'POST') {

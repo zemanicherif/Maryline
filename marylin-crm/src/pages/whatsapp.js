@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import CrmShell from '../components/CrmShell'
 import WhatsAppAudioPlayer from '../components/WhatsAppAudioPlayer'
 import { getInitials, getAvatarGradient } from '../lib/crm-metrics'
@@ -23,6 +23,8 @@ function formatWindowRemaining(milliseconds) {
 export default function WhatsAppPage() {
   const [customers, setCustomers] = useState([])
   const [messages, setMessages] = useState([])
+  const [orders, setOrders] = useState([])
+  const [scheduledMessages, setScheduledMessages] = useState([])
   const [selectedCustomer, setSelectedCustomer] = useState(null)
   const [activeCustomerId, setActiveCustomerId] = useState('')
   const [usage, setUsage] = useState(null)
@@ -32,23 +34,58 @@ export default function WhatsAppPage() {
   const [search, setSearch] = useState('')
   const [realtimeStatus, setRealtimeStatus] = useState('Connexion en cours…')
   const [now, setNow] = useState(Date.now())
+  const [composerText, setComposerText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [creatingCustomer, setCreatingCustomer] = useState(false)
+  const [customerForm, setCustomerForm] = useState({ name: '', phoneNumber: '', optedIn: false })
+  const [recording, setRecording] = useState(false)
+  const recorderRef = useRef(null)
+  const streamRef = useRef(null)
+  const recordingChunksRef = useRef([])
+  const recordingStartRef = useRef(0)
+  const recordingTooLargeRef = useRef(false)
+  const loadVersionRef = useRef(0)
+  const [orderForm, setOrderForm] = useState({ item: '', amount: '' })
+  const [scheduleForm, setScheduleForm] = useState({ body: '', scheduledFor: '' })
 
   const loadConversation = useCallback(async (customerId) => {
+    const requestId = ++loadVersionRef.current
     const url = customerId
       ? `/api/whatsapp/conversations?customerId=${encodeURIComponent(customerId)}`
       : '/api/whatsapp/conversations'
     const response = await fetch(url)
     const data = await response.json()
     if (!response.ok) throw new Error(data.error || 'Impossible de charger la conversation WhatsApp.')
+    let relatedOrders = []
+    let relatedScheduledMessages = []
+    if (customerId) {
+      const [ordersResponse, scheduledResponse] = await Promise.all([
+        fetch(`/api/whatsapp/orders?customerId=${encodeURIComponent(customerId)}`),
+        fetch(`/api/whatsapp/scheduled?customerId=${encodeURIComponent(customerId)}`),
+      ])
+      const [ordersData, scheduledData] = await Promise.all([
+        ordersResponse.json(),
+        scheduledResponse.json(),
+      ])
+      if (!ordersResponse.ok) throw new Error(ordersData.error || 'Impossible de charger les commandes WhatsApp.')
+      if (!scheduledResponse.ok) throw new Error(scheduledData.error || 'Impossible de charger les programmations WhatsApp.')
+      relatedOrders = ordersData.orders || []
+      relatedScheduledMessages = scheduledData.scheduledMessages || []
+    }
+    if (requestId !== loadVersionRef.current) return data
     setConfigured(Boolean(data.configured))
     setCustomers(data.customers || [])
     setUsage(data.usage || null)
     if (customerId) {
       setSelectedCustomer(data.selectedCustomer || null)
       setMessages(data.messages || [])
+      setOrders(relatedOrders)
+      setScheduledMessages(relatedScheduledMessages)
     } else {
       setSelectedCustomer(null)
       setMessages([])
+      setOrders([])
+      setScheduledMessages([])
     }
     return data
   }, [])
@@ -141,6 +178,232 @@ export default function WhatsAppPage() {
     }
   }
 
+  async function sendMessage(event) {
+    event.preventDefault()
+    if (!selectedCustomer || !composerText.trim() || sending || !serviceWindow.open || quota?.blocked) return
+    setSending(true)
+    setError('')
+    try {
+      const response = await fetch('/api/whatsapp/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customerId: selectedCustomer.id, text: composerText }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Impossible d’envoyer ce message.')
+      setComposerText('')
+      setUsage(data.usage || usage)
+      await loadConversation(selectedCustomer.id)
+    } catch (sendError) {
+      console.error('WhatsApp send error:', sendError)
+      setError(sendError.message || 'Impossible d’envoyer ce message.')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  async function addCustomer(event) {
+    event.preventDefault()
+    setCreatingCustomer(true)
+    setError('')
+    try {
+      const response = await fetch('/api/whatsapp/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(customerForm),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Impossible d’ajouter ce client.')
+      setCustomerForm({ name: '', phoneNumber: '', optedIn: false })
+      setConfigured(true)
+      await loadConversation(data.customer.id)
+      setActiveCustomerId(data.customer.id)
+    } catch (createError) {
+      console.error('WhatsApp customer creation error:', createError)
+      setError(createError.message || 'Impossible d’ajouter ce client.')
+    } finally {
+      setCreatingCustomer(false)
+    }
+  }
+
+  async function createOrder(event) {
+    event.preventDefault()
+    if (!selectedCustomer) return
+    try {
+      const response = await fetch('/api/whatsapp/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerId: selectedCustomer.id,
+          totalAmount: Number(orderForm.amount),
+          notes: orderForm.item,
+          items: orderForm.item ? [{ name: orderForm.item, quantity: 1 }] : [],
+        }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Impossible de créer la commande.')
+      setOrderForm({ item: '', amount: '' })
+      await loadConversation(selectedCustomer.id)
+    } catch (orderError) {
+      console.error('WhatsApp order creation error:', orderError)
+      setError(orderError.message || 'Impossible de créer la commande.')
+    }
+  }
+
+  async function changeOrderStatus(orderId, status) {
+    try {
+      const response = await fetch('/api/whatsapp/orders', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: orderId, status }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Impossible de modifier la commande.')
+      await loadConversation(selectedCustomer.id)
+    } catch (orderError) {
+      console.error('WhatsApp order update error:', orderError)
+      setError(orderError.message || 'Impossible de modifier la commande.')
+    }
+  }
+
+  async function createScheduledMessage(event) {
+    event.preventDefault()
+    if (!selectedCustomer) return
+    try {
+      const response = await fetch('/api/whatsapp/scheduled', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerId: selectedCustomer.id,
+          body: scheduleForm.body,
+          scheduledFor: new Date(scheduleForm.scheduledFor).toISOString(),
+        }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Impossible de programmer ce message.')
+      setScheduleForm({ body: '', scheduledFor: '' })
+      await loadConversation(selectedCustomer.id)
+    } catch (scheduleError) {
+      console.error('WhatsApp scheduled message error:', scheduleError)
+      setError(scheduleError.message || 'Impossible de programmer ce message.')
+    }
+  }
+
+  async function cancelScheduledMessage(id) {
+    try {
+      const response = await fetch('/api/whatsapp/scheduled', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Impossible d’annuler ce message.')
+      await loadConversation(selectedCustomer.id)
+    } catch (scheduleError) {
+      console.error('WhatsApp scheduled message cancellation error:', scheduleError)
+      setError(scheduleError.message || 'Impossible d’annuler ce message.')
+    }
+  }
+
+  async function sendAudio(blob, duration) {
+    setSending(true)
+    setError('')
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result || ''))
+        reader.onerror = () => reject(new Error('Impossible de lire le vocal enregistré.'))
+        reader.readAsDataURL(blob)
+      })
+      const base64 = dataUrl.split(',')[1] || ''
+      const mimeType = blob.type || 'audio/webm'
+      const extension = mimeType.startsWith('audio/ogg') ? 'ogg'
+        : mimeType.startsWith('audio/wav') ? 'wav'
+          : mimeType.startsWith('audio/mp4') ? 'm4a'
+            : mimeType.startsWith('audio/mpeg') ? 'mp3'
+              : 'webm'
+      const response = await fetch('/api/whatsapp/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerId: selectedCustomer.id,
+          audioBase64: base64,
+          mimeType,
+          fileName: `vocal.${extension}`,
+          duration,
+        }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Impossible d’envoyer ce vocal.')
+      setUsage(data.usage || usage)
+      await loadConversation(selectedCustomer.id)
+    } catch (sendError) {
+      console.error('WhatsApp voice send error:', sendError)
+      setError(sendError.message || 'Impossible d’envoyer ce vocal.')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  async function toggleRecording() {
+    if (recording) {
+      recorderRef.current?.stop()
+      return
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setError('Ce navigateur ne permet pas l’enregistrement de vocaux.')
+      return
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      streamRef.current = stream
+      recordingChunksRef.current = []
+      recordingTooLargeRef.current = false
+      recordingStartRef.current = Date.now()
+      const preferredType = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus']
+        .find((type) => MediaRecorder.isTypeSupported(type))
+      const recorder = new MediaRecorder(stream, preferredType ? { mimeType: preferredType } : undefined)
+      recorderRef.current = recorder
+      recorder.ondataavailable = (event) => {
+        if (!event.data?.size) return
+        const totalSize = recordingChunksRef.current.reduce((sum, chunk) => sum + chunk.size, 0) + event.data.size
+        if (totalSize > 2.8 * 1024 * 1024) {
+          recordingTooLargeRef.current = true
+          recorder.stop()
+          return
+        }
+        recordingChunksRef.current.push(event.data)
+      }
+      recorder.onerror = () => {
+        setError('L’enregistrement du vocal a échoué.')
+        setRecording(false)
+        stream.getTracks().forEach((track) => track.stop())
+      }
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop())
+        streamRef.current = null
+        setRecording(false)
+        if (recordingTooLargeRef.current) {
+          setError('Le vocal dépasse 2,8 Mo. Enregistre un message plus court.')
+          return
+        }
+        const blob = new Blob(recordingChunksRef.current, { type: recorder.mimeType || 'audio/webm' })
+        if (!blob.size) {
+          setError('Aucun audio n’a été enregistré.')
+          return
+        }
+        await sendAudio(blob, Math.max(1, Math.round((Date.now() - recordingStartRef.current) / 1000)))
+      }
+      recorder.start(250)
+      setRecording(true)
+      setError('')
+    } catch (recordError) {
+      console.error('WhatsApp microphone error:', recordError)
+      setError(recordError.message || 'Autorise l’accès au micro puis réessaie.')
+    }
+  }
+
   return (
     <CrmShell active="whatsapp" breadcrumb="WhatsApp Business">
       <div className="flex-1 min-h-0 flex flex-col">
@@ -159,6 +422,15 @@ export default function WhatsAppPage() {
               <div className="text-[12px] text-slate-700" aria-live="polite">
                 Messages ce mois : <strong>{quota.sent}/{quota.limit}</strong>
               </div>
+            )}
+            {configured && (
+              <button
+                type="button"
+                onClick={() => setCreatingCustomer(true)}
+                className="h-8 px-3 rounded-lg bg-emerald-700 text-white text-[12px] font-medium hover:bg-emerald-800"
+              >
+                Ajouter un client
+              </button>
             )}
           </div>
         </div>
@@ -183,7 +455,7 @@ export default function WhatsAppPage() {
           <div className="m-4 p-6 rounded-2xl liquid-glass-card space-y-2">
             <h2 className="text-[15px] font-semibold text-slate-900">WhatsApp n’est pas encore configuré</h2>
             <p className="text-[13px] text-slate-600">
-              Ajoute les variables Meta et Supabase dans Vercel, puis exécute les deux migrations SQL. Le guide de configuration est dans le dépôt.
+              Ajoute les variables Meta et Supabase dans Vercel, puis exécute les migrations SQL. Consulte SETUP_WHATSAPP.md à la racine du dépôt pour les étapes détaillées.
             </p>
           </div>
         ) : (
@@ -268,12 +540,43 @@ export default function WhatsAppPage() {
                     })}
                   </div>
                   <div className="p-3.5 border-t border-slate-900/[0.06] bg-white/40">
+                    <form onSubmit={sendMessage} className="flex items-end gap-2">
                     <textarea
-                      disabled
+                      value={composerText}
+                      onChange={(event) => setComposerText(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' && !event.shiftKey) {
+                          event.preventDefault()
+                          sendMessage(event)
+                        }
+                      }}
+                      disabled={!serviceWindow.open || quota?.blocked || !selectedCustomer.whatsapp_opted_in || sending}
                       rows={2}
-                      placeholder={serviceWindow.open ? 'La saisie de message sera disponible après la configuration complète.' : 'Attends le prochain message du client.'}
+                      placeholder={serviceWindow.open ? 'Écris ta réponse WhatsApp…' : 'Attends le prochain message du client.'}
                       className="w-full px-3 py-2 rounded-xl liquid-glass-input text-[13px] outline-none resize-none disabled:opacity-70"
                     />
+                    <button
+                      type="button"
+                      onClick={toggleRecording}
+                      disabled={!serviceWindow.open || quota?.blocked || !selectedCustomer.whatsapp_opted_in || sending}
+                      className={`h-10 px-3 rounded-xl text-[12px] font-medium disabled:opacity-40 ${recording ? 'bg-red-700 text-white' : 'liquid-glass-pill text-slate-800'}`}
+                    >
+                      {recording ? 'Arrêter le vocal' : 'Vocal'}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!composerText.trim() || !serviceWindow.open || quota?.blocked || !selectedCustomer.whatsapp_opted_in || sending}
+                      className="h-10 px-4 rounded-xl bg-emerald-700 text-white text-[12.5px] font-medium disabled:opacity-40"
+                    >
+                      {sending ? 'Envoi…' : 'Envoyer'}
+                    </button>
+                    </form>
+                    <div className="mt-1 text-[10px] text-slate-500">
+                      OGG/Opus est envoyé comme note vocale. Sinon, le CRM tente un envoi comme document audio, sans conversion ; Meta peut refuser certains formats.
+                    </div>
+                    {!selectedCustomer.whatsapp_opted_in && (
+                      <p className="mt-2 text-[11px] text-amber-800">Le consentement du client est requis avant l’envoi.</p>
+                    )}
                     <div className="mt-2 text-[10.5px] text-slate-500">Les changements de cette conversation sont synchronisés par Supabase Realtime.</div>
                   </div>
                 </>
@@ -305,10 +608,147 @@ export default function WhatsAppPage() {
                   <div className="text-[10.5px] text-slate-500">Limite volontaire du CRM : aucun envoi après 1 000 ce mois-ci.</div>
                 </div>
               )}
+              {selectedCustomer && (
+                <>
+                  <section className="p-4 rounded-2xl liquid-glass-card space-y-3">
+                    <h2 className="text-[12px] font-semibold text-slate-900">Commandes de ce client</h2>
+                    <form onSubmit={createOrder} className="space-y-2">
+                      <input
+                        required
+                        value={orderForm.item}
+                        onChange={(event) => setOrderForm((current) => ({ ...current, item: event.target.value }))}
+                        placeholder="Article ou note"
+                        aria-label="Article commandé"
+                        className="w-full h-8 px-2 rounded-lg liquid-glass-input text-[11px]"
+                      />
+                      <div className="flex gap-2">
+                        <input
+                          required
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={orderForm.amount}
+                          onChange={(event) => setOrderForm((current) => ({ ...current, amount: event.target.value }))}
+                          placeholder="Montant CFA"
+                          aria-label="Montant de la commande"
+                          className="min-w-0 flex-1 h-8 px-2 rounded-lg liquid-glass-input text-[11px]"
+                        />
+                        <button type="submit" className="h-8 px-2 rounded-lg bg-slate-900 text-white text-[11px]">Créer</button>
+                      </div>
+                    </form>
+                    <div className="space-y-2 max-h-40 overflow-y-auto">
+                      {orders.length === 0 ? (
+                        <p className="text-[10.5px] text-slate-500">Aucune commande.</p>
+                      ) : orders.map((order) => (
+                        <div key={order.id} className="border-t border-slate-900/[0.06] pt-2 space-y-1">
+                          <div className="flex justify-between gap-2 text-[10.5px]">
+                            <span className="font-medium text-slate-800">{order.order_number}</span>
+                            <span>{Number(order.total_amount).toLocaleString('fr-FR')} CFA</span>
+                          </div>
+                          {order.notes && <p className="text-[10px] text-slate-500">{order.notes}</p>}
+                          <select
+                            value={order.status}
+                            onChange={(event) => changeOrderStatus(order.id, event.target.value)}
+                            aria-label={`Statut de la commande ${order.order_number}`}
+                            className="h-7 w-full rounded-md liquid-glass-input text-[10.5px]"
+                          >
+                            {['pending', 'confirmed', 'paid', 'shipped', 'delivered', 'cancelled'].map((status) => (
+                              <option key={status} value={status}>{status}</option>
+                            ))}
+                          </select>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+
+                  <section className="p-4 rounded-2xl liquid-glass-card space-y-3">
+                    <h2 className="text-[12px] font-semibold text-slate-900">Programmer un message</h2>
+                    <form onSubmit={createScheduledMessage} className="space-y-2">
+                      <textarea
+                        required
+                        maxLength={4096}
+                        value={scheduleForm.body}
+                        onChange={(event) => setScheduleForm((current) => ({ ...current, body: event.target.value }))}
+                        placeholder="Message à envoyer plus tard…"
+                        className="w-full h-16 px-2 py-1.5 rounded-lg liquid-glass-input text-[11px] resize-y"
+                      />
+                      <input
+                        required
+                        type="datetime-local"
+                        value={scheduleForm.scheduledFor}
+                        onChange={(event) => setScheduleForm((current) => ({ ...current, scheduledFor: event.target.value }))}
+                        className="w-full h-8 px-2 rounded-lg liquid-glass-input text-[10.5px]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!serviceWindow.open || !scheduleForm.scheduledFor}
+                        className="h-8 px-3 rounded-lg bg-emerald-700 text-white text-[11px] disabled:opacity-40"
+                      >
+                        Programmer
+                      </button>
+                    </form>
+                    <div className="space-y-2 max-h-40 overflow-y-auto">
+                      {scheduledMessages.map((message) => (
+                        <div key={message.id} className="border-t border-slate-900/[0.06] pt-2 text-[10.5px]">
+                          <div className="text-slate-600">{new Date(message.scheduled_for).toLocaleString('fr-FR')} · {message.status}</div>
+                          <div className="text-slate-800 break-words">{message.body}</div>
+                          {message.status === 'pending' && (
+                            <button type="button" onClick={() => cancelScheduledMessage(message.id)} className="mt-1 text-red-700">Annuler</button>
+                          )}
+                          {message.error_message && <div className="text-red-700">{message.error_message}</div>}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                </>
+              )}
             </aside>
           </div>
         )}
       </div>
+
+      {creatingCustomer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/25 backdrop-blur-sm">
+          <form onSubmit={addCustomer} className="w-full max-w-md liquid-glass-modal rounded-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[16px] font-semibold text-slate-900">Ajouter un client WhatsApp</h2>
+              <button type="button" onClick={() => setCreatingCustomer(false)} className="text-[12px] text-slate-500">Fermer</button>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-[12px] font-medium text-slate-700">Nom du client</span>
+              <input
+                value={customerForm.name}
+                onChange={(event) => setCustomerForm((current) => ({ ...current, name: event.target.value }))}
+                className="w-full h-10 px-3 rounded-lg liquid-glass-input text-[13px]"
+                placeholder="Ex. Awa Traoré"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[12px] font-medium text-slate-700">Numéro WhatsApp international *</span>
+              <input
+                required
+                value={customerForm.phoneNumber}
+                onChange={(event) => setCustomerForm((current) => ({ ...current, phoneNumber: event.target.value }))}
+                className="w-full h-10 px-3 rounded-lg liquid-glass-input text-[13px]"
+                placeholder="2250700000000"
+                inputMode="tel"
+              />
+            </label>
+            <label className="flex gap-2 text-[12px] text-slate-700">
+              <input
+                type="checkbox"
+                checked={customerForm.optedIn}
+                onChange={(event) => setCustomerForm((current) => ({ ...current, optedIn: event.target.checked }))}
+                required
+              />
+              <span>Le client m’a explicitement autorisé à le contacter sur WhatsApp.</span>
+            </label>
+            <button type="submit" disabled={creatingCustomer} className="w-full h-10 rounded-xl bg-emerald-700 text-white text-[13px] font-medium disabled:opacity-50">
+              {creatingCustomer ? 'Enregistrement…' : 'Enregistrer le client'}
+            </button>
+          </form>
+        </div>
+      )}
     </CrmShell>
   )
 }

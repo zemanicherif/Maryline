@@ -170,6 +170,11 @@ function messageText(message) {
   return `Message WhatsApp (${String(message.type || 'inconnu')})`
 }
 
+function storedMessageType(type) {
+  const supported = new Set(['text', 'audio', 'document', 'image', 'video', 'location'])
+  return supported.has(type) ? type : 'unknown'
+}
+
 async function persistInboundMessage({ message, contact, senderId, phoneNumberId }) {
   if (await getExistingWhatsAppMessage(message.id)) return
 
@@ -195,7 +200,7 @@ async function persistInboundMessage({ message, contact, senderId, phoneNumberId
       customer_id: customer.id,
       whatsapp_message_id: message.id,
       direction: 'inbound',
-      type: String(message.type || 'unknown'),
+      type: storedMessageType(String(message.type || 'unknown')),
       body: messageText(message),
       media_path: audio?.objectPath || null,
       mime_type: audio?.mimeType || message.audio?.mime_type || null,
@@ -287,6 +292,39 @@ export async function getWhatsAppMessages(customerId) {
     order: 'created_at.asc',
     limit: '500',
   })
+}
+
+export async function getWhatsAppMessageMedia(messageId) {
+  const rows = await supabaseTableRequest('whatsapp_messages', 'GET', {
+    select: 'media_path,mime_type',
+    id: `eq.${messageId}`,
+    limit: '1',
+  })
+  const objectPath = String(rows[0]?.media_path || '')
+  if (!objectPath || !/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.[a-z0-9]+$/i.test(objectPath)) return null
+
+  const config = getSupabaseConfig()
+  const objectUrl = `${config.url}/storage/v1/object/maryline-whatsapp-media/${objectPath
+    .split('/')
+    .map(encodeURIComponent)
+    .join('/')}`
+  const response = await fetch(objectUrl, {
+    headers: {
+      apikey: config.serviceKey,
+      Authorization: `Bearer ${config.serviceKey}`,
+    },
+    cache: 'no-store',
+  })
+  if (!response.ok) {
+    const detail = await response.text()
+    const error = new Error(`Impossible de récupérer le vocal WhatsApp (${response.status}): ${detail.slice(0, 200)}`)
+    error.status = response.status
+    throw error
+  }
+  return {
+    bytes: Buffer.from(await response.arrayBuffer()),
+    mimeType: rows[0].mime_type || response.headers.get('content-type')?.split(';')[0] || 'application/octet-stream',
+  }
 }
 
 export async function getWhatsAppUsage() {
@@ -463,7 +501,7 @@ async function uploadOutgoingAudioToStorage(customerId, bytes, mimeType, fileNam
     headers: {
       apikey: config.serviceKey,
       Authorization: `Bearer ${config.serviceKey}`,
-      'Content-Type': mimeType,
+      'Content-Type': mimeType.split(';')[0],
       'x-upsert': 'false',
       'cache-control': '3600',
     },
@@ -525,6 +563,8 @@ export async function sendWhatsAppMessage({ customerId, memberId, body, audio = 
   }
 
   let acceptedByMeta = false
+  let messageRequestStarted = false
+  let messageResponseReceived = false
   try {
     const recipient = customerRecipient(customer)
     let payload
@@ -564,6 +604,7 @@ export async function sendWhatsAppMessage({ customerId, memberId, body, audio = 
       }
     }
 
+    messageRequestStarted = true
     const response = await fetch(`${graphUrl}/${encodeURIComponent(phoneNumberId)}/messages`, {
       method: 'POST',
       headers: {
@@ -573,6 +614,7 @@ export async function sendWhatsAppMessage({ customerId, memberId, body, audio = 
       body: JSON.stringify(payload),
       cache: 'no-store',
     })
+    messageResponseReceived = true
     const result = await response.json().catch(() => ({}))
     if (!response.ok) {
       const error = new Error(result.error?.message || `Meta a refusé le message (${response.status}).`)
@@ -613,11 +655,13 @@ export async function sendWhatsAppMessage({ customerId, memberId, body, audio = 
     )
     return rows[0] || { whatsapp_message_id: whatsappMessageId, status: 'accepted' }
   } catch (error) {
-    if (!acceptedByMeta) {
+    if (!acceptedByMeta && (!messageRequestStarted || messageResponseReceived)) {
       await callWhatsAppRpc('release_whatsapp_monthly_message', {
         p_phone_number_id: phoneNumberId,
         p_month_start: monthStart,
       })
+    } else if (!acceptedByMeta) {
+      error.message = `Meta n’a pas confirmé si le message a été accepté. Le compteur est conservé par prudence pour ne pas dépasser la limite gratuite : ${error.message}`
     } else {
       error.message = `Meta a accepté le message, mais son archivage dans le CRM a échoué : ${error.message}`
       error.status = 500
