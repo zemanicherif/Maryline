@@ -7,8 +7,10 @@ import {
   filterMessageThreads,
   formatCfa,
   formatRelativeActivity,
+  buildWhatsappFollowUpUrl,
   getAvatarGradient,
   getInitials,
+  normalizeWhatsappPhone,
   getSourceMeta,
   getStageMeta,
 } from '../lib/crm-metrics'
@@ -61,6 +63,12 @@ export default function MessagesPage() {
 
   const activeThread = visibleThreads.find((t) => t.id === activeId) || visibleThreads[0] || null
   const linkedLead = activeThread?.lead_id ? leads.find((l) => l.id === activeThread.lead_id) : null
+  const whatsappPhone = activeThread?.channel === 'whatsapp'
+    ? normalizeWhatsappPhone(linkedLead?.telephone)
+    : ''
+  const whatsappDraftUrl = whatsappPhone && linkedLead
+    ? buildWhatsappFollowUpUrl(linkedLead, replyText.trim() || undefined)
+    : ''
 
   async function selectThread(thread) {
     setActiveId(thread.id)
@@ -272,15 +280,37 @@ export default function MessagesPage() {
                     </div>
                   </div>
                 </div>
-                {linkedLead && (
-                  <button
-                    type="button"
-                    onClick={() => setDrawerLead(linkedLead)}
-                    className="xl:hidden h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-gray-800 shrink-0"
-                  >
-                    Fiche prospect
-                  </button>
-                )}
+                <div className="flex items-center gap-2 shrink-0">
+                  {activeThread.channel === 'whatsapp' && (
+                    whatsappDraftUrl ? (
+                      <a
+                        href={whatsappDraftUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Ouvre WhatsApp avec ce contact et le texte préparé. Tu devras appuyer sur Envoyer dans WhatsApp."
+                        className="h-8 px-3 rounded-lg bg-emerald-700 text-white text-[12px] font-medium inline-flex items-center"
+                      >
+                        Continuer sur WhatsApp
+                      </a>
+                    ) : (
+                      <span
+                        title="Ajoute un numéro de téléphone à la fiche du prospect pour ouvrir WhatsApp."
+                        className="h-8 px-3 rounded-lg bg-slate-100 text-slate-500 text-[12px] inline-flex items-center"
+                      >
+                        Numéro WhatsApp manquant
+                      </span>
+                    )
+                  )}
+                  {linkedLead && (
+                    <button
+                      type="button"
+                      onClick={() => setDrawerLead(linkedLead)}
+                      className="xl:hidden h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-gray-800 shrink-0"
+                    >
+                      Fiche prospect
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="flex-1 overflow-y-auto p-5 space-y-3.5 accordee-scroll">
@@ -307,6 +337,9 @@ export default function MessagesPage() {
 
               {/* Quick Replies + Composer */}
               <div className="p-3.5 border-t border-slate-900/[0.06] bg-white/40 space-y-2.5">
+                <p className="text-[11px] text-slate-500">
+                  Cette boîte conserve les messages dans le CRM. Pour envoyer réellement sur WhatsApp, utilise « Continuer sur WhatsApp », puis appuie sur « Envoyer » dans WhatsApp.
+                </p>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {QUICK_REPLIES.map((snippet) => (
                     <button
@@ -337,11 +370,11 @@ export default function MessagesPage() {
                   <button
                     type="submit"
                     disabled={sending || !replyText.trim()}
-                    aria-label="Envoyer le message"
+                    aria-label="Enregistrer le message dans le CRM"
                     className="h-10 px-4 rounded-xl liquid-glass-btn-primary text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 disabled:opacity-40 shrink-0 accordee-transition"
                   >
                     <SendIcon className="w-3.5 h-3.5" />
-                    <span>Envoyer</span>
+                    <span>Enregistrer dans le CRM</span>
                   </button>
                 </form>
               </div>
