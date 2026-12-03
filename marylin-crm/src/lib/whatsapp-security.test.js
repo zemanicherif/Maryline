@@ -56,7 +56,11 @@ test('extracts inbound messages and delivery statuses from Meta webhook payloads
   assert.equal(messages[0].senderId, '22501020304')
   assert.equal(messages[0].contact.profile.name, 'Awa')
   assert.equal(messages[0].phoneNumberId, 'phone-1')
-  assert.deepEqual(extractWhatsAppStatuses(payload), [{ id: 'wamid.outbound', status: 'delivered' }])
+  assert.deepEqual(extractWhatsAppStatuses(payload), [{
+    id: 'wamid.outbound',
+    status: 'delivered',
+    phoneNumberId: 'phone-1',
+  }])
 })
 
 test('supports newer webhook payloads where the user ID replaces the phone number', () => {

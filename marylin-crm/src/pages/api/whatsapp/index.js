@@ -65,9 +65,14 @@ export default async function handler(req, res) {
       return res.status(404).json({ error: 'Type de webhook non pris en charge.' })
     }
 
+    const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim()
+    if (!phoneNumberId) {
+      return res.status(503).json({ error: 'Le numéro WhatsApp Cloud API n’est pas encore configuré.' })
+    }
+
     await persistWhatsAppWebhookEvents({
-      messages: extractWhatsAppMessages(payload),
-      statuses: extractWhatsAppStatuses(payload),
+      messages: extractWhatsAppMessages(payload).filter((event) => event.phoneNumberId === phoneNumberId),
+      statuses: extractWhatsAppStatuses(payload).filter((event) => event.phoneNumberId === phoneNumberId),
     })
     return res.status(200).json({ received: true })
   } catch (error) {

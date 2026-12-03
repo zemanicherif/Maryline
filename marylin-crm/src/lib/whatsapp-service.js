@@ -1,4 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import {
+  getWhatsAppCustomerServiceWindow,
+  getWhatsAppMonthStart,
+  getWhatsAppQuotaState,
+} from './whatsapp-rules'
 
 const SERVICE_MESSAGE_LIMIT = 1000
 const MAX_INCOMING_AUDIO_BYTES = 20 * 1024 * 1024
@@ -80,6 +85,8 @@ async function upsertWhatsAppCustomer({ senderId, phone, name, lastInboundAt }) 
       whatsapp_user_id: senderId,
       phone_number: phone || null,
       name: name || phone || senderId,
+      whatsapp_opted_in: true,
+      opted_in_at: new Date().toISOString(),
       last_inbound_at: lastInboundAt,
       updated_at: new Date().toISOString(),
     },
@@ -227,6 +234,435 @@ export async function persistWhatsAppWebhookEvents({ messages = [], statuses = [
   for (const status of statuses) {
     await persistMessageStatus(status)
   }
+}
+
+export async function getWhatsAppCustomers() {
+  return supabaseTableRequest('whatsapp_customers', 'GET', {
+    select: '*',
+    order: 'updated_at.desc',
+    limit: '500',
+  })
+}
+
+export async function getWhatsAppCustomer(customerId) {
+  const rows = await supabaseTableRequest('whatsapp_customers', 'GET', {
+    select: '*',
+    id: `eq.${customerId}`,
+    limit: '1',
+  })
+  return rows[0] || null
+}
+
+export async function createWhatsAppCustomer({ name, phoneNumber, optedIn }) {
+  const cleanPhone = String(phoneNumber || '').replace(/[^\d]/g, '')
+  if (!/^[1-9]\d{6,14}$/.test(cleanPhone)) {
+    throw new Error('Saisis un numéro WhatsApp international avec son indicatif, par exemple 2250700000000.')
+  }
+  if (optedIn !== true) {
+    throw new Error('Confirme que cette personne a accepté de recevoir des messages WhatsApp.')
+  }
+
+  const rows = await supabaseTableRequest(
+    'whatsapp_customers',
+    'POST',
+    { on_conflict: 'whatsapp_user_id' },
+    {
+      whatsapp_user_id: cleanPhone,
+      phone_number: cleanPhone,
+      name: String(name || '').trim() || cleanPhone,
+      whatsapp_opted_in: true,
+      opted_in_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+    'resolution=merge-duplicates,return=representation'
+  )
+  if (!rows[0]) throw new Error('Supabase n’a pas retourné le contact créé ou actualisé.')
+  return rows[0]
+}
+
+export async function getWhatsAppMessages(customerId) {
+  return supabaseTableRequest('whatsapp_messages', 'GET', {
+    select: '*',
+    customer_id: `eq.${customerId}`,
+    order: 'created_at.asc',
+    limit: '500',
+  })
+}
+
+export async function getWhatsAppUsage() {
+  const { phoneNumberId } = getWhatsAppConfig()
+  const monthStart = getWhatsAppMonthStart()
+  const rows = await supabaseTableRequest('whatsapp_monthly_usage', 'GET', {
+    select: 'message_count',
+    phone_number_id: `eq.${phoneNumberId}`,
+    month_start: `eq.${monthStart}`,
+    limit: '1',
+  })
+  return { monthStart, ...getWhatsAppQuotaState(rows[0]?.message_count || 0) }
+}
+
+export async function getWhatsAppOrders(customerId) {
+  const params = {
+    select: '*',
+    order: 'created_at.desc',
+    limit: '200',
+  }
+  if (customerId) params.customer_id = `eq.${customerId}`
+  return supabaseTableRequest('whatsapp_orders', 'GET', params)
+}
+
+export async function createWhatsAppOrder(data) {
+  const customer = await getWhatsAppCustomer(data.customerId)
+  if (!customer) throw new Error('Le client WhatsApp sélectionné est introuvable.')
+
+  const totalAmount = Number(data.totalAmount)
+  if (!Number.isFinite(totalAmount) || totalAmount < 0) {
+    throw new Error('Le montant de la commande doit être un nombre positif ou nul.')
+  }
+  const items = Array.isArray(data.items) ? data.items.slice(0, 100) : []
+  const rows = await supabaseTableRequest(
+    'whatsapp_orders',
+    'POST',
+    {},
+    {
+      customer_id: customer.id,
+      order_number: `WA-${Date.now()}-${randomUUID().slice(0, 8).toUpperCase()}`,
+      status: 'pending',
+      items,
+      total_amount: totalAmount,
+      currency: String(data.currency || 'XOF').slice(0, 3).toUpperCase(),
+      notes: String(data.notes || '').trim().slice(0, 2000),
+    },
+    'return=representation'
+  )
+  if (!rows[0]) throw new Error('Supabase n’a pas retourné la commande créée.')
+  return rows[0]
+}
+
+export async function updateWhatsAppOrderStatus(orderId, status) {
+  const allowedStatuses = ['pending', 'confirmed', 'paid', 'shipped', 'delivered', 'cancelled']
+  if (!allowedStatuses.includes(status)) throw new Error('Le statut de cette commande est invalide.')
+  const rows = await supabaseTableRequest(
+    'whatsapp_orders',
+    'PATCH',
+    { id: `eq.${orderId}`, select: '*' },
+    { status, updated_at: new Date().toISOString() },
+    'return=representation'
+  )
+  return rows[0] || null
+}
+
+export async function getWhatsAppScheduledMessages(customerId) {
+  const params = {
+    select: '*',
+    order: 'scheduled_for.asc',
+    limit: '200',
+  }
+  if (customerId) params.customer_id = `eq.${customerId}`
+  return supabaseTableRequest('whatsapp_scheduled_messages', 'GET', params)
+}
+
+export async function createWhatsAppScheduledMessage({ customerId, body, scheduledFor, memberId }) {
+  const customer = await getWhatsAppCustomer(customerId)
+  if (!customer) throw new Error('Le client WhatsApp sélectionné est introuvable.')
+
+  const messageBody = String(body || '').trim()
+  if (!messageBody || messageBody.length > 4096) {
+    throw new Error('Le message programmé doit contenir entre 1 et 4 096 caractères.')
+  }
+  const scheduleTime = new Date(scheduledFor).getTime()
+  const serviceWindow = getWhatsAppCustomerServiceWindow(customer.last_inbound_at)
+  if (!serviceWindow.open || !Number.isFinite(scheduleTime) || scheduleTime <= Date.now()) {
+    throw new Error('Choisis une heure future pendant la fenêtre client de 24 h.')
+  }
+  if (scheduleTime >= new Date(serviceWindow.closesAt).getTime()) {
+    throw new Error('Cette heure dépasse la fenêtre de 24 h. Le message ne peut pas être programmé.')
+  }
+
+  const rows = await supabaseTableRequest(
+    'whatsapp_scheduled_messages',
+    'POST',
+    {},
+    {
+      customer_id: customerId,
+      body: messageBody,
+      scheduled_for: new Date(scheduleTime).toISOString(),
+      status: 'pending',
+      created_by: String(memberId || '').slice(0, 120),
+    },
+    'return=representation'
+  )
+  if (!rows[0]) throw new Error('Supabase n’a pas retourné le message programmé.')
+  return rows[0]
+}
+
+export async function cancelWhatsAppScheduledMessage(id) {
+  const rows = await supabaseTableRequest(
+    'whatsapp_scheduled_messages',
+    'PATCH',
+    { id: `eq.${id}`, status: 'eq.pending', select: '*' },
+    { status: 'cancelled', updated_at: new Date().toISOString() },
+    'return=representation'
+  )
+  return rows[0] || null
+}
+
+async function callWhatsAppRpc(name, body) {
+  const config = getSupabaseConfig()
+  const response = await fetch(`${config.url}/rest/v1/rpc/${name}`, {
+    method: 'POST',
+    headers: {
+      apikey: config.serviceKey,
+      Authorization: `Bearer ${config.serviceKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+    cache: 'no-store',
+  })
+  if (!response.ok) {
+    const detail = await response.text()
+    throw new Error(`Supabase RPC ${name} a échoué (${response.status}): ${detail.slice(0, 250)}`)
+  }
+  return response.status === 204 ? null : response.json()
+}
+
+async function uploadWhatsAppMediaToMeta({ bytes, mimeType, fileName, asDocument }) {
+  const { token, phoneNumberId, graphUrl } = getWhatsAppConfig()
+  const form = new FormData()
+  form.append('messaging_product', 'whatsapp')
+  form.append('type', asDocument ? 'application/octet-stream' : mimeType)
+  form.append(
+    'file',
+    new Blob([bytes], { type: asDocument ? 'application/octet-stream' : mimeType }),
+    fileName
+  )
+  const response = await fetch(`${graphUrl}/${encodeURIComponent(phoneNumberId)}/media`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+    cache: 'no-store',
+  })
+  const result = await response.json().catch(() => ({}))
+  if (!response.ok || !result.id) {
+    throw new Error(result.error?.message || `Meta n’a pas accepté le fichier audio (${response.status}).`)
+  }
+  return result.id
+}
+
+async function uploadOutgoingAudioToStorage(customerId, bytes, mimeType, fileName) {
+  const config = getSupabaseConfig()
+  const safeName = String(fileName || 'vocal.wav').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100)
+  const extension = safeName.includes('.') ? safeName.split('.').pop().toLowerCase() : 'audio'
+  const objectPath = `${customerId}/${randomUUID()}.${extension}`
+  const storageUrl = `${config.url}/storage/v1/object/maryline-whatsapp-media/${objectPath
+    .split('/')
+    .map(encodeURIComponent)
+    .join('/')}`
+  const response = await fetch(storageUrl, {
+    method: 'POST',
+    headers: {
+      apikey: config.serviceKey,
+      Authorization: `Bearer ${config.serviceKey}`,
+      'Content-Type': mimeType,
+      'x-upsert': 'false',
+      'cache-control': '3600',
+    },
+    body: bytes,
+    cache: 'no-store',
+  })
+  if (!response.ok) {
+    const detail = await response.text()
+    throw new Error(`Le vocal envoyé n’a pas pu être archivé dans Supabase (${response.status}): ${detail.slice(0, 200)}`)
+  }
+  return objectPath
+}
+
+function customerRecipient(customer) {
+  if (customer.phone_number) return { to: customer.phone_number }
+  return { recipient: customer.whatsapp_user_id }
+}
+
+export async function sendWhatsAppMessage({ customerId, memberId, body, audio = null }) {
+  const customer = await getWhatsAppCustomer(customerId)
+  if (!customer) {
+    const error = new Error('Ce client WhatsApp est introuvable.')
+    error.status = 404
+    throw error
+  }
+  if (customer.whatsapp_opted_in !== true) {
+    const error = new Error('Ce client n’a pas encore accepté de recevoir des messages WhatsApp.')
+    error.status = 403
+    throw error
+  }
+
+  const serviceWindow = getWhatsAppCustomerServiceWindow(customer.last_inbound_at)
+  if (!serviceWindow.open) {
+    const error = new Error('La fenêtre WhatsApp de 24 h est fermée. Attends un nouveau message du client.')
+    error.status = 409
+    error.code = 'whatsapp_window_closed'
+    throw error
+  }
+
+  const cleanBody = String(body || '').trim()
+  if (!audio && (!cleanBody || cleanBody.length > 4096)) {
+    throw new Error('Le message texte doit contenir entre 1 et 4 096 caractères.')
+  }
+  if (audio && (!Buffer.isBuffer(audio.bytes) || !audio.bytes.length || audio.bytes.length > 3 * 1024 * 1024)) {
+    throw new Error('Le vocal est vide ou dépasse la limite de 3 Mo.')
+  }
+
+  const { phoneNumberId, token, graphUrl } = getWhatsAppConfig()
+  const monthStart = getWhatsAppMonthStart()
+  const reserved = await callWhatsAppRpc('reserve_whatsapp_monthly_message', {
+    p_phone_number_id: phoneNumberId,
+    p_month_start: monthStart,
+  })
+  if (reserved !== true) {
+    const error = new Error('La limite gratuite de 1 000 messages ce mois-ci est atteinte. Aucun message n’a été envoyé.')
+    error.status = 429
+    error.code = 'whatsapp_monthly_limit'
+    throw error
+  }
+
+  let acceptedByMeta = false
+  try {
+    const recipient = customerRecipient(customer)
+    let payload
+    let messageType = 'text'
+    let messageBody = cleanBody
+    let mediaPath = null
+    let mimeType = null
+    let mediaBytes = null
+
+    if (audio) {
+      const isOggOpus = audio.mimeType === 'audio/ogg;codecs=opus' || audio.mimeType === 'audio/ogg'
+      const metaMediaId = await uploadWhatsAppMediaToMeta({
+        bytes: audio.bytes,
+        mimeType: isOggOpus ? 'audio/ogg' : audio.mimeType,
+        fileName: audio.fileName,
+        asDocument: !isOggOpus,
+      })
+      mediaPath = await uploadOutgoingAudioToStorage(customer.id, audio.bytes, audio.mimeType, audio.fileName)
+      mimeType = audio.mimeType
+      mediaBytes = audio.bytes.length
+      messageType = isOggOpus ? 'audio' : 'document'
+      messageBody = isOggOpus ? `Message vocal (${audio.duration || 0}s)` : 'Fichier audio joint'
+      payload = isOggOpus
+        ? { messaging_product: 'whatsapp', ...recipient, type: 'audio', audio: { id: metaMediaId, voice: true } }
+        : {
+            messaging_product: 'whatsapp',
+            ...recipient,
+            type: 'document',
+            document: { id: metaMediaId, filename: audio.fileName },
+          }
+    } else {
+      payload = {
+        messaging_product: 'whatsapp',
+        ...recipient,
+        type: 'text',
+        text: { body: cleanBody },
+      }
+    }
+
+    const response = await fetch(`${graphUrl}/${encodeURIComponent(phoneNumberId)}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+      cache: 'no-store',
+    })
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      const error = new Error(result.error?.message || `Meta a refusé le message (${response.status}).`)
+      error.status = response.status === 429 ? 429 : 502
+      throw error
+    }
+    acceptedByMeta = true
+
+    const whatsappMessageId = result.messages?.[0]?.id
+    if (!whatsappMessageId) throw new Error('Meta a accepté le message, mais n’a pas retourné son identifiant.')
+    const sentAt = new Date().toISOString()
+    const rows = await supabaseTableRequest(
+      'whatsapp_messages',
+      'POST',
+      {},
+      {
+        customer_id: customer.id,
+        whatsapp_message_id: whatsappMessageId,
+        direction: 'outbound',
+        type: messageType,
+        body: messageBody,
+        media_path: mediaPath,
+        mime_type: mimeType,
+        media_bytes: mediaBytes,
+        status: 'accepted',
+        status_updated_at: sentAt,
+        sent_by: String(memberId || '').slice(0, 120),
+        created_at: sentAt,
+      },
+      'return=representation'
+    )
+    await supabaseTableRequest(
+      'whatsapp_customers',
+      'PATCH',
+      { id: `eq.${customer.id}` },
+      { updated_at: sentAt },
+      'return=minimal'
+    )
+    return rows[0] || { whatsapp_message_id: whatsappMessageId, status: 'accepted' }
+  } catch (error) {
+    if (!acceptedByMeta) {
+      await callWhatsAppRpc('release_whatsapp_monthly_message', {
+        p_phone_number_id: phoneNumberId,
+        p_month_start: monthStart,
+      })
+    } else {
+      error.message = `Meta a accepté le message, mais son archivage dans le CRM a échoué : ${error.message}`
+      error.status = 500
+    }
+    throw error
+  }
+}
+
+async function updateScheduledMessage(id, updates) {
+  await supabaseTableRequest(
+    'whatsapp_scheduled_messages',
+    'PATCH',
+    { id: `eq.${id}` },
+    { ...updates, updated_at: new Date().toISOString() },
+    'return=minimal'
+  )
+}
+
+export async function processDueWhatsAppMessages() {
+  const rows = await callWhatsAppRpc('claim_due_whatsapp_messages', { p_limit: 20 })
+  const results = []
+
+  for (const scheduled of rows || []) {
+    try {
+      await sendWhatsAppMessage({
+        customerId: scheduled.customer_id,
+        memberId: scheduled.created_by,
+        body: scheduled.body,
+      })
+      await updateScheduledMessage(scheduled.id, {
+        status: 'sent',
+        sent_at: new Date().toISOString(),
+        error_message: null,
+      })
+      results.push({ id: scheduled.id, status: 'sent' })
+    } catch (error) {
+      await updateScheduledMessage(scheduled.id, {
+        status: 'failed',
+        error_message: String(error.message || 'Échec de l’envoi').slice(0, 500),
+      })
+      results.push({ id: scheduled.id, status: 'failed' })
+    }
+  }
+
+  return results
 }
 
 export {

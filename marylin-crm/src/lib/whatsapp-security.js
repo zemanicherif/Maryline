@@ -56,7 +56,12 @@ export function extractWhatsAppStatuses(payload) {
     for (const change of entry?.changes || []) {
       if (change?.field !== 'messages') continue
       for (const status of change.value?.statuses || []) {
-        if (status?.id && status?.status) statuses.push(status)
+        if (status?.id && status?.status) {
+          statuses.push({
+            ...status,
+            phoneNumberId: String(change.value?.metadata?.phone_number_id || ''),
+          })
+        }
       }
     }
   }
