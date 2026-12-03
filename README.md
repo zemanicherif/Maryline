@@ -19,6 +19,8 @@ Avec Supabase, les nouveaux messages vocaux sont enregistrés comme fichiers pri
 
 Sur un poste local, le CRM conserve son mode fichier existant. Copie `.env.example` vers `marylin-crm/.env.local` pour activer Gemini et Supabase en local ; sans configuration Supabase, les données restent dans `marylin-crm/.data/crm-store.json`.
 
+Pour connecter le canal officiel WhatsApp Cloud API, suis le [guide de configuration WhatsApp](./SETUP_WHATSAPP.md). Les variables WhatsApp et les clés Supabase serveur ne doivent jamais être exposées dans le navigateur.
+
 ## Développement local
 
 Prérequis : Node.js. Installe les dépendances à la racine avec `npm install`, puis lance `npm run dev`. L’application sera disponible sur http://localhost:3000.
