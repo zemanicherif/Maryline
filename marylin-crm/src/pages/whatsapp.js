@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import CrmShell from '../components/CrmShell'
 import WhatsAppAudioPlayer from '../components/WhatsAppAudioPlayer'
-import { getInitials, getAvatarGradient } from '../lib/crm-metrics'
+import { MicIcon, WhatsappIcon } from '../components/Icons'
+import { buildWhatsappFollowUpUrl, getInitials, getAvatarGradient } from '../lib/crm-metrics'
 import {
   getWhatsAppCustomerServiceWindow,
   getWhatsAppQuotaState,
@@ -46,6 +47,7 @@ export default function WhatsAppPage() {
   const [creatingCustomer, setCreatingCustomer] = useState(false)
   const [customerForm, setCustomerForm] = useState({ name: '', phoneNumber: '', optedIn: false })
   const [recording, setRecording] = useState(false)
+  const [scheduleOpen, setScheduleOpen] = useState(false)
   const recorderRef = useRef(null)
   const streamRef = useRef(null)
   const recordingChunksRef = useRef([])
@@ -184,6 +186,12 @@ export default function WhatsAppPage() {
 
   const serviceWindow = getWhatsAppCustomerServiceWindow(selectedCustomer?.last_inbound_at, now)
   const quota = usage ? getWhatsAppQuotaState(usage.sent) : null
+  const whatsappFollowUpUrl = selectedCustomer && !demoMode && serviceWindow.open && selectedCustomer.whatsapp_opted_in
+    ? buildWhatsappFollowUpUrl(
+      { telephone: selectedCustomer.phone_number, nom: selectedCustomer.name },
+      composerText.trim() || undefined
+    )
+    : ''
   const dueTeamReminders = teamReminders.filter((reminder) =>
     reminder.status === 'pending' && new Date(reminder.remind_at).getTime() <= now
   )
@@ -501,11 +509,11 @@ export default function WhatsAppPage() {
   }
 
   return (
-    <CrmShell active="whatsapp" breadcrumb="WhatsApp Business">
+    <CrmShell active="whatsapp" breadcrumb="Messages WhatsApp">
       <div className="flex-1 min-h-0 flex flex-col">
         <div className="px-4 md:px-6 py-3 liquid-glass-bar flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-[18px] font-semibold text-slate-900">WhatsApp Business</h1>
+            <h1 className="text-[18px] font-semibold text-slate-900">Messages WhatsApp</h1>
             <p className="text-[12px] text-slate-500">
               {demoMode ? 'Démonstration locale — données fictives, aucun message réel.' : 'Conversations réelles, liées à chaque numéro WhatsApp.'}
             </p>
@@ -621,9 +629,54 @@ export default function WhatsAppPage() {
             <section className="lg:col-span-8 xl:col-span-6 flex flex-col min-h-[420px] bg-white/20" aria-label="Conversation WhatsApp">
               {selectedCustomer ? (
                 <>
-                  <header className="px-5 py-3 border-b border-slate-900/[0.06] bg-white/35">
-                    <div className="text-[14px] font-semibold text-slate-900">{selectedCustomer.name}</div>
-                    <div className="text-[11.5px] text-slate-500">{selectedCustomer.phone_number || selectedCustomer.whatsapp_user_id}</div>
+                  <header className="px-4 md:px-5 py-3 border-b border-slate-900/[0.06] bg-white/35 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-semibold text-slate-900 truncate">{selectedCustomer.name}</div>
+                      <div className="text-[11.5px] text-slate-500 truncate">{selectedCustomer.phone_number || selectedCustomer.whatsapp_user_id}</div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScheduleForm((current) => ({ ...current, body: current.body || composerText }))
+                          setScheduleOpen(true)
+                        }}
+                        disabled={!serviceWindow.open || !selectedCustomer.whatsapp_opted_in}
+                        title={!selectedCustomer.whatsapp_opted_in
+                          ? 'Le consentement du client est requis.'
+                          : !serviceWindow.open
+                            ? 'La fenêtre WhatsApp de 24 h est fermée.'
+                            : 'Choisir la date et l’heure de la relance.'}
+                        className="h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-slate-800 disabled:opacity-40"
+                      >
+                        Programmer une relance
+                      </button>
+                      {whatsappFollowUpUrl ? (
+                        <a
+                          href={whatsappFollowUpUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Ouvre WhatsApp avec ce contact et le texte préparé. Appuie ensuite sur Envoyer dans WhatsApp."
+                          className="h-8 px-3 rounded-lg bg-emerald-700 text-white text-[12px] font-medium inline-flex items-center gap-1.5"
+                        >
+                          <WhatsappIcon className="w-3.5 h-3.5" />
+                          Continuer sur WhatsApp
+                        </a>
+                      ) : (
+                        <span
+                          title={demoMode
+                            ? 'Les numéros de démonstration sont fictifs.'
+                            : !selectedCustomer.whatsapp_opted_in
+                              ? 'Le consentement du client est requis.'
+                              : !serviceWindow.open
+                                ? 'La fenêtre WhatsApp de 24 h est fermée.'
+                                : 'Numéro WhatsApp manquant.'}
+                          className="h-8 px-3 rounded-lg bg-slate-100 text-slate-500 text-[12px] inline-flex items-center"
+                        >
+                          {demoMode ? 'WhatsApp indisponible en démo' : 'WhatsApp indisponible'}
+                        </span>
+                      )}
+                    </div>
                   </header>
                   <div className="px-4 py-2 border-b border-slate-900/[0.06] text-[11.5px]">
                     {serviceWindow.open ? (
@@ -677,9 +730,12 @@ export default function WhatsAppPage() {
                       type="button"
                       onClick={toggleRecording}
                       disabled={!serviceWindow.open || quota?.blocked || !selectedCustomer.whatsapp_opted_in || sending}
-                      className={`h-10 px-3 rounded-xl text-[12px] font-medium disabled:opacity-40 ${recording ? 'bg-red-700 text-white' : 'liquid-glass-pill text-slate-800'}`}
+                      aria-label={recording ? 'Arrêter et envoyer le vocal' : 'Enregistrer un vocal'}
+                      title={recording ? 'Appuie pour terminer et envoyer le vocal.' : 'Appuie pour commencer à enregistrer un vocal.'}
+                      className={`h-10 px-3 rounded-xl text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-40 ${recording ? 'bg-red-700 text-white' : 'liquid-glass-pill text-slate-800'}`}
                     >
-                      {recording ? 'Arrêter le vocal' : 'Vocal'}
+                      <MicIcon className="w-4 h-4" />
+                      {recording ? 'Terminer et envoyer' : 'Vocal'}
                     </button>
                     <button
                       type="submit"
@@ -691,6 +747,9 @@ export default function WhatsAppPage() {
                     </form>
                     <div className="mt-1 text-[10px] text-slate-500">
                       OGG/Opus est envoyé comme note vocale. Sinon, le CRM tente un envoi comme document audio, sans conversion ; Meta peut refuser certains formats.
+                    </div>
+                    <div className="mt-1 text-[10px] text-slate-500">
+                      Appuie sur Vocal, parle, puis appuie sur « Terminer et envoyer ». Pour écrire dans WhatsApp, utilise « Continuer sur WhatsApp ».
                     </div>
                     {!selectedCustomer.whatsapp_opted_in && (
                       <p className="mt-2 text-[11px] text-amber-800">Le consentement du client est requis avant l’envoi.</p>
@@ -840,70 +899,110 @@ export default function WhatsAppPage() {
                     </div>
                   </section>
 
-                  <section className="p-4 rounded-2xl liquid-glass-card space-y-3">
-                    <h2 className="text-[12px] font-semibold text-slate-900">Programmer un message</h2>
-                    <p className="text-[10.5px] text-slate-500">
-                      Le CRM tentera de l’envoyer à l’heure choisie, seulement si les 24 h du client sont toujours ouvertes. Le planificateur Supabase doit aussi être activé.
-                    </p>
-                    {demoMode && (
-                      <p className="text-[10.5px] text-slate-500">
-                        Le test ci-dessous simule l’arrivée de l’heure prévue, sans contacter WhatsApp.
-                      </p>
-                    )}
-                    <form onSubmit={createScheduledMessage} className="space-y-2">
-                      <textarea
-                        required
-                        maxLength={4096}
-                        value={scheduleForm.body}
-                        onChange={(event) => setScheduleForm((current) => ({ ...current, body: event.target.value }))}
-                        placeholder="Message à envoyer plus tard…"
-                        className="w-full h-16 px-2 py-1.5 rounded-lg liquid-glass-input text-[11px] resize-y"
-                      />
-                      <input
-                        required
-                        type="datetime-local"
-                        min={formatLocalDateTimeInput(now)}
-                        max={serviceWindow.closesAt ? formatLocalDateTimeInput(new Date(serviceWindow.closesAt).getTime() - 60000) : undefined}
-                        value={scheduleForm.scheduledFor}
-                        onChange={(event) => setScheduleForm((current) => ({ ...current, scheduledFor: event.target.value }))}
-                        className="w-full h-8 px-2 rounded-lg liquid-glass-input text-[10.5px]"
-                      />
-                      <button
-                        type="submit"
-                        disabled={!serviceWindow.open || !scheduleForm.scheduledFor}
-                        className="h-8 px-3 rounded-lg bg-emerald-700 text-white text-[11px] disabled:opacity-40"
-                      >
-                        Programmer
-                      </button>
-                    </form>
-                    {demoMode && (
-                      <button
-                        type="button"
-                        onClick={runScheduledDemo}
-                        className="h-8 px-3 rounded-lg liquid-glass-pill text-[11px] text-slate-800"
-                      >
-                        Tester l’exécution maintenant
-                      </button>
-                    )}
-                    <div className="space-y-2 max-h-40 overflow-y-auto">
-                      {scheduledMessages.map((message) => (
-                        <div key={message.id} className="border-t border-slate-900/[0.06] pt-2 text-[10.5px]">
-                          <div className="text-slate-600">{new Date(message.scheduled_for).toLocaleString('fr-FR')} · {message.status}</div>
-                          <div className="text-slate-800 break-words">{message.body}</div>
-                          {message.status === 'pending' && (
-                            <button type="button" onClick={() => cancelScheduledMessage(message.id)} className="mt-1 text-red-700">Annuler</button>
-                          )}
-                          {message.error_message && <div className="text-red-700">{message.error_message}</div>}
-                        </div>
-                      ))}
-                    </div>
-                  </section>
                 </>
               )}
             </aside>
           </div>
         )}
       </div>
+
+      {scheduleOpen && selectedCustomer && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/25 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="whatsapp-schedule-title"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setScheduleOpen(false)
+          }}
+        >
+          <section className="w-full max-w-lg max-h-[90vh] overflow-y-auto liquid-glass-modal rounded-2xl p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="whatsapp-schedule-title" className="text-[16px] font-semibold text-slate-900">Programmer une relance WhatsApp</h2>
+                <p className="mt-1 text-[12px] text-slate-600">
+                  Pour {selectedCustomer.name}. Le message sera envoyé à l’heure choisie si les 24 h sont encore ouvertes.
+                </p>
+              </div>
+              <button type="button" onClick={() => setScheduleOpen(false)} className="text-[12px] text-slate-500">
+                Fermer
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-600">
+              Cette programmation utilise l’envoi WhatsApp du CRM, pas le bouton « Continuer sur WhatsApp ». Le planificateur Supabase doit être activé pour l’envoi automatique réel.
+            </p>
+            {demoMode && (
+              <p role="status" className="rounded-lg bg-sky-50 border border-sky-200 px-3 py-2 text-[11px] text-sky-900">
+                En démo, la programmation est fictive et n’envoie aucun message réel.
+              </p>
+            )}
+            <form onSubmit={createScheduledMessage} className="space-y-3">
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-slate-700">Message à envoyer</span>
+                <textarea
+                  required
+                  maxLength={4096}
+                  value={scheduleForm.body}
+                  onChange={(event) => setScheduleForm((current) => ({ ...current, body: event.target.value }))}
+                  placeholder="Écris ta relance…"
+                  className="w-full min-h-24 px-3 py-2 rounded-lg liquid-glass-input text-[13px] resize-y"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-slate-700">Date et heure</span>
+                <input
+                  required
+                  type="datetime-local"
+                  min={formatLocalDateTimeInput(now)}
+                  max={serviceWindow.closesAt ? formatLocalDateTimeInput(new Date(serviceWindow.closesAt).getTime() - 60000) : undefined}
+                  value={scheduleForm.scheduledFor}
+                  onChange={(event) => setScheduleForm((current) => ({ ...current, scheduledFor: event.target.value }))}
+                  className="w-full h-10 px-3 rounded-lg liquid-glass-input text-[12px]"
+                />
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={!serviceWindow.open || !selectedCustomer.whatsapp_opted_in || !scheduleForm.body.trim() || !scheduleForm.scheduledFor}
+                  className="h-9 px-4 rounded-lg bg-emerald-700 text-white text-[12px] font-medium disabled:opacity-40"
+                >
+                  Programmer le message
+                </button>
+                {demoMode && (
+                  <button
+                    type="button"
+                    onClick={runScheduledDemo}
+                    className="h-9 px-3 rounded-lg liquid-glass-pill text-[12px] text-slate-800"
+                  >
+                    Tester la programmation
+                  </button>
+                )}
+              </div>
+              {!serviceWindow.open && (
+                <p className="text-[11px] text-amber-800">La fenêtre de réponse de 24 h est fermée : attends un nouveau message du client.</p>
+              )}
+              {!selectedCustomer.whatsapp_opted_in && (
+                <p className="text-[11px] text-amber-800">Le consentement du client est requis avant de programmer un envoi.</p>
+              )}
+            </form>
+            <div className="space-y-2">
+              <h3 className="text-[12px] font-semibold text-slate-800">Messages programmés</h3>
+              {scheduledMessages.length === 0 ? (
+                <p className="text-[11px] text-slate-500">Aucune relance programmée pour ce client.</p>
+              ) : scheduledMessages.map((message) => (
+                <div key={message.id} className="border-t border-slate-900/[0.06] pt-2 text-[11px]">
+                  <div className="text-slate-600">{new Date(message.scheduled_for).toLocaleString('fr-FR')} · {message.status}</div>
+                  <div className="text-slate-800 break-words">{message.body}</div>
+                  {message.status === 'pending' && (
+                    <button type="button" onClick={() => cancelScheduledMessage(message.id)} className="mt-1 text-red-700">Annuler</button>
+                  )}
+                  {message.error_message && <div className="text-red-700">{message.error_message}</div>}
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
 
       {creatingCustomer && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/25 backdrop-blur-sm">
