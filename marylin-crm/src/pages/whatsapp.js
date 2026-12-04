@@ -47,12 +47,17 @@ export default function WhatsAppPage() {
   const [creatingCustomer, setCreatingCustomer] = useState(false)
   const [customerForm, setCustomerForm] = useState({ name: '', phoneNumber: '', optedIn: false })
   const [recording, setRecording] = useState(false)
+  const [recordingLocked, setRecordingLocked] = useState(false)
   const [scheduleOpen, setScheduleOpen] = useState(false)
   const recorderRef = useRef(null)
   const streamRef = useRef(null)
   const recordingChunksRef = useRef([])
   const recordingStartRef = useRef(0)
   const recordingTooLargeRef = useRef(false)
+  const recordingPressedRef = useRef(false)
+  const recordingLockedRef = useRef(false)
+  const recordingCancelledRef = useRef(false)
+  const stopWhenReadyRef = useRef(false)
   const loadVersionRef = useRef(0)
   const [orderForm, setOrderForm] = useState({ item: '', amount: '' })
   const [scheduleForm, setScheduleForm] = useState({ body: '', scheduledFor: '' })
@@ -449,22 +454,37 @@ export default function WhatsAppPage() {
     }
   }
 
-  async function toggleRecording() {
-    if (recording) {
-      recorderRef.current?.stop()
-      return
-    }
+  async function startRecording() {
+    if (recording || sending) return
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       setError('Ce navigateur ne permet pas l’enregistrement de vocaux.')
       return
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      streamRef.current = stream
+      recordingPressedRef.current = true
+      recordingLockedRef.current = false
+      recordingCancelledRef.current = false
+      stopWhenReadyRef.current = false
       recordingChunksRef.current = []
       recordingTooLargeRef.current = false
       recordingStartRef.current = Date.now()
+      setRecording(true)
+      setRecordingLocked(false)
+      setError('')
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (recordingCancelledRef.current || (!recordingPressedRef.current && !recordingLockedRef.current)) {
+        stream.getTracks().forEach((track) => track.stop())
+        recordingStartRef.current = 0
+        stopWhenReadyRef.current = false
+        if (!recordingCancelledRef.current) {
+          setError('Le micro a démarré trop tard. Maintiens le bouton pendant l’autorisation puis relâche pour envoyer.')
+        }
+        recordingCancelledRef.current = false
+        setRecording(false)
+        return
+      }
+      streamRef.current = stream
       const preferredType = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus']
         .find((type) => MediaRecorder.isTypeSupported(type))
       const recorder = new MediaRecorder(stream, preferredType ? { mimeType: preferredType } : undefined)
@@ -482,12 +502,28 @@ export default function WhatsAppPage() {
       recorder.onerror = () => {
         setError('L’enregistrement du vocal a échoué.')
         setRecording(false)
-        stream.getTracks().forEach((track) => track.stop())
-      }
-      recorder.onstop = async () => {
+        setRecordingLocked(false)
+        recordingPressedRef.current = false
+        recordingLockedRef.current = false
+        recordingStartRef.current = 0
         stream.getTracks().forEach((track) => track.stop())
         streamRef.current = null
+      }
+      recorder.onstop = async () => {
+        const duration = Math.max(1, Math.round((Date.now() - recordingStartRef.current) / 1000))
+        stream.getTracks().forEach((track) => track.stop())
+        streamRef.current = null
+        recorderRef.current = null
+        recordingPressedRef.current = false
+        recordingStartRef.current = 0
         setRecording(false)
+        setRecordingLocked(false)
+        recordingLockedRef.current = false
+        if (recordingCancelledRef.current) {
+          recordingChunksRef.current = []
+          recordingCancelledRef.current = false
+          return
+        }
         if (recordingTooLargeRef.current) {
           setError('Le vocal dépasse 2,8 Mo. Enregistre un message plus court.')
           return
@@ -497,15 +533,74 @@ export default function WhatsAppPage() {
           setError('Aucun audio n’a été enregistré.')
           return
         }
-        await sendAudio(blob, Math.max(1, Math.round((Date.now() - recordingStartRef.current) / 1000)))
+        await sendAudio(blob, duration)
       }
       recorder.start(250)
-      setRecording(true)
-      setError('')
+      if (stopWhenReadyRef.current) recorder.stop()
     } catch (recordError) {
+      recordingPressedRef.current = false
+      recordingLockedRef.current = false
+      recordingStartRef.current = 0
+      stopWhenReadyRef.current = false
+      streamRef.current?.getTracks().forEach((track) => track.stop())
+      streamRef.current = null
+      recorderRef.current = null
+      setRecording(false)
+      setRecordingLocked(false)
       console.error('WhatsApp microphone error:', recordError)
       setError(recordError.message || 'Autorise l’accès au micro puis réessaie.')
     }
+  }
+
+  function stopRecording(cancel = false) {
+    const hadActiveRecording = recordingPressedRef.current
+      || recordingLockedRef.current
+      || recording
+      || recordingStartRef.current > 0
+    recordingPressedRef.current = false
+    recordingLockedRef.current = false
+    setRecordingLocked(false)
+    if (cancel) {
+      recordingCancelledRef.current = true
+      recordingChunksRef.current = []
+      stopWhenReadyRef.current = false
+    }
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.stop()
+    } else if (hadActiveRecording) {
+      stopWhenReadyRef.current = !cancel
+      if (cancel && !streamRef.current) setRecording(false)
+    }
+  }
+
+  function handleVoicePointerDown(event) {
+    if (sending || recording || event.button > 0) return
+    event.preventDefault()
+    const pointerStartedAt = Date.now()
+    startRecording()
+
+    function removeListeners() {
+      window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointercancel', onPointerCancel)
+    }
+    function onPointerUp() {
+      removeListeners()
+      if (recordingCancelledRef.current) return
+      if (Date.now() - pointerStartedAt < 350) {
+        recordingPressedRef.current = false
+        recordingLockedRef.current = true
+        setRecordingLocked(true)
+        return
+      }
+      stopRecording()
+    }
+    function onPointerCancel() {
+      removeListeners()
+      stopRecording(true)
+    }
+
+    window.addEventListener('pointerup', onPointerUp, { once: true })
+    window.addEventListener('pointercancel', onPointerCancel, { once: true })
   }
 
   return (
@@ -726,21 +821,54 @@ export default function WhatsAppPage() {
                       placeholder={serviceWindow.open ? 'Écris ta réponse WhatsApp…' : 'Attends le prochain message du client.'}
                       className="w-full px-3 py-2 rounded-xl liquid-glass-input text-[13px] outline-none resize-none disabled:opacity-70"
                     />
-                    <button
-                      type="button"
-                      onClick={toggleRecording}
-                      disabled={!serviceWindow.open || quota?.blocked || !selectedCustomer.whatsapp_opted_in || sending}
-                      aria-label={recording ? 'Arrêter et envoyer le vocal' : 'Enregistrer un vocal'}
-                      title={recording ? 'Appuie pour terminer et envoyer le vocal.' : 'Appuie pour commencer à enregistrer un vocal.'}
-                      className={`h-10 px-3 rounded-xl text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-40 ${recording ? 'bg-red-700 text-white' : 'liquid-glass-pill text-slate-800'}`}
-                    >
-                      <MicIcon className="w-4 h-4" />
-                      {recording ? 'Terminer et envoyer' : 'Vocal'}
-                    </button>
+                    {recordingLocked ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => stopRecording()}
+                          className="h-10 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-medium inline-flex items-center gap-1.5"
+                        >
+                          Envoyer le vocal
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => stopRecording(true)}
+                          className="h-10 px-3 rounded-xl liquid-glass-pill text-slate-700 text-[12px] font-medium"
+                        >
+                          Annuler
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onPointerDown={handleVoicePointerDown}
+                        onKeyDown={(event) => {
+                          if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
+                            event.preventDefault()
+                            startRecording()
+                          }
+                        }}
+                        onKeyUp={(event) => {
+                          if (event.key === ' ' || event.key === 'Enter') stopRecording()
+                        }}
+                        onBlur={() => {
+                          if (recordingPressedRef.current) stopRecording()
+                        }}
+                        disabled={!serviceWindow.open || quota?.blocked || !selectedCustomer.whatsapp_opted_in || sending || recording}
+                        aria-label="Maintenir pour enregistrer un vocal WhatsApp, relâcher pour envoyer"
+                        title="Maintenir pour parler · Relâcher pour envoyer · Appui bref pour verrouiller"
+                        className={`h-10 px-3 rounded-xl text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-40 touch-none select-none ${
+                          recording ? 'bg-red-600 text-white' : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-700 text-white'
+                        }`}
+                      >
+                        <MicIcon className="w-4 h-4" />
+                        {recording ? 'Relâche pour envoyer' : 'Vocal'}
+                      </button>
+                    )}
                     <button
                       type="submit"
                       disabled={!composerText.trim() || !serviceWindow.open || quota?.blocked || !selectedCustomer.whatsapp_opted_in || sending}
-                      className="h-10 px-4 rounded-xl bg-emerald-700 text-white text-[12.5px] font-medium disabled:opacity-40"
+                      className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-medium disabled:opacity-40"
                     >
                       {sending ? 'Envoi…' : 'Envoyer'}
                     </button>
@@ -749,7 +877,7 @@ export default function WhatsAppPage() {
                       OGG/Opus est envoyé comme note vocale. Sinon, le CRM tente un envoi comme document audio, sans conversion ; Meta peut refuser certains formats.
                     </div>
                     <div className="mt-1 text-[10px] text-slate-500">
-                      Appuie sur Vocal, parle, puis appuie sur « Terminer et envoyer ». Pour écrire dans WhatsApp, utilise « Continuer sur WhatsApp ».
+                      Maintiens le micro vert pendant que tu parles, puis relâche pour envoyer. Un appui bref verrouille l’enregistrement : tu peux ensuite choisir « Envoyer le vocal » ou « Annuler ».
                     </div>
                     {!selectedCustomer.whatsapp_opted_in && (
                       <p className="mt-2 text-[11px] text-amber-800">Le consentement du client est requis avant l’envoi.</p>
