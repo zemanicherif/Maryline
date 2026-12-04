@@ -2,10 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createWhatsAppDemoStore, isWhatsAppDemoMode } from './whatsapp-demo.js'
 
-test('demo mode is opt-in and never enabled for production', () => {
+test('demo mode can be explicitly enabled in production without WhatsApp credentials', () => {
   assert.equal(isWhatsAppDemoMode({ NODE_ENV: 'development', WHATSAPP_DEMO_MODE: 'true' }), true)
-  assert.equal(isWhatsAppDemoMode({ NODE_ENV: 'production', WHATSAPP_DEMO_MODE: 'true' }), false)
+  assert.equal(isWhatsAppDemoMode({ NODE_ENV: 'production', WHATSAPP_DEMO_MODE: 'true' }), true)
   assert.equal(isWhatsAppDemoMode({ NODE_ENV: 'development', WHATSAPP_DEMO_MODE: 'false' }), false)
+  assert.equal(isWhatsAppDemoMode({ NODE_ENV: 'production' }), true)
+  assert.equal(isWhatsAppDemoMode({ NODE_ENV: 'production', WHATSAPP_DEMO_MODE: 'false' }), false)
+  assert.equal(isWhatsAppDemoMode({
+    NODE_ENV: 'production',
+    WHATSAPP_ACCESS_TOKEN: 'configured-token',
+  }), false)
 })
 
 test('demo conversations simulate received and sent messages without a real WhatsApp transport', () => {

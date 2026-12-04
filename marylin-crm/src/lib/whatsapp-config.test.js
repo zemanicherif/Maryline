@@ -35,12 +35,18 @@ test('WhatsApp scheduler is optional and missing values do not count as configur
   assert.equal(status.ready, false)
 })
 
-test('demo mode is only reported in non-production environments', () => {
+test('demo mode is available in production before Meta is configured and can be disabled', () => {
   const localDemo = getWhatsAppSetupStatus({ WHATSAPP_DEMO_MODE: 'true', NODE_ENV: 'development' })
-  const production = getWhatsAppSetupStatus({ WHATSAPP_DEMO_MODE: 'true', NODE_ENV: 'production' })
+  const productionDemo = getWhatsAppSetupStatus({ NODE_ENV: 'production' })
+  const disabledProductionDemo = getWhatsAppSetupStatus({
+    WHATSAPP_DEMO_MODE: 'false',
+    NODE_ENV: 'production',
+  })
 
   assert.equal(localDemo.demo, true)
   assert.equal(localDemo.ready, true)
-  assert.equal(production.demo, false)
-  assert.equal(production.ready, false)
+  assert.equal(productionDemo.demo, true)
+  assert.equal(productionDemo.ready, true)
+  assert.equal(disabledProductionDemo.demo, false)
+  assert.equal(disabledProductionDemo.ready, false)
 })

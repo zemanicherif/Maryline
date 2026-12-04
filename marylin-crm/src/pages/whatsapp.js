@@ -647,7 +647,7 @@ export default function WhatsAppPage() {
 
         {demoMode && (
           <div role="status" className="mx-4 mt-3 rounded-xl border border-sky-300 bg-sky-50 px-4 py-2.5 text-[12px] text-sky-900">
-            Mode démo local : envoyer, recevoir, enregistrer un vocal, créer une commande et programmer un message ne contacte jamais Meta. Les données fictives reviennent à leur état initial au redémarrage du serveur local.
+            Mode démo : clients et conversations fictifs. Aucun envoi ne contacte Meta ni Supabase WhatsApp. Les modifications sont temporaires et peuvent disparaître lors du redémarrage ou du changement d’instance.
           </div>
         )}
 

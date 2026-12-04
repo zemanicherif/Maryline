@@ -32,7 +32,7 @@ async function readRawBody(req) {
 
 export default async function handler(req, res) {
   if (isWhatsAppDemoMode()) {
-    return res.status(404).json({ error: 'Le webhook Meta est désactivé en mode démo local.' })
+    return res.status(404).json({ error: 'Le webhook Meta est désactivé en mode démo.' })
   }
 
   if (req.method === 'GET') {

@@ -8,7 +8,17 @@ import {
 const DEMO_PHONE_NUMBER_ID = 'demo-phone-number'
 
 export function isWhatsAppDemoMode(env = process.env) {
-  return env.NODE_ENV !== 'production' && String(env.WHATSAPP_DEMO_MODE || '').trim().toLowerCase() === 'true'
+  const demoSetting = String(env.WHATSAPP_DEMO_MODE || '').trim().toLowerCase()
+  if (demoSetting === 'true') return true
+  if (demoSetting === 'false' || env.NODE_ENV !== 'production') return false
+
+  const metaVariables = [
+    'WHATSAPP_ACCESS_TOKEN',
+    'WHATSAPP_PHONE_NUMBER_ID',
+    'WHATSAPP_VERIFY_TOKEN',
+    'WHATSAPP_APP_SECRET',
+  ]
+  return !metaVariables.some((name) => String(env[name] || '').trim())
 }
 
 function makeCustomer(name, phone, lastInboundAt) {

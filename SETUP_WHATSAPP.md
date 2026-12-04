@@ -2,14 +2,14 @@
 
 Ce guide connecte MARYLINE CRM à l’API officielle WhatsApp Cloud API de Meta. Il faut un compte Meta développeur, un projet Supabase et le domaine Vercel du CRM. Les clés restent dans les variables d’environnement : ne les colle jamais dans une conversation, un ticket ou le code.
 
-## Tester d’abord en démo locale (sans Meta)
+## Montrer la démo avant de configurer WhatsApp
 
-1. Dans `marylin-crm/.env.local`, ajoute `WHATSAPP_DEMO_MODE=true`.
-2. Démarre le CRM localement, connecte-toi puis ouvre `/whatsapp`.
+1. Sur un déploiement Vercel de production sans identifiants Meta WhatsApp, `/whatsapp` affiche automatiquement la démo au lieu du message « WhatsApp n’est pas encore configuré ». Aucun réglage WhatsApp ou Supabase dédié à WhatsApp n’est requis pour montrer cet écran.
+2. Pour l’activer explicitement sur un environnement (par exemple l’aperçu d’une branche), règle `WHATSAPP_DEMO_MODE=true`. `WHATSAPP_DEMO_MODE=false` désactive la démo automatique.
 3. La démo fournit deux clients fictifs : une fenêtre de réponse ouverte et une fenêtre fermée. Tu peux simuler un message entrant, envoyer un texte ou enregistrer un vocal, créer/modifier une commande et programmer/annuler un message. Le bouton de test du planificateur simule l’heure d’exécution.
-4. Les envois et réceptions sont stockés uniquement en mémoire dans le serveur de développement. Ils ne contactent ni Meta ni Supabase et sont réinitialisés au redémarrage du serveur. Le quota initial de démonstration est fictif.
+4. Les interactions ne contactent jamais Meta ni les tables WhatsApp de Supabase. Les données sont temporaires : elles peuvent disparaître au redémarrage ou au changement d’instance, notamment sur Vercel. Le quota initial de démonstration est fictif. La connexion habituelle au CRM reste obligatoire.
 
-Le mode démo est désactivé par défaut et le serveur refuse de l’activer lorsque `NODE_ENV=production`. Ne déploie pas cette option comme un remplacement du numéro de test Meta : la démo ne teste pas le webhook réel, la connexion Supabase, ni l’acceptation des formats audio par Meta.
+La démo permet de présenter l’interface, mais ne teste ni le webhook réel, ni la connexion Supabase, ni l’acceptation des formats audio par Meta. Une fois les identifiants Meta configurés, l’intégration réelle prend automatiquement le relais, sauf si `WHATSAPP_DEMO_MODE=true` est explicitement conservé.
 
 ## 1. Préparer WhatsApp chez Meta
 
