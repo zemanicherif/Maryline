@@ -478,7 +478,7 @@ export default function WhatsAppPage() {
         recordingStartRef.current = 0
         stopWhenReadyRef.current = false
         if (!recordingCancelledRef.current) {
-          setError('Le micro a démarré trop tard. Maintiens le bouton pendant l’autorisation puis relâche pour envoyer.')
+          setError('Le micro a démarré trop tard. Appuie de nouveau sur le bouton vocal puis relâche pour préparer ton message.')
         }
         recordingCancelledRef.current = false
         setRecording(false)
@@ -576,7 +576,6 @@ export default function WhatsAppPage() {
   function handleVoicePointerDown(event) {
     if (sending || recording || event.button > 0) return
     event.preventDefault()
-    const pointerStartedAt = Date.now()
     startRecording()
 
     function removeListeners() {
@@ -586,13 +585,7 @@ export default function WhatsAppPage() {
     function onPointerUp() {
       removeListeners()
       if (recordingCancelledRef.current) return
-      if (Date.now() - pointerStartedAt < 350) {
-        recordingPressedRef.current = false
-        recordingLockedRef.current = true
-        setRecordingLocked(true)
-        return
-      }
-      stopRecording()
+      lockRecordingForReview()
     }
     function onPointerCancel() {
       removeListeners()
@@ -601,6 +594,13 @@ export default function WhatsAppPage() {
 
     window.addEventListener('pointerup', onPointerUp, { once: true })
     window.addEventListener('pointercancel', onPointerCancel, { once: true })
+  }
+
+  function lockRecordingForReview() {
+    if (!recordingStartRef.current) return
+    recordingPressedRef.current = false
+    recordingLockedRef.current = true
+    setRecordingLocked(true)
   }
 
   return (
@@ -826,9 +826,10 @@ export default function WhatsAppPage() {
                         <button
                           type="button"
                           onClick={() => stopRecording()}
+                          aria-label="Envoyer le vocal enregistré"
                           className="h-10 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-medium inline-flex items-center gap-1.5"
                         >
-                          Envoyer le vocal
+                          Envoyer
                         </button>
                         <button
                           type="button"
@@ -849,26 +850,26 @@ export default function WhatsAppPage() {
                           }
                         }}
                         onKeyUp={(event) => {
-                          if (event.key === ' ' || event.key === 'Enter') stopRecording()
+                          if (event.key === ' ' || event.key === 'Enter') lockRecordingForReview()
                         }}
                         onBlur={() => {
-                          if (recordingPressedRef.current) stopRecording()
+                          if (recordingPressedRef.current) lockRecordingForReview()
                         }}
                         disabled={!serviceWindow.open || quota?.blocked || !selectedCustomer.whatsapp_opted_in || sending || recording}
-                        aria-label="Maintenir pour enregistrer un vocal WhatsApp, relâcher pour envoyer"
-                        title="Maintenir pour parler · Relâcher pour envoyer · Appui bref pour verrouiller"
+                        aria-label="Maintenir pour enregistrer un vocal WhatsApp, puis appuyer sur Envoyer"
+                        title="Maintenir pour parler · Relâcher pour écouter avant d’envoyer"
                         className={`h-10 px-3 rounded-xl text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-40 touch-none select-none ${
                           recording ? 'bg-red-600 text-white' : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-700 text-white'
                         }`}
                       >
                         <MicIcon className="w-4 h-4" />
-                        {recording ? 'Relâche pour envoyer' : 'Vocal'}
+                        {recording ? 'Relâche puis envoie' : 'Vocal'}
                       </button>
                     )}
                     <button
                       type="submit"
                       disabled={!composerText.trim() || !serviceWindow.open || quota?.blocked || !selectedCustomer.whatsapp_opted_in || sending}
-                      className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-medium disabled:opacity-40"
+                      className="h-10 px-4 rounded-xl bg-slate-900 hover:bg-black text-white text-[12.5px] font-medium disabled:opacity-40"
                     >
                       {sending ? 'Envoi…' : 'Envoyer'}
                     </button>
@@ -877,7 +878,7 @@ export default function WhatsAppPage() {
                       OGG/Opus est envoyé comme note vocale. Sinon, le CRM tente un envoi comme document audio, sans conversion ; Meta peut refuser certains formats.
                     </div>
                     <div className="mt-1 text-[10px] text-slate-500">
-                      Maintiens le micro vert pendant que tu parles, puis relâche pour envoyer. Un appui bref verrouille l’enregistrement : tu peux ensuite choisir « Envoyer le vocal » ou « Annuler ».
+                      Maintiens le micro vert pendant que tu parles, puis relâche. Le vocal n’est pas envoyé tout de suite : appuie ensuite sur « Envoyer » ou « Annuler ».
                     </div>
                     {!selectedCustomer.whatsapp_opted_in && (
                       <p className="mt-2 text-[11px] text-amber-800">Le consentement du client est requis avant l’envoi.</p>
