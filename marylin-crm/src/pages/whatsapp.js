@@ -8,6 +8,7 @@ import {
   getWhatsAppQuotaState,
 } from '../lib/whatsapp-rules'
 import { subscribeToWhatsAppChanges } from '../lib/whatsapp-realtime'
+import { encodePcmWav } from '../lib/audio-utils'
 
 function formatTime(value) {
   if (!value) return ''
@@ -71,9 +72,8 @@ export default function WhatsAppPage() {
   const [recording, setRecording] = useState(false)
   const [recordingLocked, setRecordingLocked] = useState(false)
   const [scheduleOpen, setScheduleOpen] = useState(false)
-  const recorderRef = useRef(null)
   const streamRef = useRef(null)
-  const recordingChunksRef = useRef([])
+  const audioCaptureRef = useRef(null)
   const recordingStartRef = useRef(0)
   const recordingTooLargeRef = useRef(false)
   const recordingPressedRef = useRef(false)
@@ -210,6 +210,16 @@ export default function WhatsAppPage() {
   useEffect(() => () => {
     demoAudioUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
     demoAudioUrlsRef.current.clear()
+    const capture = audioCaptureRef.current
+    if (capture) {
+      capture.processor.onaudioprocess = null
+      capture.source.disconnect()
+      capture.processor.disconnect()
+      capture.silentGain.disconnect()
+      capture.stream.getTracks().forEach((track) => track.stop())
+      if (capture.audioContext.state !== 'closed') capture.audioContext.close()
+    }
+    streamRef.current?.getTracks().forEach((track) => track.stop())
   }, [])
 
   const refreshConversation = useCallback(async () => {
@@ -779,17 +789,17 @@ export default function WhatsAppPage() {
 
   async function startRecording() {
     if (recording || sending) return
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    if (!navigator.mediaDevices?.getUserMedia) {
       setError('Ce navigateur ne permet pas l’enregistrement de vocaux.')
       return
     }
 
+    let audioContext
     try {
       recordingPressedRef.current = true
       recordingLockedRef.current = false
       recordingCancelledRef.current = false
       stopWhenReadyRef.current = false
-      recordingChunksRef.current = []
       recordingTooLargeRef.current = false
       recordingStartRef.current = Date.now()
       setRecording(true)
@@ -808,58 +818,61 @@ export default function WhatsAppPage() {
         return
       }
       streamRef.current = stream
-      const preferredType = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus']
-        .find((type) => MediaRecorder.isTypeSupported(type))
-      const recorder = new MediaRecorder(stream, preferredType ? { mimeType: preferredType } : undefined)
-      recorderRef.current = recorder
-      recorder.ondataavailable = (event) => {
-        if (!event.data?.size) return
-        const totalSize = recordingChunksRef.current.reduce((sum, chunk) => sum + chunk.size, 0) + event.data.size
-        if (totalSize > 2.8 * 1024 * 1024) {
+      const AudioContext = window.AudioContext || window.webkitAudioContext
+      if (!AudioContext) throw new Error('Ce navigateur ne prend pas en charge la capture audio.')
+      try {
+        audioContext = new AudioContext({ sampleRate: 16000 })
+      } catch {
+        audioContext = new AudioContext()
+      }
+      await audioContext.resume()
+      const source = audioContext.createMediaStreamSource(stream)
+      const processor = audioContext.createScriptProcessor(4096, 1, 1)
+      const silentGain = audioContext.createGain()
+      silentGain.gain.value = 0
+      const capture = {
+        audioContext,
+        sampleRate: audioContext.sampleRate,
+        stream,
+        source,
+        processor,
+        silentGain,
+        chunks: [],
+        sampleCount: 0,
+      }
+      processor.onaudioprocess = (event) => {
+        const samples = event.inputBuffer.getChannelData(0).slice()
+        capture.chunks.push(samples)
+        capture.sampleCount += samples.length
+        if (capture.sampleCount * 16000 / capture.sampleRate * 2 > 2.8 * 1024 * 1024 - 44) {
           recordingTooLargeRef.current = true
-          recorder.stop()
-          return
-        }
-        recordingChunksRef.current.push(event.data)
-      }
-      recorder.onerror = () => {
-        setError('L’enregistrement du vocal a échoué.')
-        setRecording(false)
-        setRecordingLocked(false)
-        recordingPressedRef.current = false
-        recordingLockedRef.current = false
-        recordingStartRef.current = 0
-        stream.getTracks().forEach((track) => track.stop())
-        streamRef.current = null
-      }
-      recorder.onstop = async () => {
-        const duration = Math.max(1, Math.round((Date.now() - recordingStartRef.current) / 1000))
-        stream.getTracks().forEach((track) => track.stop())
-        streamRef.current = null
-        recorderRef.current = null
-        recordingPressedRef.current = false
-        recordingStartRef.current = 0
-        setRecording(false)
-        setRecordingLocked(false)
-        recordingLockedRef.current = false
-        if (recordingCancelledRef.current) {
-          recordingChunksRef.current = []
-          recordingCancelledRef.current = false
-          return
-        }
-        if (recordingTooLargeRef.current) {
+          capture.chunks = []
+          processor.onaudioprocess = null
+          source.disconnect()
+          processor.disconnect()
+          silentGain.disconnect()
+          stream.getTracks().forEach((track) => track.stop())
+          streamRef.current = null
+          audioCaptureRef.current = null
+          recordingStartRef.current = 0
+          recordingPressedRef.current = false
+          recordingLockedRef.current = false
+          setRecording(false)
+          setRecordingLocked(false)
           setError('Le vocal dépasse 2,8 Mo. Enregistre un message plus court.')
-          return
+          if (audioContext.state !== 'closed') audioContext.close().catch((closeError) => {
+            console.error('WhatsApp audio context close error:', closeError)
+          })
         }
-        const blob = new Blob(recordingChunksRef.current, { type: recorder.mimeType || 'audio/webm' })
-        if (!blob.size) {
-          setError('Aucun audio n’a été enregistré.')
-          return
-        }
-        await sendAudio(blob, duration)
       }
-      recorder.start(250)
-      if (stopWhenReadyRef.current) recorder.stop()
+      source.connect(processor)
+      processor.connect(silentGain)
+      silentGain.connect(audioContext.destination)
+      audioCaptureRef.current = capture
+      if (stopWhenReadyRef.current) {
+        stopWhenReadyRef.current = false
+        await stopRecording()
+      }
     } catch (recordError) {
       recordingPressedRef.current = false
       recordingLockedRef.current = false
@@ -867,7 +880,17 @@ export default function WhatsAppPage() {
       stopWhenReadyRef.current = false
       streamRef.current?.getTracks().forEach((track) => track.stop())
       streamRef.current = null
-      recorderRef.current = null
+      const capture = audioCaptureRef.current
+      if (capture) {
+        capture.processor.onaudioprocess = null
+        capture.source.disconnect()
+        capture.processor.disconnect()
+        capture.silentGain.disconnect()
+        audioCaptureRef.current = null
+        if (capture.audioContext.state !== 'closed') await capture.audioContext.close()
+      } else if (audioContext && audioContext.state !== 'closed') {
+        await audioContext.close()
+      }
       setRecording(false)
       setRecordingLocked(false)
       console.error('WhatsApp microphone error:', recordError)
@@ -875,7 +898,7 @@ export default function WhatsAppPage() {
     }
   }
 
-  function stopRecording(cancel = false) {
+  async function stopRecording(cancel = false) {
     const hadActiveRecording = recordingPressedRef.current
       || recordingLockedRef.current
       || recording
@@ -885,14 +908,54 @@ export default function WhatsAppPage() {
     setRecordingLocked(false)
     if (cancel) {
       recordingCancelledRef.current = true
-      recordingChunksRef.current = []
       stopWhenReadyRef.current = false
     }
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      recorderRef.current.stop()
-    } else if (hadActiveRecording) {
+    const capture = audioCaptureRef.current
+    if (!capture && hadActiveRecording) {
       stopWhenReadyRef.current = !cancel
       if (cancel && !streamRef.current) setRecording(false)
+      return
+    }
+    if (!capture) return
+
+    audioCaptureRef.current = null
+    capture.processor.onaudioprocess = null
+    capture.source.disconnect()
+    capture.processor.disconnect()
+    capture.silentGain.disconnect()
+    capture.stream.getTracks().forEach((track) => track.stop())
+    streamRef.current = null
+    if (capture.audioContext.state !== 'closed') await capture.audioContext.close()
+
+    recordingPressedRef.current = false
+    recordingLockedRef.current = false
+    recordingStartRef.current = 0
+    setRecording(false)
+    setRecordingLocked(false)
+
+    if (cancel || recordingCancelledRef.current) {
+      recordingCancelledRef.current = false
+      return
+    }
+    if (recordingTooLargeRef.current) {
+      setError('Le vocal dépasse 2,8 Mo. Enregistre un message plus court.')
+      return
+    }
+    if (!capture.sampleCount) {
+      setError('Aucun audio n’a été enregistré.')
+      return
+    }
+
+    try {
+      const blob = encodePcmWav(capture.chunks, capture.sampleRate)
+      if (!blob.size || blob.size > 2.8 * 1024 * 1024) {
+        throw new Error('Le vocal dépasse 2,8 Mo. Enregistre un message plus court.')
+      }
+      const duration = Math.max(1, Math.round(capture.sampleCount / capture.sampleRate))
+      await sendAudio(blob, duration)
+    } catch (audioError) {
+      console.error('WhatsApp audio encoding error:', audioError)
+      setError(audioError.message || 'Impossible de préparer le vocal enregistré.')
     }
   }
 
@@ -1198,7 +1261,7 @@ export default function WhatsAppPage() {
                     </button>
                     </form>
                     <div className="mt-1 text-[10px] text-slate-500">
-                      OGG/Opus est envoyé comme note vocale. Sinon, le CRM tente un envoi comme document audio, sans conversion ; Meta peut refuser certains formats.
+                      Les vocaux sont enregistrés en WAV pour rester lisibles dans le CRM. WhatsApp les reçoit comme fichier audio joint, pas comme note vocale native.
                     </div>
                     <div className="mt-1 text-[10px] text-slate-500">
                       Maintiens le micro vert pendant que tu parles, puis relâche. Le vocal n’est pas envoyé tout de suite : appuie ensuite sur « Envoyer » ou « Annuler ».
