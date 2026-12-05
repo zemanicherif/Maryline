@@ -4,10 +4,10 @@ Ce guide connecte MARYLINE CRM à l’API officielle WhatsApp Cloud API de Meta.
 
 ## Montrer la démo avant de configurer WhatsApp
 
-1. Sur un déploiement Vercel de production sans identifiants Meta WhatsApp, `/whatsapp` affiche automatiquement la démo au lieu du message « WhatsApp n’est pas encore configuré ». Aucun réglage WhatsApp ou Supabase dédié à WhatsApp n’est requis pour montrer cet écran.
+1. Sur un déploiement Vercel de production sans configuration complète Meta et Supabase pour WhatsApp, `/whatsapp` affiche automatiquement la démo au lieu du message « WhatsApp n’est pas encore configuré ». Aucun réglage WhatsApp ou Supabase dédié à WhatsApp n’est requis pour montrer cet écran.
 2. Pour l’activer explicitement sur un environnement (par exemple l’aperçu d’une branche), règle `WHATSAPP_DEMO_MODE=true`. `WHATSAPP_DEMO_MODE=false` désactive la démo automatique.
 3. La démo fournit deux clients fictifs : une fenêtre de réponse ouverte et une fenêtre fermée. Tu peux simuler un message entrant, envoyer un texte ou enregistrer un vocal, créer/modifier une commande et programmer/annuler un message. Le bouton de test du planificateur simule l’heure d’exécution.
-4. Les interactions ne contactent jamais Meta ni les tables WhatsApp de Supabase. Les données sont temporaires : elles peuvent disparaître au redémarrage ou au changement d’instance, notamment sur Vercel. Le quota initial de démonstration est fictif. La connexion habituelle au CRM reste obligatoire.
+4. Les interactions de démonstration (textes, enregistrements vocaux, commandes, rappels et programmations) restent dans la mémoire de la page ouverte et ne contactent jamais Meta ni les tables WhatsApp de Supabase. Elles disparaissent au rechargement. Le quota initial et le vocal d’exemple sont fictifs. La connexion habituelle au CRM reste obligatoire.
 
 La démo permet de présenter l’interface, mais ne teste ni le webhook réel, ni la connexion Supabase, ni l’acceptation des formats audio par Meta. Une fois les identifiants Meta configurés, l’intégration réelle prend automatiquement le relais, sauf si `WHATSAPP_DEMO_MODE=true` est explicitement conservé.
 

@@ -11,7 +11,32 @@ test('demo mode can be explicitly enabled in production without WhatsApp credent
   assert.equal(isWhatsAppDemoMode({
     NODE_ENV: 'production',
     WHATSAPP_ACCESS_TOKEN: 'configured-token',
+  }), true)
+  assert.equal(isWhatsAppDemoMode({
+    NODE_ENV: 'production',
+    WHATSAPP_ACCESS_TOKEN: 'configured-token',
+    WHATSAPP_PHONE_NUMBER_ID: 'phone-id',
+    WHATSAPP_VERIFY_TOKEN: 'verify-token',
+    WHATSAPP_APP_SECRET: 'app-secret',
+    SUPABASE_URL: 'https://project.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'service-key',
+    SUPABASE_ANON_KEY: 'anon-key',
+    SUPABASE_JWT_SECRET: 'jwt-secret',
   }), false)
+})
+
+test('demo customers and sample audio use stable IDs across server instances', () => {
+  const firstInstance = createWhatsAppDemoStore()
+  const secondInstance = createWhatsAppDemoStore()
+  const firstCustomers = firstInstance.getCustomers()
+  const secondCustomers = secondInstance.getCustomers()
+
+  assert.deepEqual(firstCustomers.map((customer) => customer.id), secondCustomers.map((customer) => customer.id))
+  const firstVoice = firstInstance.getMessages(firstCustomers[0].id).find((message) => message.type === 'audio')
+  const secondVoice = secondInstance.getMessages(secondCustomers[0].id).find((message) => message.type === 'audio')
+  assert.equal(firstVoice.id, secondVoice.id)
+  assert.deepEqual(firstInstance.getMedia(firstVoice.id).bytes, secondInstance.getMedia(secondVoice.id).bytes)
+  assert.ok(firstInstance.getMedia(firstVoice.id).bytes.some((byte) => byte !== 0))
 })
 
 test('demo conversations simulate received and sent messages without a real WhatsApp transport', () => {

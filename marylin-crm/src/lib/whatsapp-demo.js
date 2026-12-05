@@ -6,25 +6,39 @@ import {
 } from './whatsapp-rules.js'
 
 const DEMO_PHONE_NUMBER_ID = 'demo-phone-number'
+const DEMO_CUSTOMER_IDS = [
+  '00000000-0000-4000-8000-000000000001',
+  '00000000-0000-4000-8000-000000000002',
+]
+const DEMO_MESSAGE_IDS = [
+  '00000000-0000-4000-8000-000000000101',
+  '00000000-0000-4000-8000-000000000102',
+  '00000000-0000-4000-8000-000000000103',
+  '00000000-0000-4000-8000-000000000104',
+]
 
 export function isWhatsAppDemoMode(env = process.env) {
   const demoSetting = String(env.WHATSAPP_DEMO_MODE || '').trim().toLowerCase()
   if (demoSetting === 'true') return true
   if (demoSetting === 'false' || env.NODE_ENV !== 'production') return false
 
-  const metaVariables = [
+  const integrationVariables = [
     'WHATSAPP_ACCESS_TOKEN',
     'WHATSAPP_PHONE_NUMBER_ID',
     'WHATSAPP_VERIFY_TOKEN',
     'WHATSAPP_APP_SECRET',
+    'SUPABASE_URL',
+    'SUPABASE_SERVICE_ROLE_KEY',
+    'SUPABASE_ANON_KEY',
+    'SUPABASE_JWT_SECRET',
   ]
-  return !metaVariables.some((name) => String(env[name] || '').trim())
+  return !integrationVariables.every((name) => String(env[name] || '').trim())
 }
 
-function makeCustomer(name, phone, lastInboundAt) {
+function makeCustomer(name, phone, lastInboundAt, id = randomUUID()) {
   const timestamp = new Date().toISOString()
   return {
-    id: randomUUID(),
+    id,
     whatsapp_user_id: phone,
     phone_number: phone,
     name,
@@ -38,7 +52,7 @@ function makeCustomer(name, phone, lastInboundAt) {
 
 function makeDemoAudio() {
   const sampleRate = 8000
-  const sampleCount = 2400
+  const sampleCount = 9600
   const data = Buffer.alloc(sampleCount * 2)
   const wav = Buffer.alloc(44 + data.length)
   wav.write('RIFF', 0)
@@ -54,6 +68,12 @@ function makeDemoAudio() {
   wav.writeUInt16LE(16, 34)
   wav.write('data', 36)
   wav.writeUInt32LE(data.length, 40)
+  for (let index = 0; index < sampleCount; index += 1) {
+    const time = index / sampleRate
+    const envelope = Math.min(1, time * 12) * Math.max(0, Math.min(1, (1.2 - time) * 5))
+    const sample = Math.sin(2 * Math.PI * 440 * time) * envelope * 5000
+    data.writeInt16LE(Math.round(sample), index * 2)
+  }
   data.copy(wav, 44)
   return wav
 }
@@ -82,36 +102,51 @@ function createInitialState(now) {
   const recentCustomer = makeCustomer(
     'Awa Traoré (démo)',
     '2250700000011',
-    new Date(currentTime - 5 * 60 * 1000).toISOString()
+    new Date(currentTime - 5 * 60 * 1000).toISOString(),
+    DEMO_CUSTOMER_IDS[0]
   )
   const expiredCustomer = makeCustomer(
     'Mariam Koné (fenêtre fermée)',
     '2250700000022',
-    new Date(currentTime - 25 * 60 * 60 * 1000).toISOString()
+    new Date(currentTime - 25 * 60 * 60 * 1000).toISOString(),
+    DEMO_CUSTOMER_IDS[1]
   )
   const firstInboundAt = recentCustomer.last_inbound_at
   const messages = [
-    makeMessage(recentCustomer.id, 'inbound', 'Bonjour, est-ce que la robe en lin est disponible ?', firstInboundAt),
+    makeMessage(
+      recentCustomer.id,
+      'inbound',
+      'Bonjour, est-ce que la robe en lin est disponible ?',
+      firstInboundAt,
+      { id: DEMO_MESSAGE_IDS[0] }
+    ),
     makeMessage(
       recentCustomer.id,
       'outbound',
       'Bonjour Awa, oui ! Je vérifie les tailles et je reviens vers vous.',
-      new Date(currentTime - 3 * 60 * 1000).toISOString()
+      new Date(currentTime - 3 * 60 * 1000).toISOString(),
+      { id: DEMO_MESSAGE_IDS[1] }
     ),
     makeMessage(
       expiredCustomer.id,
       'inbound',
       'Merci, je vous recontacte plus tard.',
-      expiredCustomer.last_inbound_at
+      expiredCustomer.last_inbound_at,
+      { id: DEMO_MESSAGE_IDS[2] }
     ),
   ]
   const media = new Map()
   const sampleVoice = makeMessage(
     recentCustomer.id,
     'inbound',
-    'Vocal de démonstration',
+    'Audio de démonstration — son de test',
     new Date(currentTime - 2 * 60 * 1000).toISOString(),
-    { type: 'audio', media_path: `${recentCustomer.id}/${randomUUID()}.wav`, mime_type: 'audio/wav' }
+    {
+      id: DEMO_MESSAGE_IDS[3],
+      type: 'audio',
+      media_path: `${recentCustomer.id}/${DEMO_MESSAGE_IDS[3]}.wav`,
+      mime_type: 'audio/wav',
+    }
   )
   messages.push(sampleVoice)
   media.set(sampleVoice.id, { bytes: makeDemoAudio(), mimeType: 'audio/wav' })

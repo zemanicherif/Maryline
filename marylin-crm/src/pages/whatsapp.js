@@ -26,6 +26,28 @@ function formatLocalDateTimeInput(milliseconds) {
   return date.toISOString().slice(0, 16)
 }
 
+function createDemoId() {
+  return globalThis.crypto?.randomUUID?.() || `demo-${Date.now()}-${Math.random().toString(16).slice(2)}`
+}
+
+function createDemoMessage(customerId, direction, body, extra = {}) {
+  const timestamp = new Date().toISOString()
+  return {
+    id: createDemoId(),
+    customer_id: customerId,
+    direction,
+    type: 'text',
+    body,
+    media_path: null,
+    mime_type: null,
+    status: direction === 'inbound' ? 'received' : 'delivered',
+    status_updated_at: timestamp,
+    sent_by: direction === 'outbound' ? 'demo-member' : null,
+    created_at: timestamp,
+    ...extra,
+  }
+}
+
 export default function WhatsAppPage() {
   const [customers, setCustomers] = useState([])
   const [messages, setMessages] = useState([])
@@ -59,11 +81,46 @@ export default function WhatsAppPage() {
   const recordingCancelledRef = useRef(false)
   const stopWhenReadyRef = useRef(false)
   const loadVersionRef = useRef(0)
+  const demoStateRef = useRef(null)
+  const demoAudioUrlsRef = useRef(new Set())
   const [orderForm, setOrderForm] = useState({ item: '', amount: '' })
   const [scheduleForm, setScheduleForm] = useState({ body: '', scheduledFor: '' })
   const [reminderForm, setReminderForm] = useState({ title: '', remindAt: '' })
 
+  const updateDemoState = useCallback((updater, customerId) => {
+    const nextState = updater(demoStateRef.current)
+    demoStateRef.current = nextState
+    setCustomers(nextState.customers)
+    setUsage(nextState.usage)
+    if (customerId) {
+      setSelectedCustomer(nextState.customers.find((customer) => customer.id === customerId) || null)
+      setMessages(nextState.messagesByCustomer[customerId] || [])
+      setOrders(nextState.orders.filter((order) => order.customer_id === customerId))
+      setScheduledMessages(nextState.scheduledMessages.filter((message) => message.customer_id === customerId))
+      setTeamReminders(nextState.teamReminders.filter((reminder) => reminder.customer_id === customerId))
+    }
+    return nextState
+  }, [])
+
   const loadConversation = useCallback(async (customerId) => {
+    if (demoStateRef.current) {
+      const state = demoStateRef.current
+      const selectedCustomer = customerId
+        ? state.customers.find((customer) => customer.id === customerId) || null
+        : null
+      if (customerId && !selectedCustomer) throw new Error('Ce client de démonstration est introuvable.')
+      setConfigured(true)
+      setDemoMode(true)
+      setCustomers(state.customers)
+      setUsage(state.usage)
+      setSelectedCustomer(selectedCustomer)
+      setMessages(customerId ? state.messagesByCustomer[customerId] || [] : [])
+      setOrders(customerId ? state.orders.filter((order) => order.customer_id === customerId) : [])
+      setScheduledMessages(customerId ? state.scheduledMessages.filter((message) => message.customer_id === customerId) : [])
+      setTeamReminders(customerId ? state.teamReminders.filter((reminder) => reminder.customer_id === customerId) : [])
+      return { configured: true, demo: true, customers: state.customers, selectedCustomer }
+    }
+
     const requestId = ++loadVersionRef.current
     const url = customerId
       ? `/api/whatsapp/conversations?customerId=${encodeURIComponent(customerId)}`
@@ -71,6 +128,43 @@ export default function WhatsAppPage() {
     const response = await fetch(url)
     const data = await response.json()
     if (!response.ok) throw new Error(data.error || 'Impossible de charger la conversation WhatsApp.')
+    if (data.demo) {
+      const messagesByCustomer = {}
+      const seedCustomers = data.customers || []
+      for (const customer of seedCustomers) {
+        const seedResponse = customerId === customer.id ? response : await fetch(
+          `/api/whatsapp/conversations?customerId=${encodeURIComponent(customer.id)}`
+        )
+        const seedData = customerId === customer.id ? data : await seedResponse.json()
+        if (!seedResponse.ok) {
+          throw new Error(seedData.error || 'Impossible de charger les exemples de conversation.')
+        }
+        messagesByCustomer[customer.id] = seedData.messages || []
+      }
+      demoStateRef.current = {
+        customers: seedCustomers,
+        messagesByCustomer,
+        orders: [],
+        scheduledMessages: [],
+        teamReminders: [],
+        usage: data.usage || { sent: 0, remaining: 1000, limit: 1000 },
+      }
+      const state = demoStateRef.current
+      const selectedCustomer = customerId
+        ? state.customers.find((customer) => customer.id === customerId) || null
+        : null
+      if (requestId !== loadVersionRef.current) return data
+      setConfigured(true)
+      setDemoMode(true)
+      setCustomers(state.customers)
+      setUsage(state.usage)
+      setSelectedCustomer(selectedCustomer)
+      setMessages(customerId ? state.messagesByCustomer[customerId] || [] : [])
+      setOrders([])
+      setScheduledMessages([])
+      setTeamReminders([])
+      return { ...data, selectedCustomer, messages: customerId ? state.messagesByCustomer[customerId] || [] : [] }
+    }
     let relatedOrders = []
     let relatedScheduledMessages = []
     let relatedTeamReminders = []
@@ -111,6 +205,11 @@ export default function WhatsAppPage() {
       setTeamReminders([])
     }
     return data
+  }, [])
+
+  useEffect(() => () => {
+    demoAudioUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
+    demoAudioUrlsRef.current.clear()
   }, [])
 
   const refreshConversation = useCallback(async () => {
@@ -220,6 +319,23 @@ export default function WhatsAppPage() {
     setSending(true)
     setError('')
     try {
+      if (demoMode) {
+        const message = createDemoMessage(selectedCustomer.id, 'outbound', composerText.trim())
+        updateDemoState((state) => ({
+          ...state,
+          messagesByCustomer: {
+            ...state.messagesByCustomer,
+            [selectedCustomer.id]: [...(state.messagesByCustomer[selectedCustomer.id] || []), message],
+          },
+          customers: state.customers.map((customer) => customer.id === selectedCustomer.id
+            ? { ...customer, updated_at: message.created_at }
+            : customer),
+          usage: { ...state.usage, sent: state.usage.sent + 1, remaining: Math.max(0, state.usage.remaining - 1) },
+        }), selectedCustomer.id)
+        setComposerText('')
+        setError('')
+        return
+      }
       const response = await fetch('/api/whatsapp/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -243,6 +359,35 @@ export default function WhatsAppPage() {
     setCreatingCustomer(true)
     setError('')
     try {
+      if (demoMode) {
+        const phoneNumber = customerForm.phoneNumber.replace(/\D/g, '')
+        if (!/^[1-9]\d{6,14}$/.test(phoneNumber)) throw new Error('Saisis un numéro international valide pour la démonstration.')
+        if (!customerForm.optedIn) throw new Error('Confirme le consentement du client.')
+        if (customers.some((customer) => customer.phone_number === phoneNumber)) {
+          throw new Error('Ce numéro existe déjà dans les clients de démonstration.')
+        }
+        const timestamp = new Date().toISOString()
+        const customer = {
+          id: createDemoId(),
+          whatsapp_user_id: phoneNumber,
+          phone_number: phoneNumber,
+          name: customerForm.name.trim() || phoneNumber,
+          whatsapp_opted_in: true,
+          opted_in_at: timestamp,
+          last_inbound_at: null,
+          created_at: timestamp,
+          updated_at: timestamp,
+        }
+        updateDemoState((state) => ({
+          ...state,
+          customers: [customer, ...state.customers],
+          messagesByCustomer: { ...state.messagesByCustomer, [customer.id]: [] },
+        }), customer.id)
+        setActiveCustomerId(customer.id)
+        setCustomerForm({ name: '', phoneNumber: '', optedIn: false })
+        setCreatingCustomer(false)
+        return
+      }
       const response = await fetch('/api/whatsapp/conversations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -266,6 +411,26 @@ export default function WhatsAppPage() {
     event.preventDefault()
     if (!selectedCustomer) return
     try {
+      if (demoMode) {
+        const totalAmount = Number(orderForm.amount)
+        if (!Number.isFinite(totalAmount) || totalAmount < 0) throw new Error('Montant de commande invalide.')
+        const timestamp = new Date().toISOString()
+        const order = {
+          id: createDemoId(),
+          customer_id: selectedCustomer.id,
+          order_number: `DEMO-${createDemoId().slice(-8).toUpperCase()}`,
+          status: 'pending',
+          items: orderForm.item ? [{ name: orderForm.item, quantity: 1 }] : [],
+          total_amount: totalAmount,
+          currency: 'XOF',
+          notes: orderForm.item.trim(),
+          created_at: timestamp,
+          updated_at: timestamp,
+        }
+        updateDemoState((state) => ({ ...state, orders: [order, ...state.orders] }), selectedCustomer.id)
+        setOrderForm({ item: '', amount: '' })
+        return
+      }
       const response = await fetch('/api/whatsapp/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -288,6 +453,18 @@ export default function WhatsAppPage() {
 
   async function changeOrderStatus(orderId, status) {
     try {
+      if (demoMode) {
+        if (!['pending', 'confirmed', 'paid', 'shipped', 'delivered', 'cancelled'].includes(status)) {
+          throw new Error('Le statut de cette commande est invalide.')
+        }
+        updateDemoState((state) => ({
+          ...state,
+          orders: state.orders.map((order) => order.id === orderId
+            ? { ...order, status, updated_at: new Date().toISOString() }
+            : order),
+        }), selectedCustomer.id)
+        return
+      }
       const response = await fetch('/api/whatsapp/orders', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -306,6 +483,32 @@ export default function WhatsAppPage() {
     event.preventDefault()
     if (!selectedCustomer) return
     try {
+      if (demoMode) {
+        const scheduledFor = new Date(scheduleForm.scheduledFor).getTime()
+        if (!scheduleForm.body.trim() || scheduleForm.body.trim().length > 4096) {
+          throw new Error('Le message programmé doit contenir entre 1 et 4 096 caractères.')
+        }
+        if (!serviceWindow.open || !Number.isFinite(scheduledFor) || scheduledFor <= Date.now()
+          || scheduledFor >= new Date(serviceWindow.closesAt).getTime()) {
+          throw new Error('Choisis une heure future pendant la fenêtre client de 24 h.')
+        }
+        const timestamp = new Date().toISOString()
+        const message = {
+          id: createDemoId(),
+          customer_id: selectedCustomer.id,
+          body: scheduleForm.body.trim(),
+          scheduled_for: new Date(scheduledFor).toISOString(),
+          status: 'pending',
+          sent_at: null,
+          error_message: null,
+          created_by: 'demo-member',
+          created_at: timestamp,
+          updated_at: timestamp,
+        }
+        updateDemoState((state) => ({ ...state, scheduledMessages: [...state.scheduledMessages, message] }), selectedCustomer.id)
+        setScheduleForm({ body: '', scheduledFor: '' })
+        return
+      }
       const response = await fetch('/api/whatsapp/scheduled', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -327,6 +530,15 @@ export default function WhatsAppPage() {
 
   async function cancelScheduledMessage(id) {
     try {
+      if (demoMode) {
+        updateDemoState((state) => ({
+          ...state,
+          scheduledMessages: state.scheduledMessages.map((message) => message.id === id && message.status === 'pending'
+            ? { ...message, status: 'cancelled', updated_at: new Date().toISOString() }
+            : message),
+        }), selectedCustomer.id)
+        return
+      }
       const response = await fetch('/api/whatsapp/scheduled', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
@@ -345,6 +557,32 @@ export default function WhatsAppPage() {
     event.preventDefault()
     if (!selectedCustomer) return
     try {
+      if (demoMode) {
+        const remindAt = new Date(reminderForm.remindAt).getTime()
+        if (!reminderForm.title.trim() || reminderForm.title.trim().length > 200) {
+          throw new Error('Le rappel doit avoir un titre de 1 à 200 caractères.')
+        }
+        if (!Number.isFinite(remindAt) || remindAt <= Date.now()) {
+          throw new Error('Choisis une date et une heure futures pour ce rappel.')
+        }
+        const timestamp = new Date().toISOString()
+        const reminder = {
+          id: createDemoId(),
+          customer_id: selectedCustomer.id,
+          customer_name: selectedCustomer.name,
+          customer_phone: selectedCustomer.phone_number,
+          title: reminderForm.title.trim(),
+          remind_at: new Date(remindAt).toISOString(),
+          status: 'pending',
+          created_by: 'demo-member',
+          completed_at: null,
+          created_at: timestamp,
+          updated_at: timestamp,
+        }
+        updateDemoState((state) => ({ ...state, teamReminders: [...state.teamReminders, reminder] }), selectedCustomer.id)
+        setReminderForm({ title: '', remindAt: '' })
+        return
+      }
       const response = await fetch('/api/whatsapp/reminders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -366,6 +604,17 @@ export default function WhatsAppPage() {
 
   async function updateTeamReminder(id, status) {
     try {
+      if (demoMode) {
+        if (!['done', 'cancelled'].includes(status)) throw new Error('Le statut du rappel est invalide.')
+        const timestamp = new Date().toISOString()
+        updateDemoState((state) => ({
+          ...state,
+          teamReminders: state.teamReminders.map((reminder) => reminder.id === id && reminder.status === 'pending'
+            ? { ...reminder, status, completed_at: status === 'done' ? timestamp : null, updated_at: timestamp }
+            : reminder),
+        }), selectedCustomer.id)
+        return
+      }
       const response = await fetch('/api/whatsapp/reminders', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -382,23 +631,65 @@ export default function WhatsAppPage() {
 
   async function simulateIncomingMessage() {
     if (!selectedCustomer || !demoMode) return
-    try {
-      const response = await fetch('/api/whatsapp/conversations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ demoAction: 'receive', customerId: selectedCustomer.id }),
-      })
-      const data = await response.json()
-      if (!response.ok) throw new Error(data.error || 'Impossible de simuler le message reçu.')
-      await loadConversation(selectedCustomer.id)
-    } catch (simulationError) {
-      console.error('WhatsApp demo incoming message error:', simulationError)
-      setError(simulationError.message || 'Impossible de simuler le message reçu.')
-    }
+    const sampleTexts = [
+      'Bonjour, vous avez encore ma taille ?',
+      'Merci beaucoup, je vais passer demain.',
+      'Est-ce que la livraison est possible ?',
+    ]
+    const message = createDemoMessage(
+      selectedCustomer.id,
+      'inbound',
+      sampleTexts[Math.floor(Math.random() * sampleTexts.length)]
+    )
+    updateDemoState((state) => ({
+      ...state,
+      customers: state.customers.map((customer) => customer.id === selectedCustomer.id
+        ? { ...customer, last_inbound_at: message.created_at, updated_at: message.created_at }
+        : customer),
+      messagesByCustomer: {
+        ...state.messagesByCustomer,
+        [selectedCustomer.id]: [...(state.messagesByCustomer[selectedCustomer.id] || []), message],
+      },
+    }), selectedCustomer.id)
+    setError('')
   }
 
   async function runScheduledDemo() {
     try {
+      if (demoMode) {
+        const currentState = demoStateRef.current
+        const pending = currentState.scheduledMessages.filter((message) => message.status === 'pending')
+        const timestamp = new Date().toISOString()
+        const messagesByCustomer = { ...currentState.messagesByCustomer }
+        let sentCount = 0
+        const nextScheduledMessages = currentState.scheduledMessages.map((scheduled) => {
+          if (scheduled.status !== 'pending') return scheduled
+          const customer = currentState.customers.find((item) => item.id === scheduled.customer_id)
+          const window = getWhatsAppCustomerServiceWindow(customer?.last_inbound_at, Date.now())
+          if (!customer || !window.open || sentCount >= currentState.usage.remaining) {
+            return { ...scheduled, status: 'failed', error_message: 'Fenêtre de 24 h fermée ou quota de démonstration atteint.', updated_at: timestamp }
+          }
+          const message = createDemoMessage(customer.id, 'outbound', scheduled.body)
+          messagesByCustomer[customer.id] = [
+            ...(messagesByCustomer[customer.id] || []),
+            message,
+          ]
+          sentCount += 1
+          return { ...scheduled, status: 'sent', sent_at: timestamp, error_message: null, updated_at: timestamp }
+        })
+        updateDemoState((state) => ({
+          ...state,
+          messagesByCustomer,
+          scheduledMessages: nextScheduledMessages,
+          usage: {
+            ...state.usage,
+            sent: state.usage.sent + sentCount,
+            remaining: Math.max(0, state.usage.remaining - sentCount),
+          },
+        }), selectedCustomer?.id)
+        setError(pending.length ? '' : 'Aucun message programmé à exécuter.')
+        return
+      }
       const response = await fetch('/api/whatsapp/scheduled', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -418,6 +709,38 @@ export default function WhatsAppPage() {
     setSending(true)
     setError('')
     try {
+      if (demoMode) {
+        if (!selectedCustomer || !blob.size) throw new Error('Aucun vocal valide à envoyer.')
+        if (quota?.blocked) throw new Error('Limite de démonstration atteinte.')
+        const audioUrl = URL.createObjectURL(blob)
+        demoAudioUrlsRef.current.add(audioUrl)
+        const mimeType = blob.type || 'audio/webm'
+        const message = createDemoMessage(
+          selectedCustomer.id,
+          'outbound',
+          'Vocal simulé — aucun envoi à Meta',
+          {
+            type: mimeType.includes('ogg') ? 'audio' : 'document',
+            media_path: 'demo-audio',
+            demo_audio_url: audioUrl,
+            mime_type: mimeType,
+            media_bytes: blob.size,
+            duration,
+          }
+        )
+        updateDemoState((state) => ({
+          ...state,
+          messagesByCustomer: {
+            ...state.messagesByCustomer,
+            [selectedCustomer.id]: [...(state.messagesByCustomer[selectedCustomer.id] || []), message],
+          },
+          customers: state.customers.map((customer) => customer.id === selectedCustomer.id
+            ? { ...customer, updated_at: message.created_at }
+            : customer),
+          usage: { ...state.usage, sent: state.usage.sent + 1, remaining: Math.max(0, state.usage.remaining - 1) },
+        }), selectedCustomer.id)
+        return
+      }
       const dataUrl = await new Promise((resolve, reject) => {
         const reader = new FileReader()
         reader.onload = () => resolve(String(reader.result || ''))
@@ -610,7 +933,7 @@ export default function WhatsAppPage() {
           <div>
             <h1 className="text-[18px] font-semibold text-slate-900">Messages WhatsApp</h1>
             <p className="text-[12px] text-slate-500">
-              {demoMode ? 'Démonstration locale — données fictives, aucun message réel.' : 'Conversations réelles, liées à chaque numéro WhatsApp.'}
+              {demoMode ? 'Démonstration — conversations fictives, aucun message réel.' : 'Conversations réelles, liées à chaque numéro WhatsApp.'}
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -647,7 +970,7 @@ export default function WhatsAppPage() {
 
         {demoMode && (
           <div role="status" className="mx-4 mt-3 rounded-xl border border-sky-300 bg-sky-50 px-4 py-2.5 text-[12px] text-sky-900">
-            Mode démo : clients et conversations fictifs. Aucun envoi ne contacte Meta ni Supabase WhatsApp. Les modifications sont temporaires et peuvent disparaître lors du redémarrage ou du changement d’instance.
+            Démo WhatsApp : faux numéros et conversations d’exemple. Les textes et vocaux envoyés ici restent dans cette page et ne contactent ni le client, ni Meta, ni Supabase. Ils disparaissent en rechargeant la page.
           </div>
         )}
 
@@ -790,7 +1113,7 @@ export default function WhatsAppPage() {
                           <div className={`max-w-[85%] px-3.5 py-2.5 rounded-2xl text-[13px] leading-relaxed ${own ? 'bg-[#111827] text-white' : 'liquid-glass-card text-slate-800'}`}>
                             {message.media_path ? (
                               <WhatsAppAudioPlayer
-                                audioUrl={`/api/whatsapp/media?id=${encodeURIComponent(message.id)}`}
+                                audioUrl={message.demo_audio_url || `/api/whatsapp/media?id=${encodeURIComponent(message.id)}`}
                                 duration={0}
                                 label={own ? 'Vocal envoyé' : 'Vocal reçu'}
                                 isOwn={own}

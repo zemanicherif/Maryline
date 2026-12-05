@@ -26,7 +26,15 @@ export default async function handler(req, res) {
           demo: true,
           setup,
           customers,
-          messages: selectedCustomer ? whatsAppDemoStore.getMessages(customerId) : [],
+          messages: selectedCustomer
+            ? whatsAppDemoStore.getMessages(customerId).map((message) => {
+                if (!message.media_path) return message
+                const audio = whatsAppDemoStore.getMedia(message.id)
+                return audio
+                  ? { ...message, demo_audio_url: `data:${audio.mimeType};base64,${audio.bytes.toString('base64')}` }
+                  : message
+              })
+            : [],
           selectedCustomer,
           usage: whatsAppDemoStore.getUsage(),
         })
