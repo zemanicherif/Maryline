@@ -91,7 +91,7 @@ export function getNavKeyForPath(pathname = '/') {
   if (clean === '/' || clean === '') return 'mentor'
   if (clean.startsWith('/dashboard')) return 'dashboard'
   if (clean.startsWith('/inbox')) return 'inbox'
-  if (clean.startsWith('/messages')) return 'messages'
+  if (clean.startsWith('/messages') || clean.startsWith('/whatsapp')) return 'messages'
   if (clean.startsWith('/meetings')) return 'meetings'
   if (clean.startsWith('/products')) return 'products'
   if (clean.startsWith('/orders')) return 'orders'

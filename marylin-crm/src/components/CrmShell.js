@@ -145,6 +145,7 @@ export default function CrmShell({
     { href: '/dashboard', label: 'Tableau de bord', icon: DashboardIcon, key: 'dashboard', permKey: 'dashboard' },
     { href: '/inbox', label: 'Boîte de réception', icon: InboxIcon, key: 'inbox', permKey: 'inbox', badge: inboxUnread > 0 ? inboxUnread : null, badgeTone: teamUnread > 0 ? 'emerald' : undefined },
     { href: '/messages', label: 'Messages', icon: MessagesIcon, key: 'messages', permKey: 'messages', badge: messagesUnread > 0 ? messagesUnread : null },
+    { href: '/whatsapp', label: 'Messages WhatsApp', icon: MessagesIcon, key: 'whatsapp', permKey: 'messages' },
     { href: '/meetings', label: 'Réunions', icon: MeetingsIcon, key: 'meetings', permKey: 'meetings', badge: meetingsUpcoming > 0 ? meetingsUpcoming : null },
   ].filter((item) => canAccess(item.permKey))
 

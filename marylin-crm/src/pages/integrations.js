@@ -7,6 +7,7 @@ import { formatRelativeActivity } from '../lib/crm-metrics'
 export default function IntegrationsPage() {
   const [integrations, setIntegrations] = useState([])
   const [counts, setCounts] = useState(null)
+  const [whatsappSetup, setWhatsappSetup] = useState(null)
   const [leads, setLeads] = useState([])
   const [loading, setLoading] = useState(true)
   const [notice, setNotice] = useState('')
@@ -19,6 +20,7 @@ export default function IntegrationsPage() {
         const data = await iRes.json()
         setIntegrations(data.integrations || [])
         setCounts(data.counts || null)
+        setWhatsappSetup(data.whatsappSetup || null)
       }
       if (lRes.ok) setLeads((await lRes.json()).leads || [])
     } finally {
@@ -101,41 +103,72 @@ export default function IntegrationsPage() {
                     </div>
                     <span
                       className={`text-[11.5px] font-medium px-2 py-0.5 rounded-md border shrink-0 ${
-                        item.connected
+                        item.id === 'whatsapp'
+                          ? whatsappSetup?.ready
+                            ? whatsappSetup?.demo
+                              ? 'bg-sky-50 text-sky-800 border-sky-200'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                          : item.connected
                           ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
                           : 'bg-slate-100 text-slate-600 border-slate-200'
                       }`}
                     >
-                      {item.connected ? 'Connecté' : 'En pause'}
+                      {item.id === 'whatsapp'
+                        ? whatsappSetup?.demo ? 'Démo locale' : whatsappSetup?.ready ? 'Configuration prête' : 'À configurer'
+                        : item.connected ? 'Connecté' : 'En pause'}
                     </span>
                   </div>
-                  <p className="text-[12.5px] text-slate-600 leading-relaxed">{item.description}</p>
+                  <p className="text-[12.5px] text-slate-600 leading-relaxed">
+                    {item.id === 'whatsapp'
+                      ? whatsappSetup?.demo
+                        ? 'Mode démo local actif : conversations et envois simulés, aucun message transmis à WhatsApp ou Meta.'
+                        : 'WhatsApp Cloud API officiel de Meta. La présence des variables ne remplace pas un test réel du webhook et du numéro.'
+                      : item.description}
+                  </p>
+                  {item.id === 'whatsapp' && whatsappSetup && (
+                    <ul className="space-y-1 text-[11.5px] text-slate-600">
+                      <li>Meta — envoi : {whatsappSetup.meta.api ? 'prêt' : 'à configurer'}</li>
+                      <li>Meta — webhook signé : {whatsappSetup.meta.webhook ? 'prêt' : 'à configurer'}</li>
+                      <li>Supabase — stockage : {whatsappSetup.supabase.storage ? 'prêt' : 'à configurer'}</li>
+                      <li>Supabase — temps réel : {whatsappSetup.supabase.realtime ? 'prêt' : 'à configurer'}</li>
+                      <li>Programmations : {whatsappSetup.scheduler ? 'secret présent' : 'cron non configuré (optionnel)'}</li>
+                    </ul>
+                  )}
                 </div>
 
                 <div className="pt-3 border-t border-emerald-950/[0.06] flex flex-wrap items-center justify-between gap-2">
                   <div className="text-[11.5px] text-slate-500 font-mono-num">
-                    {item.events_count} événements <span aria-hidden="true">·</span> {formatRelativeActivity(item.last_sync)}
+                    {item.id === 'whatsapp'
+                      ? whatsappSetup?.demo ? 'Données fictives, réinitialisées au redémarrage du serveur local' : 'Webhook : /api/whatsapp'
+                      : <>{item.events_count} événements <span aria-hidden="true">·</span> {formatRelativeActivity(item.last_sync)}</>}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => testSync(item)}
-                      className="h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-slate-800 hover:bg-white whitespace-nowrap"
-                    >
-                      Tester la sync
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleConnector(item)}
-                      className={`h-8 px-3 rounded-lg text-[12px] font-medium whitespace-nowrap accordee-transition ${
-                        item.connected
-                          ? 'bg-slate-900 text-white hover:bg-slate-800'
-                          : 'bg-emerald-600 text-white hover:bg-emerald-700'
-                      }`}
-                    >
-                      {item.connected ? 'Mettre en pause' : 'Activer'}
-                    </button>
-                  </div>
+                  {item.id === 'whatsapp' ? (
+                    <a href="/whatsapp" className="h-8 px-3 rounded-lg bg-emerald-700 text-white text-[12px] font-medium inline-flex items-center">
+                      Ouvrir WhatsApp
+                    </a>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => testSync(item)}
+                        className="h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-slate-800 hover:bg-white whitespace-nowrap"
+                      >
+                        Tester la sync
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleConnector(item)}
+                        className={`h-8 px-3 rounded-lg text-[12px] font-medium whitespace-nowrap accordee-transition ${
+                          item.connected
+                            ? 'bg-slate-900 text-white hover:bg-slate-800'
+                            : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                        }`}
+                      >
+                        {item.connected ? 'Mettre en pause' : 'Activer'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </article>
             ))}

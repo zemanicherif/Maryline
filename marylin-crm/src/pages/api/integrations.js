@@ -4,12 +4,13 @@ import {
   triggerIntegrationSync,
   updateIntegration,
 } from '../../lib/database'
+import { getWhatsAppSetupStatus } from '../../lib/whatsapp-config'
 
 export default async function handler(req, res) {
   try {
     if (req.method === 'GET') {
       const [integrations, counts] = await Promise.all([getIntegrations(), getWorkspaceCounts()])
-      return res.status(200).json({ integrations, counts })
+      return res.status(200).json({ integrations, counts, whatsappSetup: getWhatsAppSetupStatus() })
     }
 
     if (req.method === 'PATCH') {
