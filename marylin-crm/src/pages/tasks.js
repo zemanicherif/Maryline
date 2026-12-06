@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import CrmShell from '../components/CrmShell'
 import { CalendarIcon, CheckIcon, ChevronIcon, ClockIcon, PlusIcon, WhatsappIcon } from '../components/Icons'
@@ -17,8 +17,6 @@ import { authFetch } from '../lib/client-auth'
 import { matchWorkerResponsable } from '../lib/ai-context'
 import { useTeamSession } from '../lib/team-session-context'
 
-const WEEKDAYS = ['Lu', 'Ma', 'Me', 'Je', 'Ve', 'Sa', 'Di']
-
 function toLocalDateTimeValue(date) {
   const pad = (value) => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
@@ -26,6 +24,11 @@ function toLocalDateTimeValue(date) {
 
 function TaskDateTimePicker({ value, onChange, now }) {
   const [isOpen, setIsOpen] = useState(false)
+  const [activePanel, setActivePanel] = useState('date')
+  const [dateMode, setDateMode] = useState('week')
+  const [clockStage, setClockStage] = useState('hour')
+  const selectedDayRef = useRef(null)
+  const monthTouchStartRef = useRef(null)
   const selectedDate = new Date(value)
   const selectedIsValid = !Number.isNaN(selectedDate.getTime())
   const [visibleMonth, setVisibleMonth] = useState(() => (
@@ -35,31 +38,93 @@ function TaskDateTimePicker({ value, onChange, now }) {
   const todayKey = toLocalDateTimeValue(today).slice(0, 10)
   const selectedKey = selectedIsValid ? toLocalDateTimeValue(selectedDate).slice(0, 10) : ''
   const monthLabel = visibleMonth.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })
-  const firstDayOffset = (new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), 1).getDay() + 6) % 7
   const daysInMonth = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + 1, 0).getDate()
-  const calendarCells = [
-    ...Array.from({ length: firstDayOffset }, (_, index) => ({ key: `empty-${index}` })),
-    ...Array.from({ length: daysInMonth }, (_, index) => {
-      const day = index + 1
-      const date = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), day)
-      return {
-        key: `${visibleMonth.getFullYear()}-${visibleMonth.getMonth()}-${day}`,
-        day,
-        date,
-        dateKey: toLocalDateTimeValue(date).slice(0, 10),
-      }
-    }),
-  ]
+  const weekStart = new Date(selectedIsValid ? selectedDate : today)
+  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7))
+  const dayCount = dateMode === 'week' ? 7 : daysInMonth
+  const dayStart = dateMode === 'week' ? weekStart : new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), 1)
+  const dateItems = Array.from({ length: dayCount }, (_, index) => {
+    const date = new Date(dayStart)
+    date.setDate(dayStart.getDate() + index)
+    return {
+      date,
+      dateKey: toLocalDateTimeValue(date).slice(0, 10),
+    }
+  })
+  const selectedHour = selectedIsValid ? selectedDate.getHours() : 9
+  const selectedMinute = selectedIsValid ? selectedDate.getMinutes() : 0
+  const minuteLabels = Array.from({ length: 12 }, (_, index) => index * 5)
+
+  useEffect(() => {
+    if (activePanel === 'date') {
+      selectedDayRef.current?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' })
+    }
+  }, [activePanel, dateMode, selectedKey, visibleMonth])
 
   function chooseDate(date) {
     const nextDate = new Date(date)
     if (selectedIsValid) nextDate.setHours(selectedDate.getHours(), selectedDate.getMinutes(), 0, 0)
     else nextDate.setHours(9, 0, 0, 0)
+    if (toLocalDateTimeValue(nextDate).slice(0, 10) === todayKey && nextDate.getTime() < now) {
+      nextDate.setTime(now)
+      nextDate.setSeconds(0, 0)
+      nextDate.setMinutes(Math.ceil(nextDate.getMinutes() / 5) * 5)
+    }
     onChange(toLocalDateTimeValue(nextDate))
+  }
+
+  function changeMonth(offset) {
+    const nextMonth = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + offset, 1)
+    setVisibleMonth(nextMonth)
+    const day = Math.min(selectedIsValid ? selectedDate.getDate() : 1, new Date(nextMonth.getFullYear(), nextMonth.getMonth() + 1, 0).getDate())
+    const nextDate = new Date(nextMonth.getFullYear(), nextMonth.getMonth(), day)
+    if (toLocalDateTimeValue(nextDate).slice(0, 10) >= todayKey) {
+      chooseDate(nextDate)
+    } else if (nextMonth.getFullYear() === today.getFullYear() && nextMonth.getMonth() === today.getMonth()) {
+      chooseDate(today)
+    }
+  }
+
+  function setTimePart(part, nextValue) {
+    if (!selectedIsValid) return
+    const nextDate = new Date(selectedDate)
+    if (part === 'hour') nextDate.setHours(nextValue)
+    else nextDate.setMinutes(nextValue)
+    onChange(toLocalDateTimeValue(nextDate))
+  }
+
+  function getClockPoint(value, radius) {
+    const position = value === 0 ? 12 : value > 12 ? value - 12 : value
+    const angle = (position * 30 - 90) * (Math.PI / 180)
+    return {
+      x: 136 + Math.cos(angle) * radius,
+      y: 136 + Math.sin(angle) * radius,
+    }
+  }
+
+  function renderClockButton(label, value, radius, selected, disabled, onClick) {
+    const point = getClockPoint(value, radius)
+    return (
+      <button
+        key={`${label}-${value}`}
+        type="button"
+        disabled={disabled}
+        onClick={onClick}
+        aria-label={label}
+        aria-pressed={selected}
+        className={`absolute z-10 w-8 h-8 sm:w-9 sm:h-9 -translate-x-1/2 -translate-y-1/2 rounded-full text-[11px] sm:text-[12px] font-bold transition-colors disabled:cursor-not-allowed disabled:text-slate-300 ${
+          selected ? 'bg-emerald-700 text-white shadow-md' : 'text-slate-800 hover:bg-emerald-100'
+        }`}
+        style={{ left: `${(point.x / 272) * 100}%`, top: `${(point.y / 272) * 100}%` }}
+      >
+        {label}
+      </button>
+    )
   }
 
   function openPicker() {
     if (selectedIsValid) setVisibleMonth(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1))
+    setActivePanel('date')
     setIsOpen((open) => !open)
   }
 
@@ -98,80 +163,264 @@ function TaskDateTimePicker({ value, onChange, now }) {
             transition={{ duration: 0.18, ease: 'easeOut' }}
             className="overflow-hidden"
           >
-            <div className="mt-2 p-3 rounded-2xl border border-white/80 bg-white/75 shadow-sm">
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <button
-                  type="button"
-                  onClick={() => setVisibleMonth(new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() - 1, 1))}
-                  aria-label="Mois précédent"
-                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg hover:bg-emerald-50 text-slate-600"
-                >
-                  <ChevronIcon direction="left" />
-                </button>
-                <h3 className="text-[13px] font-bold text-slate-900 capitalize">{monthLabel}</h3>
-                <button
-                  type="button"
-                  onClick={() => setVisibleMonth(new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + 1, 1))}
-                  aria-label="Mois suivant"
-                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg hover:bg-emerald-50 text-slate-600"
-                >
-                  <ChevronIcon />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-7 gap-1 text-center">
-                {WEEKDAYS.map((day) => (
-                  <span key={day} className="py-1 text-[10px] font-bold text-slate-500">{day}</span>
+            <div className="mt-2 overflow-hidden rounded-2xl border border-white/80 bg-white/80 shadow-sm">
+              <div className="flex items-center gap-1 p-1.5 border-b border-slate-200/70">
+                {[
+                  { key: 'date', label: 'Date', icon: CalendarIcon },
+                  { key: 'time', label: 'Heure', icon: ClockIcon },
+                ].map(({ key, label, icon: Icon }) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setActivePanel(key)
+                      if (key === 'time') setClockStage('hour')
+                    }}
+                    aria-pressed={activePanel === key}
+                    className={`flex-1 inline-flex items-center justify-center gap-2 py-2 rounded-xl text-[12px] font-bold transition-colors ${
+                      activePanel === key ? 'bg-emerald-700 text-white shadow-sm' : 'text-slate-600 hover:bg-emerald-50'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    {label}
+                  </button>
                 ))}
-                {calendarCells.map((cell) => {
-                  if (!cell.day) return <span key={cell.key} />
-                  const isPast = cell.dateKey < todayKey
-                  const isSelected = cell.dateKey === selectedKey
-                  const isToday = cell.dateKey === todayKey
-                  return (
-                    <button
-                      key={cell.key}
-                      type="button"
-                      disabled={isPast}
-                      onClick={() => chooseDate(cell.date)}
-                      aria-label={cell.date.toLocaleDateString('fr-FR', { dateStyle: 'full' })}
-                      aria-pressed={isSelected}
-                      className={`h-9 rounded-lg text-[12px] font-bold transition-colors disabled:cursor-not-allowed disabled:text-slate-300 ${
-                        isSelected
-                          ? 'bg-emerald-700 text-white shadow-sm'
-                          : isToday
-                            ? 'border border-emerald-500 text-emerald-800 hover:bg-emerald-50'
-                            : 'text-slate-700 hover:bg-emerald-50'
-                      }`}
-                    >
-                      {cell.day}
-                    </button>
-                  )
-                })}
               </div>
 
-              <div className="mt-3 pt-3 border-t border-slate-200/70 flex items-center justify-between gap-3">
-                <label htmlFor="task-due-time" className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
-                  <ClockIcon className="w-3.5 h-3.5" />
-                  Heure
-                </label>
-                <input
-                  id="task-due-time"
-                  type="time"
-                  required
-                  min={selectedKey === todayKey ? toLocalDateTimeValue(today).slice(11, 16) : undefined}
-                  value={selectedIsValid ? toLocalDateTimeValue(selectedDate).slice(11, 16) : ''}
-                  onChange={(event) => {
-                    if (!selectedIsValid || !event.target.value) return
-                    const [hours, minutes] = event.target.value.split(':').map(Number)
-                    const nextDate = new Date(selectedDate)
-                    nextDate.setHours(hours, minutes, 0, 0)
-                    onChange(toLocalDateTimeValue(nextDate))
-                  }}
-                  className="h-9 px-3 rounded-lg liquid-glass-input text-[13px] font-bold text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500/40"
-                />
-              </div>
-              <p className="mt-2 text-[10.5px] font-semibold text-slate-600">Sélectionne le jour, puis règle l’heure de la relance.</p>
+              <AnimatePresence mode="wait" initial={false}>
+                {activePanel === 'date' ? (
+                  <motion.div
+                    key="date-panel"
+                    initial={{ opacity: 0, x: -12 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 12 }}
+                    transition={{ duration: 0.16 }}
+                    className="p-3"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-[11px] font-bold text-slate-500 capitalize">{monthLabel}</div>
+                        <div className="text-[28px] leading-tight font-bold text-slate-900">
+                          {selectedIsValid ? selectedDate.toLocaleDateString('fr-FR', { day: 'numeric' }) : '--'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100">
+                        {[
+                          { key: 'week', label: 'Semaine' },
+                          { key: 'month', label: 'Mois' },
+                        ].map((mode) => (
+                          <button
+                            key={mode.key}
+                            type="button"
+                            onClick={() => setDateMode(mode.key)}
+                            aria-pressed={dateMode === mode.key}
+                            className={`px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition-colors ${
+                              dateMode === mode.key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                            }`}
+                          >
+                            {mode.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => changeMonth(-1)}
+                        aria-label="Mois précédent"
+                        className="w-8 h-8 inline-flex items-center justify-center rounded-lg hover:bg-emerald-50 text-slate-600"
+                      >
+                        <ChevronIcon direction="left" />
+                      </button>
+                      <h3
+                        className="text-[12px] font-bold text-slate-800 capitalize touch-pan-y"
+                        onTouchStart={(event) => {
+                          monthTouchStartRef.current = event.touches[0].clientX
+                        }}
+                        onTouchEnd={(event) => {
+                          if (monthTouchStartRef.current === null) return
+                          const distance = event.changedTouches[0].clientX - monthTouchStartRef.current
+                          if (Math.abs(distance) > 40) changeMonth(distance < 0 ? 1 : -1)
+                          monthTouchStartRef.current = null
+                        }}
+                      >
+                        {monthLabel}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => changeMonth(1)}
+                        aria-label="Mois suivant"
+                        className="w-8 h-8 inline-flex items-center justify-center rounded-lg hover:bg-emerald-50 text-slate-600"
+                      >
+                        <ChevronIcon />
+                      </button>
+                    </div>
+
+                    <div
+                      ref={daysTrackRef}
+                      className="mt-1 flex gap-2 overflow-x-auto snap-x snap-mandatory pb-2 accordee-scroll"
+                      aria-label={dateMode === 'week' ? 'Jours de la semaine' : 'Jours du mois'}
+                    >
+                      {dateItems.map(({ date, dateKey }) => {
+                        const isPast = dateKey < todayKey
+                        const isSelected = dateKey === selectedKey
+                        const isToday = dateKey === todayKey
+                        return (
+                          <button
+                            key={dateKey}
+                            ref={isSelected ? selectedDayRef : null}
+                            type="button"
+                            disabled={isPast}
+                            onClick={() => chooseDate(date)}
+                            aria-label={date.toLocaleDateString('fr-FR', { dateStyle: 'full' })}
+                            aria-pressed={isSelected}
+                            className={`snap-start shrink-0 w-12 h-[68px] rounded-2xl flex flex-col items-center justify-center gap-1 transition-colors disabled:cursor-not-allowed disabled:text-slate-300 ${
+                              isSelected
+                                ? 'bg-emerald-700 text-white shadow-sm'
+                                : isToday
+                                  ? 'border border-emerald-500 text-emerald-800 hover:bg-emerald-50'
+                                  : 'text-slate-700 hover:bg-emerald-50'
+                            }`}
+                          >
+                            <span className="text-[9px] font-bold uppercase">
+                              {date.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', '')}
+                            </span>
+                            <span className="text-[15px] font-bold">{date.getDate()}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <p className="text-[10px] font-semibold text-slate-500">
+                      Fais défiler les jours horizontalement ou change de mois avec les flèches.
+                    </p>
+                    <div className="mt-3 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivePanel('time')
+                          setClockStage('hour')
+                        }}
+                        className="h-9 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold"
+                      >
+                        Choisir l’heure
+                      </button>
+                    </div>
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="time-panel"
+                    initial={{ opacity: 0, x: 12 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -12 }}
+                    transition={{ duration: 0.16 }}
+                    className="p-3"
+                  >
+                    <div className="flex items-end justify-between gap-3">
+                      <div>
+                        <div className="text-[11px] font-bold text-slate-500">
+                          {clockStage === 'hour' ? 'Choisis une heure' : 'Choisis les minutes'}
+                        </div>
+                        <div className="text-[30px] leading-tight font-bold tracking-tight text-slate-900 tabular-nums">
+                          {String(selectedHour).padStart(2, '0')}:{String(selectedMinute).padStart(2, '0')}
+                        </div>
+                      </div>
+                      <div className="text-right text-[10px] font-semibold text-slate-500">
+                        {selectedIsValid ? selectedDate.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) : ''}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-center">
+                      <div className="relative w-full max-w-[272px] aspect-square rounded-full bg-slate-100/90">
+                        <svg viewBox="0 0 272 272" className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
+                          <line
+                            x1="136"
+                            y1="136"
+                            x2={getClockPoint(clockStage === 'hour' ? selectedHour : selectedMinute / 5, clockStage === 'hour' && selectedHour > 12 ? 66 : 104).x}
+                            y2={getClockPoint(clockStage === 'hour' ? selectedHour : selectedMinute / 5, clockStage === 'hour' && selectedHour > 12 ? 66 : 104).y}
+                            stroke="#047857"
+                            strokeWidth="2"
+                          />
+                          <circle cx="136" cy="136" r="4" fill="#047857" />
+                        </svg>
+                        {clockStage === 'hour'
+                          ? Array.from({ length: 24 }, (_, index) => {
+                            const hour = (index + 1) % 24
+                            const isInnerRing = hour === 0 || hour > 12
+                            const isPast = selectedKey === todayKey && (
+                              hour < today.getHours()
+                            )
+                            return renderClockButton(
+                              String(hour).padStart(2, '0'),
+                              hour,
+                              isInnerRing ? 66 : 104,
+                              selectedHour === hour,
+                              isPast,
+                              () => {
+                                setTimePart('hour', hour)
+                                setClockStage('minute')
+                              },
+                            )
+                          })
+                          : minuteLabels.map((minute) => {
+                            const isPast = selectedKey === todayKey && (
+                              selectedHour < today.getHours()
+                              || (selectedHour === today.getHours() && minute < today.getMinutes())
+                            )
+                            return renderClockButton(
+                              String(minute).padStart(2, '0'),
+                              minute / 5,
+                              104,
+                              Math.round(selectedMinute / 5) * 5 === minute,
+                              isPast,
+                              () => setTimePart('minute', minute),
+                            )
+                          })}
+                      </div>
+                    </div>
+
+                    {clockStage === 'minute' && (
+                      <div className="mt-3 flex items-center justify-center gap-2">
+                        <label htmlFor="task-minute-precise" className="text-[11px] font-bold text-slate-600">
+                          Minute exacte
+                        </label>
+                        <input
+                          id="task-minute-precise"
+                          type="number"
+                          min={selectedKey === todayKey && selectedHour === today.getHours() ? today.getMinutes() : 0}
+                          max="59"
+                          value={String(selectedMinute).padStart(2, '0')}
+                          onChange={(event) => {
+                            const minute = Number(event.target.value)
+                            if (event.target.value !== '' && minute >= 0 && minute <= 59) setTimePart('minute', minute)
+                          }}
+                          className="w-16 h-9 rounded-lg liquid-glass-input text-center text-[13px] font-bold text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500/40"
+                        />
+                      </div>
+                    )}
+                    <div className="mt-3 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setClockStage(clockStage === 'minute' ? 'hour' : 'minute')}
+                        className="h-9 px-3 rounded-xl liquid-glass-pill text-slate-700 text-[11px] font-bold"
+                      >
+                        {clockStage === 'minute' ? '← Modifier l’heure' : 'Choisir les minutes →'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectedKey === todayKey && selectedDate.getTime() < now) return
+                          setIsOpen(false)
+                        }}
+                        disabled={selectedKey === todayKey && selectedDate.getTime() < now}
+                        className="h-9 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold disabled:opacity-50"
+                      >
+                        Valider l’heure
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           </motion.div>
         )}
