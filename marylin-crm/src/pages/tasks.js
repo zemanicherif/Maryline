@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
 import CrmShell from '../components/CrmShell'
-import { CheckIcon, ClockIcon, PlusIcon, WhatsappIcon } from '../components/Icons'
+import { CalendarIcon, CheckIcon, ChevronIcon, ClockIcon, PlusIcon, WhatsappIcon } from '../components/Icons'
 import { LeadDetailDrawer, LeadEditorModal } from '../components/LeadModal'
 import WhatsappFollowUpModal from '../components/WhatsappFollowUpModal'
 import {
@@ -15,6 +16,169 @@ import {
 import { authFetch } from '../lib/client-auth'
 import { matchWorkerResponsable } from '../lib/ai-context'
 import { useTeamSession } from '../lib/team-session-context'
+
+const WEEKDAYS = ['Lu', 'Ma', 'Me', 'Je', 'Ve', 'Sa', 'Di']
+
+function toLocalDateTimeValue(date) {
+  const pad = (value) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function TaskDateTimePicker({ value, onChange, now }) {
+  const [isOpen, setIsOpen] = useState(false)
+  const selectedDate = new Date(value)
+  const selectedIsValid = !Number.isNaN(selectedDate.getTime())
+  const [visibleMonth, setVisibleMonth] = useState(() => (
+    selectedIsValid ? new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1) : new Date()
+  ))
+  const today = new Date(now)
+  const todayKey = toLocalDateTimeValue(today).slice(0, 10)
+  const selectedKey = selectedIsValid ? toLocalDateTimeValue(selectedDate).slice(0, 10) : ''
+  const monthLabel = visibleMonth.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })
+  const firstDayOffset = (new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), 1).getDay() + 6) % 7
+  const daysInMonth = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + 1, 0).getDate()
+  const calendarCells = [
+    ...Array.from({ length: firstDayOffset }, (_, index) => ({ key: `empty-${index}` })),
+    ...Array.from({ length: daysInMonth }, (_, index) => {
+      const day = index + 1
+      const date = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), day)
+      return {
+        key: `${visibleMonth.getFullYear()}-${visibleMonth.getMonth()}-${day}`,
+        day,
+        date,
+        dateKey: toLocalDateTimeValue(date).slice(0, 10),
+      }
+    }),
+  ]
+
+  function chooseDate(date) {
+    const nextDate = new Date(date)
+    if (selectedIsValid) nextDate.setHours(selectedDate.getHours(), selectedDate.getMinutes(), 0, 0)
+    else nextDate.setHours(9, 0, 0, 0)
+    onChange(toLocalDateTimeValue(nextDate))
+  }
+
+  function openPicker() {
+    if (selectedIsValid) setVisibleMonth(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1))
+    setIsOpen((open) => !open)
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <span className="block text-[12px] font-semibold text-slate-700">Date et heure *</span>
+      <button
+        type="button"
+        onClick={openPicker}
+        aria-expanded={isOpen}
+        aria-controls="task-date-time-picker"
+        className="w-full min-h-10 px-3 py-2 rounded-xl liquid-glass-input flex items-center justify-between gap-3 text-left outline-none focus:ring-2 focus:ring-emerald-500/40"
+      >
+        <span className="inline-flex items-center gap-2 min-w-0">
+          <CalendarIcon className="w-4 h-4 text-emerald-700 shrink-0" />
+          <span className="truncate text-[12px] font-medium text-slate-800">
+            {selectedIsValid
+              ? selectedDate.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+              : 'Choisir une date'}
+          </span>
+        </span>
+        <span className="inline-flex items-center gap-1.5 text-[12px] text-slate-600 shrink-0">
+          <ClockIcon className="w-3.5 h-3.5" />
+          {selectedIsValid ? selectedDate.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '--:--'}
+          <ChevronIcon className={`w-3.5 h-3.5 transition-transform ${isOpen ? '-rotate-90' : 'rotate-90'}`} />
+        </span>
+      </button>
+
+      <AnimatePresence initial={false}>
+        {isOpen && (
+          <motion.div
+            id="task-date-time-picker"
+            initial={{ opacity: 0, height: 0, y: -6 }}
+            animate={{ opacity: 1, height: 'auto', y: 0 }}
+            exit={{ opacity: 0, height: 0, y: -6 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            className="overflow-hidden"
+          >
+            <div className="mt-2 p-3 rounded-2xl border border-white/80 bg-white/75 shadow-sm">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <button
+                  type="button"
+                  onClick={() => setVisibleMonth(new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() - 1, 1))}
+                  aria-label="Mois précédent"
+                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg hover:bg-emerald-50 text-slate-600"
+                >
+                  <ChevronIcon direction="left" />
+                </button>
+                <h3 className="text-[13px] font-semibold text-slate-900 capitalize">{monthLabel}</h3>
+                <button
+                  type="button"
+                  onClick={() => setVisibleMonth(new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + 1, 1))}
+                  aria-label="Mois suivant"
+                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg hover:bg-emerald-50 text-slate-600"
+                >
+                  <ChevronIcon />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-7 gap-1 text-center">
+                {WEEKDAYS.map((day) => (
+                  <span key={day} className="py-1 text-[10px] font-semibold text-slate-400">{day}</span>
+                ))}
+                {calendarCells.map((cell) => {
+                  if (!cell.day) return <span key={cell.key} />
+                  const isPast = cell.dateKey < todayKey
+                  const isSelected = cell.dateKey === selectedKey
+                  const isToday = cell.dateKey === todayKey
+                  return (
+                    <button
+                      key={cell.key}
+                      type="button"
+                      disabled={isPast}
+                      onClick={() => chooseDate(cell.date)}
+                      aria-label={cell.date.toLocaleDateString('fr-FR', { dateStyle: 'full' })}
+                      aria-pressed={isSelected}
+                      className={`h-9 rounded-lg text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:text-slate-300 ${
+                        isSelected
+                          ? 'bg-emerald-700 text-white shadow-sm'
+                          : isToday
+                            ? 'border border-emerald-500 text-emerald-800 hover:bg-emerald-50'
+                            : 'text-slate-700 hover:bg-emerald-50'
+                      }`}
+                    >
+                      {cell.day}
+                    </button>
+                  )
+                })}
+              </div>
+
+              <div className="mt-3 pt-3 border-t border-slate-200/70 flex items-center justify-between gap-3">
+                <label htmlFor="task-due-time" className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                  <ClockIcon className="w-3.5 h-3.5" />
+                  Heure
+                </label>
+                <input
+                  id="task-due-time"
+                  type="time"
+                  required
+                  min={selectedKey === todayKey ? toLocalDateTimeValue(today).slice(11, 16) : undefined}
+                  value={selectedIsValid ? toLocalDateTimeValue(selectedDate).slice(11, 16) : ''}
+                  onChange={(event) => {
+                    if (!selectedIsValid || !event.target.value) return
+                    const [hours, minutes] = event.target.value.split(':').map(Number)
+                    const nextDate = new Date(selectedDate)
+                    nextDate.setHours(hours, minutes, 0, 0)
+                    onChange(toLocalDateTimeValue(nextDate))
+                  }}
+                  className="h-9 px-3 rounded-lg liquid-glass-input text-[13px] font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500/40"
+                />
+              </div>
+              <p className="mt-2 text-[10.5px] text-slate-500">Sélectionne le jour, puis règle l’heure de la relance.</p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
 
 export default function TasksPage() {
   const teamSession = useTeamSession()
@@ -143,11 +307,6 @@ export default function TasksPage() {
     }
   }
 
-  function getLocalDateTimeValue(time = Date.now()) {
-    const date = new Date(time - new Date(time).getTimezoneOffset() * 60000)
-    return date.toISOString().slice(0, 16)
-  }
-
   function openNewTask() {
     const activeName = teamSession?.activeMember?.firstName || teamSession?.activeMember?.shortName || ''
     const defaultDate = new Date()
@@ -157,7 +316,7 @@ export default function TasksPage() {
       title: '',
       description: '',
       leadId: '',
-      dueAt: getLocalDateTimeValue(defaultDate.getTime()),
+      dueAt: toLocalDateTimeValue(defaultDate),
       assignedTo: activeName,
       kind: 'followup',
       channel: 'whatsapp',
@@ -177,6 +336,7 @@ export default function TasksPage() {
       const dueDate = new Date(taskForm.dueAt)
       if (!taskForm.title.trim()) throw new Error('Ajoute un titre pour la relance ou la tâche.')
       if (!taskForm.dueAt || Number.isNaN(dueDate.getTime())) throw new Error('Choisis une date et une heure valides.')
+      if (dueDate.getTime() < Date.now()) throw new Error('Choisis une date et une heure dans le futur.')
       const response = await authFetch('/api/tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -672,17 +832,11 @@ export default function TasksPage() {
               </label>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <label className="block space-y-1.5">
-                  <span className="text-[12px] font-semibold text-slate-700">Date et heure *</span>
-                  <input
-                    type="datetime-local"
-                    required
-                    min={getLocalDateTimeValue(now)}
-                    value={taskForm.dueAt}
-                    onChange={(event) => setTaskForm({ ...taskForm, dueAt: event.target.value })}
-                    className="w-full h-10 px-2.5 rounded-xl liquid-glass-input text-[12px] outline-none focus:ring-2 focus:ring-emerald-500/40"
-                  />
-                </label>
+                <TaskDateTimePicker
+                  value={taskForm.dueAt}
+                  onChange={(dueAt) => setTaskForm({ ...taskForm, dueAt })}
+                  now={now}
+                />
                 <label className="block space-y-1.5">
                   <span className="text-[12px] font-semibold text-slate-700">Responsable</span>
                   <select
