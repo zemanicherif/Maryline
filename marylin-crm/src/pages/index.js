@@ -302,21 +302,21 @@ export default function HomeCommandCenter() {
         },
         {
           key: 'briefing',
-          label: 'Briefing du jour',
+          label: 'Débriefing & Bilan',
           icon: TrendIcon,
-          prompt: `Fais-moi un briefing complet de ma journée (${firstName}) : priorités boutique, rendez-vous et décisions importantes.`,
+          prompt: `Fais-moi un débriefing complet et précis de mon activité (${firstName}) en dressant clairement le bilan de ce qui a déjà été fait (ventes gagnées, dossiers clôturés) et de ce qui n’a pas été fait / reste en attente (relances en retard, pipeline ouvert, commandes).`,
         },
         {
           key: 'debrief',
-          label: 'Débriefing équipe',
+          label: 'Point équipe',
           icon: CustomersIcon,
-          prompt: 'Donne-moi un débriefing commercial de l’équipe aujourd’hui : charges, pipeline en cours et points d’attention.',
+          prompt: 'Fais-moi le point sur l’activité de l’équipe et la charge de travail actuelle en comparant ce qui a été réalisé et ce qui est en retard.',
         },
         {
           key: 'relances',
           label: 'Relances urgentes',
           icon: ClockIcon,
-          prompt: 'Quelles sont les relances urgentes à effectuer aujourd’hui et par quelle action commencer ?',
+          prompt: 'Quelles sont exactement les relances urgentes à effectuer aujourd’hui dans mon CRM et par quelle action prioritaire commencer ?',
         },
       ]
     : [
@@ -328,21 +328,21 @@ export default function HomeCommandCenter() {
         },
         {
           key: 'briefing',
-          label: 'Mon briefing du jour',
+          label: 'Mon débriefing',
           icon: TrendIcon,
-          prompt: `Fais-moi mon briefing personnel du jour (${firstName}) : mes dossiers prioritaires, mes rendez-vous et comment bien lancer ma journée.`,
+          prompt: `Fais-moi mon débriefing personnel (${firstName}) en listant ce que j'ai déjà accompli et ce qu'il me reste à faire sur mes dossiers aujourd'hui.`,
         },
         {
           key: 'relances',
           label: 'Mes relances urgentes',
           icon: ClockIcon,
-          prompt: 'Quelles sont mes relances urgentes à effectuer aujourd’hui et quel message simple envoyer ?',
+          prompt: 'Quelles sont mes relances urgentes à effectuer aujourd’hui dans mes dossiers et quel message envoyer ?',
         },
         {
           key: 'temps',
           label: 'Optimiser ma journée',
           icon: CustomersIcon,
-          prompt: 'Aide-moi à structurer ma journée étape par étape pour rester concentré(e) et avancer sans stress.',
+          prompt: 'Aide-moi à structurer ma journée étape par étape en fonction de mes priorités non faites.',
         },
       ]
 

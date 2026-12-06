@@ -452,6 +452,20 @@
   animation: ocardGhostPop 250ms cubic-bezier(0.34, 1.75, 0.64, 1) forwards;
 }
 
+@keyframes continuousSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin-continuous {
+  animation: continuousSpin 16s linear infinite;
+  transform-origin: center;
+}
+
 .liquid-glass-spring {
   transition:
     transform 250ms cubic-bezier(0.34, 1.75, 0.64, 1),

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { motion } from 'framer-motion'
 import { ArrowRightIcon } from './Icons'
 import {
   formatCompactCfa,
@@ -199,9 +200,13 @@ export default function DashboardOrdersKanban({
   }
 
   return (
-    <section
+    <motion.section
       aria-label="Suivi Kanban des commandes"
       data-testid="dashboard-orders-kanban"
+      initial={{ opacity: 0, y: 35, scale: 0.98 }}
+      whileInView={{ opacity: 1, y: 0, scale: 1 }}
+      viewport={{ once: false, margin: '-40px' }}
+      transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
       className="p-5 rounded-2xl liquid-glass-card space-y-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-900/[0.06]">
@@ -335,6 +340,6 @@ export default function DashboardOrdersKanban({
           </article>
         </div>
       )}
-    </section>
+    </motion.section>
   )
 }

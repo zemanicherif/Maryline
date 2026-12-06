@@ -1,6 +1,6 @@
 export function MarylineHeroMark({ className = 'w-10 h-10' }) {
   return (
-    <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+    <svg viewBox="0 0 40 40" fill="none" className={`${className} spin-continuous`} aria-hidden="true">
       <g strokeLinecap="round" strokeWidth="3.2">
         <line x1="20" y1="5" x2="20" y2="13" stroke="#EC4899" />
         <line x1="20" y1="27" x2="20" y2="35" stroke="#6366F1" />

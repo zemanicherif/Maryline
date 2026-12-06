@@ -339,7 +339,7 @@ test('ai-context enforces strict agent privacy isolation and builds personal men
 
   const agentPrompt = buildGeminiSystemInstruction(agentSnapshot)
   assert.ok(agentPrompt.includes('Fatou Sow'))
-  assert.ok(agentPrompt.includes('Mentor Personnel Libre'))
+  assert.ok(agentPrompt.includes('mentor personnel'))
   assert.ok(agentPrompt.includes('Aminata Diallo'))
   assert.equal(agentPrompt.includes('Yasmin Ba'), false)
   assert.equal(agentPrompt.includes('Moussa Ndiaye'), false)

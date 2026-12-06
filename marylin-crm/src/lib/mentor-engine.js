@@ -110,6 +110,13 @@ export function generatePersonalMentorReply({
   const intent = classifyMentorIntent(query)
   const q = String(query || '').toLowerCase()
 
+  if (q.includes('météo') || q.includes('meteo') || q.includes('quel temps')) {
+    return `Je n'ai pas de capteur météo en direct, mais j'espère qu'il fait beau chez vous ! Souhaitez-vous que l'on fasse le point sur votre activité ou vos relances dans le CRM ?`
+  }
+  if (q.startsWith('bonjour') || q.startsWith('salut') || q.startsWith('coucou') || q.startsWith('hello')) {
+    return `Bonjour ${firstName} ! Je suis votre assistant intelligent. Comment puis-je vous aider aujourd'hui ?`
+  }
+
   if (intent === 'discipline') {
     return [
       `**Ton mentor personnel · Retrouver de la discipline, ${firstName}**`,

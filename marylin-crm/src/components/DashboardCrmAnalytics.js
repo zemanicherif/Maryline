@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { motion } from 'framer-motion'
 import {
   Area,
   Bar,
@@ -159,9 +160,13 @@ export default function DashboardCrmAnalytics({
   const visibleCount = [showConversion, showSources, showSales].filter(Boolean).length
 
   return (
-    <section
+    <motion.section
       aria-label="Analytique CRM Recharts"
       data-testid="dashboard-crm-analytics"
+      initial={{ opacity: 0, y: 35, scale: 0.98 }}
+      whileInView={{ opacity: 1, y: 0, scale: 1 }}
+      viewport={{ once: false, margin: '-40px' }}
+      transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
       className="p-5 rounded-2xl liquid-glass-card space-y-4"
     >
       {/* Top Header & Interactive Controls */}
@@ -504,6 +509,6 @@ export default function DashboardCrmAnalytics({
           )}
         </div>
       )}
-    </section>
+    </motion.section>
   )
 }
