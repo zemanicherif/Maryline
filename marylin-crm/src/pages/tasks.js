@@ -258,7 +258,6 @@ function TaskDateTimePicker({ value, onChange, now }) {
                     </div>
 
                     <div
-                      ref={daysTrackRef}
                       className="mt-1 flex gap-2 overflow-x-auto snap-x snap-mandatory pb-2 accordee-scroll"
                       aria-label={dateMode === 'week' ? 'Jours de la semaine' : 'Jours du mois'}
                     >
