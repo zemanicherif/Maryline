@@ -15,7 +15,9 @@ import {
 import { LeadEditorModal } from '../components/LeadModal'
 import PeriodSelector from '../components/PeriodSelector'
 import TeamPerformanceCard from '../components/TeamPerformanceCard'
+import DashboardOrdersKanban from '../components/DashboardOrdersKanban'
 import {
+  applyOptimisticOrderStatus,
   computeDashboardKpis,
   computeFunnelData,
   computeSourceBreakdown,
@@ -27,6 +29,7 @@ import {
   getStageMeta,
 } from '../lib/crm-metrics'
 import { TEAM_MEMBERS } from '../lib/team-directory'
+import { authFetch } from '../lib/client-auth'
 
 const DashboardRevenueChart = dynamic(
   () => import('../components/DashboardRevenueChart'),
@@ -35,6 +38,18 @@ const DashboardRevenueChart = dynamic(
     loading: () => (
       <div className="w-full h-full flex items-center justify-center text-[12px] text-slate-500">
         Chargement du graphique…
+      </div>
+    ),
+  }
+)
+
+const DashboardCrmAnalytics = dynamic(
+  () => import('../components/DashboardCrmAnalytics'),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="p-5 rounded-2xl liquid-glass-card h-72 flex items-center justify-center text-[12px] text-slate-500">
+        Chargement des graphiques CRM…
       </div>
     ),
   }
@@ -231,7 +246,7 @@ function StatsCard({
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.35, delay, ease: [0.16, 1, 0.3, 1] }}
       whileHover={{ y: -5 }}
-      className="liquid-glass-card liquid-glass-card-hover p-5 rounded-2xl flex items-start justify-between gap-3"
+      className="liquid-glass-card liquid-glass-card-hover liquid-glass-spring p-5 rounded-2xl flex items-start justify-between gap-3"
     >
       <div className="min-w-0">
         <p className="text-[12.5px] font-medium text-slate-600 truncate">{title}</p>
@@ -239,7 +254,7 @@ function StatsCard({
           {loading ? '—' : <CountUp targetValue={value} formatFn={formatFn} duration={1150} />}
         </h2>
         <div className="mt-2 flex items-center gap-2 text-[12px] tabular-nums">
-          <span className={`inline-flex items-center gap-0.5 font-semibold ${toneClasses}`}>
+          <span className={`inline-flex items-center gap-0.5 font-semibold whitespace-nowrap shrink-0 ${toneClasses}`}>
             <ArrowUpRightIcon className="w-3.5 h-3.5 shrink-0" />
             <span>
               {loading ? (
@@ -344,7 +359,7 @@ function AnimatedCircularGauge({ targetPct = 0, label = 'Cible', amountText, rem
       viewport={{ once: true, amount: 0.15 }}
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
       whileHover={{ y: -4 }}
-      className="p-5 rounded-2xl liquid-glass-card liquid-glass-card-hover flex flex-col justify-between"
+      className="p-5 rounded-2xl liquid-glass-card liquid-glass-card-hover liquid-glass-spring liquid-glass-lane-pattern flex flex-col justify-between"
     >
       <div>
         <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -392,6 +407,7 @@ function AnimatedCircularGauge({ targetPct = 0, label = 'Cible', amountText, rem
 
 export default function DashboardPage() {
   const [leads, setLeads] = useState([])
+  const [orders, setOrders] = useState([])
   const [stats, setStats] = useState(null)
   const [workers, setWorkers] = useState(TEAM_MEMBERS)
   const [loading, setLoading] = useState(true)
@@ -409,20 +425,23 @@ export default function DashboardPage() {
   async function loadDashboard() {
     setError('')
     try {
-      const [leadsRes, statsRes, workersRes] = await Promise.all([
+      const [leadsRes, statsRes, workersRes, ordersRes] = await Promise.all([
         fetch('/api/leads'),
         fetch('/api/stats'),
-        fetch('/api/workers'),
+        authFetch('/api/workers'),
+        fetch('/api/orders'),
       ])
       if (!leadsRes.ok || !statsRes.ok) {
         throw new Error('Impossible de charger les indicateurs.')
       }
-      const [leadsData, statsData, workersData] = await Promise.all([
+      const [leadsData, statsData, workersData, ordersData] = await Promise.all([
         leadsRes.json(),
         statsRes.json(),
         workersRes.ok ? workersRes.json() : Promise.resolve({ workers: TEAM_MEMBERS }),
+        ordersRes.ok ? ordersRes.json() : Promise.resolve({ orders: [] }),
       ])
       setLeads(leadsData.leads || [])
+      setOrders(Array.isArray(ordersData.orders) ? ordersData.orders : [])
       setStats(statsData)
       if (Array.isArray(workersData.workers) && workersData.workers.length > 0) {
         setWorkers(workersData.workers)
@@ -437,6 +456,29 @@ export default function DashboardPage() {
   useEffect(() => {
     loadDashboard()
   }, [])
+
+  async function handleOrderStatusChange(orderId, nextStatus) {
+    const previousOrders = orders
+    setError('')
+    setOrders((current) => applyOptimisticOrderStatus(current, orderId, nextStatus))
+    try {
+      const res = await fetch('/api/orders', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: orderId, status: nextStatus }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || 'Impossible de mettre à jour le statut de la commande.')
+      }
+      if (Array.isArray(data.orders)) {
+        setOrders(data.orders)
+      }
+    } catch (err) {
+      setOrders(previousOrders)
+      setError(err.message || 'Impossible de mettre à jour le statut de la commande.')
+    }
+  }
 
   const funnel = useMemo(() => computeFunnelData(leads), [leads])
   const sources = useMemo(() => computeSourceBreakdown(leads), [leads])
@@ -632,6 +674,26 @@ export default function DashboardPage() {
             />
           </section>
 
+          {(subTab === 'overview' || subTab === 'pipeline' || subTab === 'sources') && (
+            <DashboardCrmAnalytics
+              leads={leads}
+              orders={orders}
+              kpiPeriod={kpiPeriod}
+              periodLabel={activePeriodMeta.label}
+              loading={loading}
+              focus={subTab === 'sources' ? 'sources' : subTab === 'pipeline' ? 'conversion' : 'all'}
+              onNewLead={() => setEditorOpen(true)}
+            />
+          )}
+
+          {(subTab === 'overview' || subTab === 'pipeline') && (
+            <DashboardOrdersKanban
+              orders={orders}
+              loading={loading}
+              onStatusChange={handleOrderStatusChange}
+            />
+          )}
+
           {/* Main Dashboard Layout */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
             {/* Left 8 Cols: Varied Recharts Chart (LineChart & AreaChart toggle) & Sub-views */}
@@ -763,7 +825,7 @@ export default function DashboardPage() {
                         key={src.value}
                         whileHover={{ y: -3 }}
                         transition={{ type: 'spring', stiffness: 360, damping: 26 }}
-                        className="flex items-center justify-between p-3 rounded-xl bg-white/60 border border-white hover:bg-white/85 accordee-transition"
+                        className="flex items-center justify-between p-3 rounded-xl bg-white/60 border border-white hover:bg-white/85 liquid-glass-spring"
                       >
                         <div className="min-w-0">
                           <div className="text-[12.5px] font-semibold text-slate-900 truncate">{src.label}</div>
@@ -806,7 +868,7 @@ export default function DashboardPage() {
                   viewport={{ once: true, amount: 0.15 }}
                   transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
                   whileHover={{ y: -4 }}
-                  className="p-5 rounded-2xl liquid-glass-card liquid-glass-card-hover flex flex-col justify-between"
+                  className="p-5 rounded-2xl liquid-glass-card liquid-glass-card-hover liquid-glass-spring liquid-glass-lane-pattern flex flex-col justify-between"
                 >
                   <div>
                     <div className="flex items-center justify-between mb-2">

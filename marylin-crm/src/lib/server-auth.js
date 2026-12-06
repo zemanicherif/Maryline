@@ -69,24 +69,52 @@ export function parseCookieHeader(cookieHeader = '') {
   return result
 }
 
+export function isHttpsRequest(req) {
+  const forwardedProto = String(req?.headers?.['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase()
+  if (forwardedProto === 'https') return true
+  if (String(req?.headers?.['x-forwarded-ssl'] || '').trim().toLowerCase() === 'on') return true
+  return Boolean(req?.socket?.encrypted)
+}
+
+export function getBearerSessionTokenFromRequest(req) {
+  if (!req?.headers) return ''
+  const authHeader = String(req.headers.authorization || '').trim()
+  if (/^Bearer\s+/i.test(authHeader)) {
+    return authHeader.replace(/^Bearer\s+/i, '').trim()
+  }
+  const customHeader = String(req.headers['x-maryline-session'] || '').trim()
+  return customHeader
+}
+
 export function getSessionMemberIdFromRequest(req) {
   if (!req) return null
   const cookies = req.cookies && typeof req.cookies === 'object'
     ? req.cookies
     : parseCookieHeader(req.headers?.cookie || '')
-  const token = cookies[SESSION_COOKIE_NAME]
-  return verifySessionToken(token)
+  const cookieMemberId = verifySessionToken(cookies[SESSION_COOKIE_NAME])
+  if (cookieMemberId) return cookieMemberId
+
+  const headerToken = getBearerSessionTokenFromRequest(req)
+  return verifySessionToken(headerToken)
 }
 
-export function setSessionCookie(res, memberId) {
+export function buildSessionCookieHeader(value, maxAge, req) {
+  const encoded = encodeURIComponent(String(value || ''))
+  const securityFlags = isHttpsRequest(req)
+    ? 'SameSite=None; Secure; Partitioned'
+    : 'SameSite=Lax'
+  return `${SESSION_COOKIE_NAME}=${encoded}; Path=/; HttpOnly; ${securityFlags}; Max-Age=${maxAge}`
+}
+
+export function setSessionCookie(res, memberId, req) {
   const token = signSessionToken(memberId)
-  const cookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}`
-  res.setHeader('Set-Cookie', cookie)
+  res.setHeader('Set-Cookie', buildSessionCookieHeader(token, SESSION_TTL_SECONDS, req))
+  return token
 }
 
-export function clearSessionCookie(res) {
-  res.setHeader(
-    'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
-  )
+export function clearSessionCookie(res, req) {
+  res.setHeader('Set-Cookie', buildSessionCookieHeader('', 0, req))
 }

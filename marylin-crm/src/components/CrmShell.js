@@ -509,9 +509,9 @@ export default function CrmShell({
       <div className="flex-1 min-w-0 p-0 md:p-2.5 flex flex-col relative z-10">
         <div className="flex-1 liquid-glass-shell md:rounded-[24px] flex flex-col min-w-0 overflow-hidden">
           {/* Top Bar Contract: 1 row, 3 zones */}
-          <header className="h-12 px-4 md:px-6 liquid-glass-bar sticky top-0 z-20 flex items-center justify-between gap-4 shrink-0">
+          <header className="h-12 px-4 md:px-6 liquid-glass-bar sticky top-0 z-20 flex items-center justify-between gap-3 shrink-0 min-w-0">
             {/* Zone 1: Mobile Menu + Breadcrumb */}
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
@@ -520,8 +520,8 @@ export default function CrmShell({
               >
                 <SidebarToggleIcon className="w-4 h-4" />
               </button>
-              <nav aria-label="Fil d'Ariane" className="flex items-center gap-2 text-[13px] font-medium text-slate-900 whitespace-nowrap shrink-0">
-                <Link href={mainNav[0]?.href || '/'} className="flex items-center gap-2 text-slate-500 hover:text-slate-900 accordee-transition">
+              <nav aria-label="Fil d'Ariane" className="flex items-center gap-2 text-[13px] font-medium text-slate-900 whitespace-nowrap min-w-0">
+                <Link href={mainNav[0]?.href || '/'} className="flex items-center gap-2 text-slate-500 hover:text-slate-900 accordee-transition shrink-0">
                   {boutiqueName.toUpperCase() === 'MARYLINE' ? (
                     <span className="w-6 h-6 rounded-full bg-white flex items-center justify-center shrink-0 shadow-sm border border-white/80 overflow-hidden">
                       <img src="/assets/aistudio/ba642935-e668-43db-8e8c-db1e8775f408_5c67b4a8.jpg" alt={`Logo ${boutiqueName}`} className="w-full h-full object-cover scale-[1.12]" />
@@ -533,13 +533,13 @@ export default function CrmShell({
                   )}
                   <span className="font-display font-bold text-slate-900 tracking-tight max-w-[150px] truncate">{boutiqueName}</span>
                 </Link>
-                <span className="text-slate-300" aria-hidden="true">/</span>
+                <span className="text-slate-300 shrink-0" aria-hidden="true">/</span>
                 <span className="truncate max-w-[200px]">{breadcrumb}</span>
               </nav>
             </div>
 
             {/* Zone 2: Concise Top Nav Links (Filtered by active member permissions) */}
-            <div className="hidden xl:flex items-center gap-5 text-[13px] font-medium text-slate-600">
+            <div className="hidden 2xl:flex items-center gap-4 text-[13px] font-medium text-slate-600 min-w-0">
               {topQuickLinks.map((item) => (
                 <Link
                   key={item.key}

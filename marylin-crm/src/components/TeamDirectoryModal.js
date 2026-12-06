@@ -6,6 +6,7 @@ import {
   DEFAULT_AGENT_PERMISSIONS,
   normalizeMemberPermissions,
 } from '../lib/auth-session'
+import { authFetch } from '../lib/client-auth'
 
 const EMPTY_FORM = {
   firstName: '',
@@ -98,7 +99,7 @@ export default function TeamDirectoryModal({
     setDeletingId(worker.id)
     setError('')
     try {
-      const res = await fetch(`/api/workers?id=${encodeURIComponent(worker.id)}`, {
+      const res = await authFetch(`/api/workers?id=${encodeURIComponent(worker.id)}`, {
         method: 'DELETE',
       })
       const data = await res.json().catch(() => ({}))
@@ -135,7 +136,7 @@ export default function TeamDirectoryModal({
         delete payload.pin
       }
       const isEdit = Boolean(editingWorker)
-      const res = await fetch('/api/workers', {
+      const res = await authFetch('/api/workers', {
         method: isEdit ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(isEdit ? { id: editingWorker.id, ...payload } : payload),

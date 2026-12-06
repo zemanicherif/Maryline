@@ -9,6 +9,8 @@ import {
 } from '../lib/whatsapp-rules'
 import { subscribeToWhatsAppChanges } from '../lib/whatsapp-realtime'
 import { encodePcmWav } from '../lib/audio-utils'
+import { authFetch } from '../lib/client-auth'
+import { useTeamSession } from '../lib/team-session-context'
 
 function formatTime(value) {
   if (!value) return ''
@@ -50,6 +52,8 @@ function createDemoMessage(customerId, direction, body, extra = {}) {
 }
 
 export default function WhatsAppPage() {
+  const teamSession = useTeamSession()
+  const isSessionReady = !teamSession || (!teamSession.authLoading && teamSession.authenticated && Boolean(teamSession.activeMemberId))
   const [customers, setCustomers] = useState([])
   const [messages, setMessages] = useState([])
   const [orders, setOrders] = useState([])
@@ -102,6 +106,20 @@ export default function WhatsAppPage() {
     return nextState
   }, [])
 
+  const refreshSession = teamSession?.refreshSession
+
+  const fetchWhatsAppJson = useCallback(async (url, init) => {
+    const response = await authFetch(url, init)
+    const data = await response.json().catch(() => ({}))
+    if (response.status === 401) {
+      if (refreshSession) await refreshSession()
+      const authError = new Error(data.error || 'Connexion requise.')
+      authError.status = 401
+      throw authError
+    }
+    return { response, data }
+  }, [refreshSession])
+
   const loadConversation = useCallback(async (customerId) => {
     if (demoStateRef.current) {
       const state = demoStateRef.current
@@ -125,21 +143,19 @@ export default function WhatsAppPage() {
     const url = customerId
       ? `/api/whatsapp/conversations?customerId=${encodeURIComponent(customerId)}`
       : '/api/whatsapp/conversations'
-    const response = await fetch(url)
-    const data = await response.json()
+    const { response, data } = await fetchWhatsAppJson(url)
     if (!response.ok) throw new Error(data.error || 'Impossible de charger la conversation WhatsApp.')
     if (data.demo) {
       const messagesByCustomer = {}
       const seedCustomers = data.customers || []
       for (const customer of seedCustomers) {
-        const seedResponse = customerId === customer.id ? response : await fetch(
-          `/api/whatsapp/conversations?customerId=${encodeURIComponent(customer.id)}`
-        )
-        const seedData = customerId === customer.id ? data : await seedResponse.json()
-        if (!seedResponse.ok) {
-          throw new Error(seedData.error || 'Impossible de charger les exemples de conversation.')
+        const seedResult = customerId === customer.id
+          ? { response, data }
+          : await fetchWhatsAppJson(`/api/whatsapp/conversations?customerId=${encodeURIComponent(customer.id)}`)
+        if (!seedResult.response.ok) {
+          throw new Error(seedResult.data.error || 'Impossible de charger les exemples de conversation.')
         }
-        messagesByCustomer[customer.id] = seedData.messages || []
+        messagesByCustomer[customer.id] = seedResult.data.messages || []
       }
       demoStateRef.current = {
         customers: seedCustomers,
@@ -169,22 +185,17 @@ export default function WhatsAppPage() {
     let relatedScheduledMessages = []
     let relatedTeamReminders = []
     if (customerId) {
-      const [ordersResponse, scheduledResponse, remindersResponse] = await Promise.all([
-        fetch(`/api/whatsapp/orders?customerId=${encodeURIComponent(customerId)}`),
-        fetch(`/api/whatsapp/scheduled?customerId=${encodeURIComponent(customerId)}`),
-        fetch(`/api/whatsapp/reminders?customerId=${encodeURIComponent(customerId)}`),
+      const [ordersResult, scheduledResult, remindersResult] = await Promise.all([
+        fetchWhatsAppJson(`/api/whatsapp/orders?customerId=${encodeURIComponent(customerId)}`),
+        fetchWhatsAppJson(`/api/whatsapp/scheduled?customerId=${encodeURIComponent(customerId)}`),
+        fetchWhatsAppJson(`/api/whatsapp/reminders?customerId=${encodeURIComponent(customerId)}`),
       ])
-      const [ordersData, scheduledData, remindersData] = await Promise.all([
-        ordersResponse.json(),
-        scheduledResponse.json(),
-        remindersResponse.json(),
-      ])
-      if (!ordersResponse.ok) throw new Error(ordersData.error || 'Impossible de charger les commandes WhatsApp.')
-      if (!scheduledResponse.ok) throw new Error(scheduledData.error || 'Impossible de charger les programmations WhatsApp.')
-      if (!remindersResponse.ok) throw new Error(remindersData.error || 'Impossible de charger les rappels de l’équipe.')
-      relatedOrders = ordersData.orders || []
-      relatedScheduledMessages = scheduledData.scheduledMessages || []
-      relatedTeamReminders = remindersData.reminders || []
+      if (!ordersResult.response.ok) throw new Error(ordersResult.data.error || 'Impossible de charger les commandes WhatsApp.')
+      if (!scheduledResult.response.ok) throw new Error(scheduledResult.data.error || 'Impossible de charger les programmations WhatsApp.')
+      if (!remindersResult.response.ok) throw new Error(remindersResult.data.error || 'Impossible de charger les rappels de l’équipe.')
+      relatedOrders = ordersResult.data.orders || []
+      relatedScheduledMessages = scheduledResult.data.scheduledMessages || []
+      relatedTeamReminders = remindersResult.data.reminders || []
     }
     if (requestId !== loadVersionRef.current) return data
     setConfigured(Boolean(data.configured))
@@ -205,7 +216,7 @@ export default function WhatsAppPage() {
       setTeamReminders([])
     }
     return data
-  }, [])
+  }, [fetchWhatsAppJson])
 
   useEffect(() => () => {
     demoAudioUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
@@ -223,17 +234,21 @@ export default function WhatsAppPage() {
   }, [])
 
   const refreshConversation = useCallback(async () => {
+    if (!isSessionReady) return
     try {
       await loadConversation(activeCustomerId || undefined)
       setError('')
     } catch (loadError) {
+      if (loadError?.status === 401) return
       console.error('WhatsApp conversation refresh error:', loadError)
       setError(loadError.message || 'Impossible d’actualiser la conversation.')
     }
-  }, [activeCustomerId, loadConversation])
+  }, [activeCustomerId, isSessionReady, loadConversation])
 
   useEffect(() => {
+    if (!isSessionReady) return undefined
     let cancelled = false
+    setLoading(true)
     async function initialize() {
       try {
         const data = await loadConversation()
@@ -243,7 +258,7 @@ export default function WhatsAppPage() {
           await loadConversation(data.customers[0].id)
         }
       } catch (loadError) {
-        if (!cancelled) {
+        if (!cancelled && loadError?.status !== 401) {
           console.error('WhatsApp initial load error:', loadError)
           setError(loadError.message || 'Impossible de charger WhatsApp.')
         }
@@ -255,10 +270,10 @@ export default function WhatsAppPage() {
     return () => {
       cancelled = true
     }
-  }, [loadConversation])
+  }, [isSessionReady, loadConversation])
 
   useEffect(() => {
-    if (!configured) return undefined
+    if (!configured || !isSessionReady) return undefined
     if (demoMode) {
       setRealtimeStatus('Simulation locale')
       return undefined
@@ -282,7 +297,7 @@ export default function WhatsAppPage() {
       cancelled = true
       if (unsubscribe) unsubscribe()
     }
-  }, [configured, demoMode, refreshConversation])
+  }, [configured, demoMode, isSessionReady, refreshConversation])
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30000)
@@ -346,12 +361,11 @@ export default function WhatsAppPage() {
         setError('')
         return
       }
-      const response = await fetch('/api/whatsapp/messages', {
+      const { response, data } = await fetchWhatsAppJson('/api/whatsapp/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ customerId: selectedCustomer.id, text: composerText }),
       })
-      const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Impossible d’envoyer ce message.')
       setComposerText('')
       setUsage(data.usage || usage)
@@ -398,12 +412,11 @@ export default function WhatsAppPage() {
         setCreatingCustomer(false)
         return
       }
-      const response = await fetch('/api/whatsapp/conversations', {
+      const { response, data } = await fetchWhatsAppJson('/api/whatsapp/conversations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(customerForm),
       })
-      const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Impossible d’ajouter ce client.')
       setCustomerForm({ name: '', phoneNumber: '', optedIn: false })
       setConfigured(true)
@@ -441,7 +454,7 @@ export default function WhatsAppPage() {
         setOrderForm({ item: '', amount: '' })
         return
       }
-      const response = await fetch('/api/whatsapp/orders', {
+      const { response, data } = await fetchWhatsAppJson('/api/whatsapp/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -451,7 +464,6 @@ export default function WhatsAppPage() {
           items: orderForm.item ? [{ name: orderForm.item, quantity: 1 }] : [],
         }),
       })
-      const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Impossible de créer la commande.')
       setOrderForm({ item: '', amount: '' })
       await loadConversation(selectedCustomer.id)
@@ -475,12 +487,11 @@ export default function WhatsAppPage() {
         }), selectedCustomer.id)
         return
       }
-      const response = await fetch('/api/whatsapp/orders', {
+      const { response, data } = await fetchWhatsAppJson('/api/whatsapp/orders', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: orderId, status }),
       })
-      const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Impossible de modifier la commande.')
       await loadConversation(selectedCustomer.id)
     } catch (orderError) {
@@ -519,7 +530,7 @@ export default function WhatsAppPage() {
         setScheduleForm({ body: '', scheduledFor: '' })
         return
       }
-      const response = await fetch('/api/whatsapp/scheduled', {
+      const { response, data } = await fetchWhatsAppJson('/api/whatsapp/scheduled', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -528,7 +539,6 @@ export default function WhatsAppPage() {
           scheduledFor: new Date(scheduleForm.scheduledFor).toISOString(),
         }),
       })
-      const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Impossible de programmer ce message.')
       setScheduleForm({ body: '', scheduledFor: '' })
       await loadConversation(selectedCustomer.id)
@@ -549,12 +559,11 @@ export default function WhatsAppPage() {
         }), selectedCustomer.id)
         return
       }
-      const response = await fetch('/api/whatsapp/scheduled', {
+      const { response, data } = await fetchWhatsAppJson('/api/whatsapp/scheduled', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id }),
       })
-      const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Impossible d’annuler ce message.')
       await loadConversation(selectedCustomer.id)
     } catch (scheduleError) {
@@ -593,7 +602,7 @@ export default function WhatsAppPage() {
         setReminderForm({ title: '', remindAt: '' })
         return
       }
-      const response = await fetch('/api/whatsapp/reminders', {
+      const { response, data } = await fetchWhatsAppJson('/api/whatsapp/reminders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -602,7 +611,6 @@ export default function WhatsAppPage() {
           remindAt: new Date(reminderForm.remindAt).toISOString(),
         }),
       })
-      const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Impossible de créer ce rappel.')
       setReminderForm({ title: '', remindAt: '' })
       await loadConversation(selectedCustomer.id)
@@ -625,12 +633,11 @@ export default function WhatsAppPage() {
         }), selectedCustomer.id)
         return
       }
-      const response = await fetch('/api/whatsapp/reminders', {
+      const { response, data } = await fetchWhatsAppJson('/api/whatsapp/reminders', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, status }),
       })
-      const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Impossible de modifier ce rappel.')
       await loadConversation(selectedCustomer.id)
     } catch (reminderError) {
@@ -700,12 +707,11 @@ export default function WhatsAppPage() {
         setError(pending.length ? '' : 'Aucun message programmé à exécuter.')
         return
       }
-      const response = await fetch('/api/whatsapp/scheduled', {
+      const { response, data } = await fetchWhatsAppJson('/api/whatsapp/scheduled', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ demoAction: 'run-due' }),
       })
-      const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Impossible de simuler l’exécution.')
       if (selectedCustomer) await loadConversation(selectedCustomer.id)
       setError(data.processed ? '' : 'Aucun message programmé à exécuter.')
@@ -764,7 +770,7 @@ export default function WhatsAppPage() {
           : mimeType.startsWith('audio/mp4') ? 'm4a'
             : mimeType.startsWith('audio/mpeg') ? 'mp3'
               : 'webm'
-      const response = await fetch('/api/whatsapp/messages', {
+      const { response, data } = await fetchWhatsAppJson('/api/whatsapp/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -775,7 +781,6 @@ export default function WhatsAppPage() {
           duration,
         }),
       })
-      const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Impossible d’envoyer ce vocal.')
       setUsage(data.usage || usage)
       await loadConversation(selectedCustomer.id)
@@ -1184,7 +1189,7 @@ export default function WhatsAppPage() {
                             ) : message.body}
                           </div>
                           <span className="mt-1 px-1 text-[10.5px] text-slate-400">
-                            {own ? 'MARYLINE' : selectedCustomer.name} · {formatTime(message.created_at)}
+                            {own ? (teamSession?.boutiqueName || 'MARYLINE') : selectedCustomer.name} · {formatTime(message.created_at)}
                             {own && message.status ? ` · ${message.status}` : ''}
                           </span>
                         </div>

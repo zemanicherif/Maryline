@@ -10,6 +10,11 @@ import {
   getNavKeyForPath,
   memberHasPermission,
 } from './auth-session'
+import {
+  authFetch,
+  clearClientSessionToken,
+  setClientSessionToken,
+} from './client-auth'
 import MemberPinLoginScreen from '../components/MemberPinLoginScreen'
 import OwnerSetupScreen from '../components/OwnerSetupScreen'
 
@@ -35,16 +40,18 @@ export function TeamSessionProvider({ children }) {
 
   const refreshSession = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/session')
+      const res = await authFetch('/api/auth/session')
       if (!res.ok) return null
       const data = await res.json()
       setInitialized(Boolean(data.initialized))
       setBoutiqueName(String(data.boutiqueName || '').trim())
       setBoutiqueSubtitle(String(data.boutiqueSubtitle || '').trim())
       if (data.authenticated && data.member) {
+        if (data.sessionToken) setClientSessionToken(data.sessionToken)
         setAuthenticated(true)
         setActiveMember(data.member)
       } else {
+        clearClientSessionToken()
         setAuthenticated(false)
         setActiveMember(null)
         setMessages([])
@@ -64,7 +71,7 @@ export function TeamSessionProvider({ children }) {
   }, [refreshSession])
 
   const loginWithCredentials = useCallback(async (firstName, pin) => {
-    const res = await fetch('/api/auth/login', {
+    const res = await authFetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ firstName, pin }),
@@ -73,6 +80,7 @@ export function TeamSessionProvider({ children }) {
     if (!res.ok) {
       throw new Error(data.error || 'Connexion impossible.')
     }
+    if (data.sessionToken) setClientSessionToken(data.sessionToken)
     setInitialized(Boolean(data.initialized ?? true))
     setBoutiqueName(String(data.boutiqueName || '').trim())
     setBoutiqueSubtitle(String(data.boutiqueSubtitle || '').trim())
@@ -87,7 +95,7 @@ export function TeamSessionProvider({ children }) {
   }, [router])
 
   const setupOwner = useCallback(async (payload) => {
-    const res = await fetch('/api/auth/setup-owner', {
+    const res = await authFetch('/api/auth/setup-owner', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -96,6 +104,7 @@ export function TeamSessionProvider({ children }) {
     if (!res.ok) {
       throw new Error(data.error || 'Création impossible.')
     }
+    if (data.sessionToken) setClientSessionToken(data.sessionToken)
     setInitialized(true)
     setBoutiqueName(String(data.boutiqueName || payload.boutiqueName || '').trim())
     setBoutiqueSubtitle(String(data.boutiqueSubtitle || payload.boutiqueSubtitle || '').trim())
@@ -109,11 +118,12 @@ export function TeamSessionProvider({ children }) {
   }, [router])
 
   const loadDemoWorkspace = useCallback(async () => {
-    const res = await fetch('/api/auth/demo-seed', { method: 'POST' })
+    const res = await authFetch('/api/auth/demo-seed', { method: 'POST' })
     const data = await res.json()
     if (!res.ok) {
       throw new Error(data.error || 'Impossible de charger les données de démonstration.')
     }
+    if (data.sessionToken) setClientSessionToken(data.sessionToken)
     setInitialized(true)
     setBoutiqueName(String(data.boutiqueName || 'MARYLINE').trim())
     setBoutiqueSubtitle(String(data.boutiqueSubtitle || '').trim())
@@ -127,7 +137,7 @@ export function TeamSessionProvider({ children }) {
   }, [router])
 
   const resetWorkspaceToBlank = useCallback(async () => {
-    const res = await fetch('/api/auth/reset-workspace', { method: 'POST' })
+    const res = await authFetch('/api/auth/reset-workspace', { method: 'POST' })
     const data = await res.json()
     if (!res.ok) {
       throw new Error(data.error || 'Opération impossible.')
@@ -138,8 +148,9 @@ export function TeamSessionProvider({ children }) {
 
   const logout = useCallback(async () => {
     try {
-      await fetch('/api/auth/logout', { method: 'POST' })
+      await authFetch('/api/auth/logout', { method: 'POST' })
     } finally {
+      clearClientSessionToken()
       setAuthenticated(false)
       setActiveMember(null)
       setMessages([])
@@ -156,7 +167,7 @@ export function TeamSessionProvider({ children }) {
     const targetId = String(memberIdOverride || activeMemberId || '').trim().toLowerCase()
     if (!targetId) return null
     try {
-      const res = await fetch(`/api/team-chat?memberId=${encodeURIComponent(targetId)}`)
+      const res = await authFetch(`/api/team-chat?memberId=${encodeURIComponent(targetId)}`)
       if (!res.ok) return null
       const data = await res.json()
       setMembers(Array.isArray(data.members) ? data.members : [])
@@ -280,7 +291,7 @@ export function TeamSessionProvider({ children }) {
     if (!cleanText && !audioUrl) throw new Error('Le message ne peut pas être vide')
     if (!activeMemberId) throw new Error('Connexion requise')
 
-    const res = await fetch('/api/team-chat', {
+    const res = await authFetch('/api/team-chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -311,7 +322,7 @@ export function TeamSessionProvider({ children }) {
 
   const markTeamRead = useCallback(async ({ channelId, notificationId, markAllRead = false }) => {
     if (!activeMemberId) return
-    const res = await fetch('/api/team-chat', {
+    const res = await authFetch('/api/team-chat', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

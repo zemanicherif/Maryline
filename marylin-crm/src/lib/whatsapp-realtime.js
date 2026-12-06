@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { authFetch } from './client-auth'
 
 const REALTIME_TABLES = [
   'whatsapp_customers',
@@ -10,7 +11,7 @@ const REALTIME_TABLES = [
 ]
 
 export async function subscribeToWhatsAppChanges(onChange, onStatus) {
-  const tokenResponse = await fetch('/api/whatsapp/realtime-token')
+  const tokenResponse = await authFetch('/api/whatsapp/realtime-token')
   const tokenData = await tokenResponse.json()
   if (!tokenResponse.ok) {
     throw new Error(tokenData.error || 'Impossible de préparer la discussion en direct.')
@@ -40,7 +41,7 @@ export async function subscribeToWhatsAppChanges(onChange, onStatus) {
 
   const refreshTimer = window.setInterval(async () => {
     try {
-      const response = await fetch('/api/whatsapp/realtime-token')
+      const response = await authFetch('/api/whatsapp/realtime-token')
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Le jeton temps réel a expiré.')
       accessToken = data.accessToken

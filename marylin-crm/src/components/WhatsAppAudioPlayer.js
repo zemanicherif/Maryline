@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { formatAudioSeconds } from '../lib/audio-utils'
+import { authFetch } from '../lib/client-auth'
 import { PauseIcon, PlayIcon } from './Icons'
 
 // Realistic speech waveform pattern (32 bars)
@@ -20,6 +21,9 @@ export default function WhatsAppAudioPlayer({
 }) {
   const audioRef = useRef(null)
   const waveformRef = useRef(null)
+  const objectUrlRef = useRef('')
+  const authFallbackAttemptedRef = useRef(false)
+  const [resolvedSrc, setResolvedSrc] = useState(audioUrl)
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [audioDuration, setAudioDuration] = useState(duration || 0)
@@ -31,8 +35,28 @@ export default function WhatsAppAudioPlayer({
   }, [duration])
 
   useEffect(() => {
+    authFallbackAttemptedRef.current = false
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current)
+      objectUrlRef.current = ''
+    }
+    setResolvedSrc(audioUrl)
+    setCurrentTime(0)
+    setIsPlaying(false)
+    setPlaybackError('')
+
+    return () => {
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current)
+        objectUrlRef.current = ''
+      }
+    }
+  }, [audioUrl])
+
+  useEffect(() => {
     const audio = audioRef.current
     if (!audio) return
+    let cancelled = false
     setPlaybackError('')
 
     function onLoadedMetadata() {
@@ -54,9 +78,34 @@ export default function WhatsAppAudioPlayer({
       setIsPlaying(false)
     }
 
-    function onError() {
+    async function onError() {
       setIsPlaying(false)
-      setPlaybackError('Impossible de lire ce vocal. Le fichier audio est peut-être incomplet ou incompatible.')
+      const isApiAudio = typeof audioUrl === 'string' && audioUrl.startsWith('/api/')
+      if (isApiAudio && !authFallbackAttemptedRef.current) {
+        authFallbackAttemptedRef.current = true
+        try {
+          const response = await authFetch(audioUrl)
+          if (!response.ok) {
+            throw new Error('HTTP audio error')
+          }
+          const blob = await response.blob()
+          if (cancelled || !blob || blob.size === 0) {
+            throw new Error('Empty audio blob')
+          }
+          if (objectUrlRef.current) {
+            URL.revokeObjectURL(objectUrlRef.current)
+          }
+          const blobUrl = URL.createObjectURL(blob)
+          objectUrlRef.current = blobUrl
+          setResolvedSrc(blobUrl)
+          return
+        } catch {
+          // Fall through to standard playback error message
+        }
+      }
+      if (!cancelled) {
+        setPlaybackError('Impossible de lire ce vocal. Le fichier audio est peut-être incomplet ou incompatible.')
+      }
     }
 
     function onPlay() {
@@ -77,6 +126,7 @@ export default function WhatsAppAudioPlayer({
     audio.addEventListener('error', onError)
 
     return () => {
+      cancelled = true
       audio.removeEventListener('loadedmetadata', onLoadedMetadata)
       audio.removeEventListener('timeupdate', onTimeUpdate)
       audio.removeEventListener('ended', onEnded)
@@ -87,7 +137,7 @@ export default function WhatsAppAudioPlayer({
         globalCurrentlyPlayingAudio = null
       }
     }
-  }, [audioUrl])
+  }, [audioUrl, resolvedSrc])
 
   const togglePlay = async () => {
     const audio = audioRef.current
@@ -151,7 +201,7 @@ export default function WhatsAppAudioPlayer({
 
   return (
     <div className="w-full select-none">
-      <audio ref={audioRef} src={audioUrl} preload="auto" />
+      <audio ref={audioRef} src={resolvedSrc} preload="auto" />
 
       <div
         className={`flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3 rounded-2xl border shadow-sm transition-all duration-200 ${

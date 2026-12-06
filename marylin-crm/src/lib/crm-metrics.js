@@ -747,3 +747,258 @@ export function computeTeamUnreadState(notifications = [], currentMemberId = 'ma
     unreadNotifications,
   }
 }
+
+function capitalizeFrenchLabel(text = '') {
+  if (!text) return ''
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+export function getUtcMonthKey(value) {
+  const ms = parseIsoTimestampMs(value)
+  if (ms === null) return null
+  const date = new Date(ms)
+  const year = date.getUTCFullYear()
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0')
+  return `${year}-${month}`
+}
+
+export function buildMonthBuckets(monthsCount = 6, nowMs = Date.now()) {
+  const count = Math.max(1, Math.min(24, Number(monthsCount) || 6))
+  const nowDate = new Date(nowMs)
+  const currentYear = nowDate.getUTCFullYear()
+  const currentMonth = nowDate.getUTCMonth()
+  const shortFmt = new Intl.DateTimeFormat('fr-FR', { month: 'short', timeZone: 'UTC' })
+  const fullFmt = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+
+  const buckets = []
+  for (let offset = count - 1; offset >= 0; offset--) {
+    const date = new Date(Date.UTC(currentYear, currentMonth - offset, 1))
+    const monthKey = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`
+    const shortLabel = capitalizeFrenchLabel(shortFmt.format(date))
+    const label = count > 6 && date.getUTCMonth() === 0
+      ? `${shortLabel} ${String(date.getUTCFullYear()).slice(-2)}`
+      : shortLabel
+    buckets.push({
+      monthKey,
+      label,
+      fullLabel: capitalizeFrenchLabel(fullFmt.format(date)),
+      createdCount: 0,
+      wonCount: 0,
+      lostCount: 0,
+      closedCount: 0,
+      conversionRate: 0,
+      wonLeadsRevenue: 0,
+      ordersRevenue: 0,
+      ordersCount: 0,
+      salesVolume: 0,
+      pipelineVolume: 0,
+    })
+  }
+  return buckets
+}
+
+export function computeMonthlyCrmMetrics(leads = [], orders = [], { monthsCount = 6, nowMs = Date.now() } = {}) {
+  const buckets = buildMonthBuckets(monthsCount, nowMs)
+  const byKey = new Map(buckets.map((bucket) => [bucket.monthKey, bucket]))
+  const wonLeadIds = new Set()
+
+  for (const lead of leads) {
+    if (!lead) continue
+    const amount = Math.max(0, Number(lead.montant_potentiel) || 0)
+    const isClosed = lead.statut === 'gagne' || lead.statut === 'perdu'
+
+    if (lead.statut === 'gagne' && lead.id != null) {
+      wonLeadIds.add(String(lead.id))
+    }
+
+    const createdKey = getUtcMonthKey(lead.date_creation || lead.dernier_contact)
+    if (createdKey && byKey.has(createdKey)) {
+      const bucket = byKey.get(createdKey)
+      bucket.createdCount += 1
+      if (!isClosed) {
+        bucket.pipelineVolume += amount
+      }
+    }
+
+    if (isClosed) {
+      const closedKey = getUtcMonthKey(
+        lead.date_cloture || lead.date_maj || lead.dernier_contact || lead.date_creation
+      )
+      if (closedKey && byKey.has(closedKey)) {
+        const bucket = byKey.get(closedKey)
+        if (lead.statut === 'gagne') {
+          bucket.wonCount += 1
+          bucket.wonLeadsRevenue += amount
+          bucket.salesVolume += amount
+        } else {
+          bucket.lostCount += 1
+        }
+      }
+    }
+  }
+
+  for (const order of orders) {
+    if (!order || order.status === 'annulee') continue
+    if (order.lead_id != null && wonLeadIds.has(String(order.lead_id))) continue
+    const orderKey = getUtcMonthKey(order.created_at || order.expected_date)
+    if (!orderKey || !byKey.has(orderKey)) continue
+    const bucket = byKey.get(orderKey)
+    const total = Math.max(0, Number(order.total) || 0)
+    bucket.ordersCount += 1
+    bucket.ordersRevenue += total
+    bucket.salesVolume += total
+  }
+
+  for (const bucket of buckets) {
+    bucket.closedCount = bucket.wonCount + bucket.lostCount
+    bucket.conversionRate = bucket.closedCount > 0
+      ? Math.round((bucket.wonCount / bucket.closedCount) * 100)
+      : 0
+  }
+
+  return buckets
+}
+
+export function computeLeadSourceDistribution(leads = [], period = 'all', nowMs = Date.now()) {
+  const scopedLeads = period === 'all' ? leads : filterLeadsByPeriod(leads, period, nowMs)
+  const map = new Map(
+    SOURCES.map((source) => [
+      source.value,
+      {
+        value: source.value,
+        label: source.label,
+        short: source.short,
+        color: source.color,
+        count: 0,
+        openCount: 0,
+        wonCount: 0,
+        amount: 0,
+        wonRevenue: 0,
+      },
+    ])
+  )
+
+  for (const lead of scopedLeads) {
+    if (!lead) continue
+    const rawKey = String(lead.source || 'autre').trim() || 'autre'
+    if (!map.has(rawKey)) {
+      const meta = getSourceMeta(rawKey)
+      map.set(rawKey, {
+        value: meta.value,
+        label: meta.label,
+        short: meta.short,
+        color: meta.color,
+        count: 0,
+        openCount: 0,
+        wonCount: 0,
+        amount: 0,
+        wonRevenue: 0,
+      })
+    }
+    const entry = map.get(rawKey)
+    const amount = Math.max(0, Number(lead.montant_potentiel) || 0)
+    entry.count += 1
+    entry.amount += amount
+    if (lead.statut === 'gagne') {
+      entry.wonCount += 1
+      entry.wonRevenue += amount
+    } else if (lead.statut !== 'perdu') {
+      entry.openCount += 1
+    }
+  }
+
+  const totalLeads = scopedLeads.length
+  const totalAmount = scopedLeads.reduce((sum, l) => sum + Math.max(0, Number(l?.montant_potentiel) || 0), 0)
+
+  const items = [...map.values()]
+    .map((entry) => ({
+      ...entry,
+      sharePct: totalLeads > 0 ? Math.round((entry.count / totalLeads) * 100) : 0,
+      amountPct: totalAmount > 0 ? Math.round((entry.amount / totalAmount) * 100) : 0,
+    }))
+    .sort((a, b) => b.count - a.count || b.amount - a.amount)
+
+  return {
+    totalLeads,
+    totalAmount,
+    items,
+  }
+}
+
+export function computeSalesVolumeSummary(monthlySeries = [], leads = [], orders = []) {
+  const windowSalesVolume = monthlySeries.reduce((sum, m) => sum + (Number(m.salesVolume) || 0), 0)
+  const windowPipelineVolume = monthlySeries.reduce((sum, m) => sum + (Number(m.pipelineVolume) || 0), 0)
+  const windowWonCount = monthlySeries.reduce((sum, m) => sum + (Number(m.wonCount) || 0), 0)
+  const windowClosedCount = monthlySeries.reduce((sum, m) => sum + (Number(m.closedCount) || 0), 0)
+  const windowCreatedCount = monthlySeries.reduce((sum, m) => sum + (Number(m.createdCount) || 0), 0)
+
+  const avgConversionRate = windowClosedCount > 0
+    ? Math.round((windowWonCount / windowClosedCount) * 100)
+    : 0
+
+  let bestMonth = null
+  for (const bucket of monthlySeries) {
+    if ((bucket.salesVolume || 0) > (bestMonth?.salesVolume || 0)) {
+      bestMonth = bucket
+    }
+  }
+
+  const wonLeadIds = new Set()
+  let allTimeSalesVolume = 0
+  for (const lead of leads) {
+    if (lead?.statut === 'gagne') {
+      if (lead.id != null) wonLeadIds.add(String(lead.id))
+      allTimeSalesVolume += Math.max(0, Number(lead.montant_potentiel) || 0)
+    }
+  }
+  for (const order of orders) {
+    if (!order || order.status === 'annulee') continue
+    if (order.lead_id != null && wonLeadIds.has(String(order.lead_id))) continue
+    allTimeSalesVolume += Math.max(0, Number(order.total) || 0)
+  }
+
+  return {
+    windowSalesVolume,
+    windowPipelineVolume,
+    windowWonCount,
+    windowClosedCount,
+    windowCreatedCount,
+    avgConversionRate,
+    bestMonth,
+    allTimeSalesVolume,
+  }
+}
+
+export const ORDER_KANBAN_LANES = ORDER_STATUSES.filter((status) => status.value !== 'annulee')
+
+export function hasExceededDragThreshold(dx, dy, thresholdPx = 6) {
+  return Math.hypot(Number(dx) || 0, Number(dy) || 0) >= thresholdPx
+}
+
+export function groupOrdersByStatus(orders = []) {
+  const lanes = ORDER_KANBAN_LANES.map((status) => ({
+    ...status,
+    orders: [],
+    totalCfa: 0,
+  }))
+  const byStatus = new Map(lanes.map((lane) => [lane.value, lane]))
+
+  for (const order of orders) {
+    if (!order || order.status === 'annulee') continue
+    const targetLane = byStatus.get(order.status) || byStatus.get('en_preparation')
+    if (!targetLane) continue
+    targetLane.orders.push(order)
+    targetLane.totalCfa += Math.max(0, Number(order.total) || 0)
+  }
+
+  return lanes
+}
+
+export function applyOptimisticOrderStatus(orders = [], orderId, nextStatus) {
+  const numericId = Number(orderId)
+  return orders.map((order) =>
+    Number(order?.id) === numericId ? { ...order, status: nextStatus } : order
+  )
+}
+
+

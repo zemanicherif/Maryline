@@ -12,7 +12,7 @@ export default async function handler(req, res) {
     const owner = await setupOwnerWorkspace(body, {
       replaceDemo: body.replaceDemo === true,
     })
-    setSessionCookie(res, owner.id)
+    const sessionToken = setSessionCookie(res, owner.id, req)
     const status = await getWorkspaceAuthStatus()
     return res.status(201).json({
       authenticated: true,
@@ -21,6 +21,7 @@ export default async function handler(req, res) {
       boutiqueSubtitle: status.boutiqueSubtitle,
       member: owner,
       canManageTeam: true,
+      sessionToken,
     })
   } catch (error) {
     console.error('API Auth Setup Owner Error:', error)

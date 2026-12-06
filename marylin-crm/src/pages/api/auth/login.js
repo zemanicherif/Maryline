@@ -18,7 +18,7 @@ export default async function handler(req, res) {
       return res.status(401).json({ error: result.error })
     }
 
-    setSessionCookie(res, result.member.id)
+    const sessionToken = setSessionCookie(res, result.member.id, req)
     const status = await getWorkspaceAuthStatus()
     return res.status(200).json({
       authenticated: true,
@@ -27,6 +27,7 @@ export default async function handler(req, res) {
       boutiqueSubtitle: status.boutiqueSubtitle,
       member: result.member,
       canManageTeam: result.member.space === 'proprietaire',
+      sessionToken,
     })
   } catch (error) {
     console.error('API Auth Login Error:', error)

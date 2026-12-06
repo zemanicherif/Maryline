@@ -23,6 +23,7 @@ import {
 } from '../lib/crm-metrics'
 import { isOwnerMember } from '../lib/auth-session'
 import { matchWorkerResponsable } from '../lib/ai-context'
+import { authFetch } from '../lib/client-auth'
 import { useTeamSession } from '../lib/team-session-context'
 
 function renderInlineFormattedText(line) {
@@ -109,7 +110,7 @@ export default function HomeCommandCenter() {
       const [leadsRes, statsRes, workersRes] = await Promise.all([
         fetch('/api/leads'),
         fetch('/api/stats'),
-        fetch('/api/workers'),
+        authFetch('/api/workers'),
       ])
       if (!leadsRes.ok || !statsRes.ok) {
         throw new Error('Impossible de charger les données du CRM.')
@@ -134,7 +135,7 @@ export default function HomeCommandCenter() {
   const loadMentorThread = useCallback(async () => {
     if (!activeWorker?.id) return
     try {
-      const res = await fetch('/api/ai/threads')
+      const res = await authFetch('/api/ai/threads')
       if (!res.ok) {
         setChatMessages([])
         return
@@ -206,7 +207,7 @@ export default function HomeCommandCenter() {
     setChatError('')
     setLastFailedPrompt('')
     try {
-      await fetch('/api/ai/threads', { method: 'DELETE' })
+      await authFetch('/api/ai/threads', { method: 'DELETE' })
     } catch {
       // ignore reset network issue
     }
@@ -238,7 +239,7 @@ export default function HomeCommandCenter() {
 
     setChatLoading(true)
     try {
-      const res = await fetch('/api/ai/chat', {
+      const res = await authFetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

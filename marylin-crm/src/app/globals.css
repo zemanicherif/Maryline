@@ -342,8 +342,137 @@
   background: rgba(60, 75, 85, 0.5);
 }
 
+/* Tactile Liquid Glass Kanban Lanes & GSAP-style back.out(2) Ghost Drag Motion */
+@keyframes ocardGhostPop {
+  0% {
+    transform: scale(1) rotate(0deg);
+  }
+  100% {
+    transform: scale(1.04) rotate(-2deg);
+  }
+}
+
+.liquid-glass-lane-pattern {
+  background-image: radial-gradient(rgba(15, 23, 42, 0.055) 1px, transparent 1px);
+  background-size: 14px 14px;
+}
+
+.lane {
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(236, 248, 243, 0.34) 55%,
+    rgba(255, 255, 255, 0.48) 100%
+  );
+  border: 1.5px solid rgba(255, 255, 255, 0.88);
+  box-shadow:
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.95),
+    0 6px 18px -8px rgba(10, 28, 22, 0.12);
+  transition:
+    background-color 220ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    border-color 220ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 220ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.lane--hot {
+  background: linear-gradient(
+    160deg,
+    rgba(236, 253, 245, 0.88) 0%,
+    rgba(209, 250, 229, 0.66) 55%,
+    rgba(255, 255, 255, 0.85) 100%
+  );
+  border-color: rgba(16, 185, 129, 0.72);
+  box-shadow:
+    0 0 0 3px rgba(16, 185, 129, 0.18),
+    0 18px 38px -12px rgba(16, 185, 129, 0.28),
+    inset 0 2px 3px rgba(255, 255, 255, 1);
+  transform: translateY(-2px);
+}
+
+.ocard {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.90) 0%,
+    rgba(244, 250, 247, 0.82) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 6px 16px -6px rgba(10, 28, 22, 0.12),
+    inset 0 1px 1px rgba(255, 255, 255, 1);
+  transition:
+    transform 240ms cubic-bezier(0.34, 1.75, 0.64, 1),
+    box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 160ms ease;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.ocard:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 1);
+  box-shadow:
+    0 14px 28px -8px rgba(10, 28, 22, 0.18),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 1);
+}
+
+.ocard--source-dragging {
+  opacity: 0.34;
+  transform: scale(0.97);
+}
+
+.ocard--ghost-layer {
+  position: fixed;
+  z-index: 90;
+  pointer-events: none;
+  margin: 0;
+  will-change: transform;
+}
+
+.ocard--ghost {
+  pointer-events: none;
+  margin: 0;
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.97) 0%,
+    rgba(236, 253, 245, 0.94) 100%
+  );
+  border: 1.5px solid rgba(16, 185, 129, 0.55);
+  box-shadow:
+    0 26px 56px -14px rgba(10, 28, 22, 0.34),
+    0 8px 20px -4px rgba(16, 185, 129, 0.22),
+    inset 0 2px 2px rgba(255, 255, 255, 1);
+  backdrop-filter: blur(20px) saturate(190%);
+  -webkit-backdrop-filter: blur(20px) saturate(190%);
+  will-change: transform;
+}
+
+.ocard--ghost-pop {
+  animation: ocardGhostPop 250ms cubic-bezier(0.34, 1.75, 0.64, 1) forwards;
+}
+
+.liquid-glass-spring {
+  transition:
+    transform 250ms cubic-bezier(0.34, 1.75, 0.64, 1),
+    box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.liquid-glass-spring:hover {
+  transform: translateY(-3px) scale(1.012);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .accordee-transition {
+  .accordee-transition,
+  .lane,
+  .ocard,
+  .liquid-glass-spring {
     transition: none !important;
+  }
+
+  .ocard--ghost-pop {
+    animation: none !important;
+    transform: scale(1.02) !important;
   }
 }

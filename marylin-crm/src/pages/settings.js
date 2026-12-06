@@ -3,6 +3,7 @@ import CrmShell from '../components/CrmShell'
 import { CheckIcon, CustomersIcon } from '../components/Icons'
 import { LeadEditorModal } from '../components/LeadModal'
 import TeamDirectoryModal from '../components/TeamDirectoryModal'
+import { authFetch } from '../lib/client-auth'
 import { useTeamSession } from '../lib/team-session-context'
 
 export default function SettingsPage() {
@@ -24,7 +25,7 @@ export default function SettingsPage() {
   const loadData = useCallback(async () => {
     const requests = [fetch('/api/settings'), fetch('/api/leads')]
     if (isOwner) {
-      requests.push(fetch('/api/workers'))
+      requests.push(authFetch('/api/workers'))
     }
     const [sRes, lRes, wRes] = await Promise.all(requests)
     if (sRes.ok) {

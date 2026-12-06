@@ -21,7 +21,7 @@ export default async function handler(req, res) {
     }
 
     const owner = await loadDemoWorkspace()
-    setSessionCookie(res, owner.id)
+    const sessionToken = setSessionCookie(res, owner.id, req)
     const nextStatus = await getWorkspaceAuthStatus()
     return res.status(200).json({
       authenticated: true,
@@ -30,6 +30,7 @@ export default async function handler(req, res) {
       boutiqueSubtitle: nextStatus.boutiqueSubtitle,
       member: owner,
       canManageTeam: true,
+      sessionToken,
     })
   } catch (error) {
     console.error('API Auth Demo Seed Error:', error)

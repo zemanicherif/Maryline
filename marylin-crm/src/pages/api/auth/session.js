@@ -1,5 +1,9 @@
 import { getWorkerPublicById, getWorkspaceAuthStatus } from '../../../lib/database'
-import { clearSessionCookie, getSessionMemberIdFromRequest } from '../../../lib/server-auth'
+import {
+  clearSessionCookie,
+  getSessionMemberIdFromRequest,
+  signSessionToken,
+} from '../../../lib/server-auth'
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
@@ -13,7 +17,7 @@ export default async function handler(req, res) {
 
     if (!status.initialized || !memberId) {
       if (memberId && !status.initialized) {
-        clearSessionCookie(res)
+        clearSessionCookie(res, req)
       }
       return res.status(200).json({
         authenticated: false,
@@ -27,7 +31,7 @@ export default async function handler(req, res) {
 
     const member = await getWorkerPublicById(memberId)
     if (!member || member.active === false) {
-      clearSessionCookie(res)
+      clearSessionCookie(res, req)
       return res.status(200).json({
         authenticated: false,
         initialized: status.initialized,
@@ -45,6 +49,7 @@ export default async function handler(req, res) {
       boutiqueSubtitle: status.boutiqueSubtitle,
       member,
       canManageTeam: member.space === 'proprietaire',
+      sessionToken: signSessionToken(member.id),
     })
   } catch (error) {
     console.error('API Auth Session Error:', error)

@@ -706,3 +706,119 @@ test('4-digit PIN validation, first-name normalization, and per-agent feature pe
   assert.ok(sysPrompt.includes('Maison Awa'))
   assert.equal(sysPrompt.includes('MARYLINE'), false)
 })
+
+test('computeMonthlyCrmMetrics, computeLeadSourceDistribution, and computeSalesVolumeSummary compute real CRM Recharts series', async () => {
+  const {
+    computeMonthlyCrmMetrics,
+    computeLeadSourceDistribution,
+    computeSalesVolumeSummary,
+  } = await import('./crm-metrics.js')
+
+  const monthlyLeads = [
+    {
+      id: 1,
+      source: 'whatsapp',
+      statut: 'gagne',
+      montant_potentiel: 75000,
+      date_creation: '2026-11-02T10:00:00Z',
+      date_cloture: '2026-11-10T10:00:00Z',
+    },
+    {
+      id: 2,
+      source: 'whatsapp',
+      statut: 'perdu',
+      montant_potentiel: 30000,
+      date_creation: '2026-11-05T10:00:00Z',
+      date_cloture: '2026-11-12T10:00:00Z',
+    },
+    {
+      id: 3,
+      source: 'boutique',
+      statut: 'discussion',
+      montant_potentiel: 60000,
+      date_creation: '2026-11-18T10:00:00Z',
+    },
+    {
+      id: 4,
+      source: 'instagram_reels',
+      statut: 'gagne',
+      montant_potentiel: 95000,
+      date_creation: '2026-10-03T10:00:00Z',
+      date_cloture: '2026-10-09T10:00:00Z',
+    },
+  ]
+
+  const monthlyOrders = [
+    // Duplicate order linked to won lead #1 should NOT be double-counted
+    { id: 101, lead_id: 1, status: 'livree', total: 75000, created_at: '2026-11-10T12:00:00Z' },
+    // Open lead #3 order counts cleanly toward sales volume
+    { id: 102, lead_id: 3, status: 'en_preparation', total: 60000, created_at: '2026-11-19T12:00:00Z' },
+    // Cancelled order must be ignored
+    { id: 103, lead_id: null, status: 'annulee', total: 50000, created_at: '2026-11-20T12:00:00Z' },
+  ]
+
+  const series = computeMonthlyCrmMetrics(monthlyLeads, monthlyOrders, { monthsCount: 6, nowMs: NOW })
+  assert.equal(series.length, 6)
+  assert.equal(series[4].monthKey, '2026-10')
+  assert.equal(series[4].wonCount, 1)
+  assert.equal(series[4].conversionRate, 100)
+  assert.equal(series[4].salesVolume, 95000)
+
+  assert.equal(series[5].monthKey, '2026-11')
+  assert.equal(series[5].createdCount, 3)
+  assert.equal(series[5].wonCount, 1)
+  assert.equal(series[5].lostCount, 1)
+  assert.equal(series[5].conversionRate, 50)
+  assert.equal(series[5].salesVolume, 135000) // 75000 won lead + 60000 active order
+  assert.equal(series[5].pipelineVolume, 60000)
+
+  const dist = computeLeadSourceDistribution(monthlyLeads, 'all', NOW)
+  assert.equal(dist.totalLeads, 4)
+  assert.equal(dist.totalAmount, 260000)
+  assert.equal(dist.items[0].value, 'whatsapp')
+  assert.equal(dist.items[0].count, 2)
+  assert.equal(dist.items[0].sharePct, 50)
+
+  const summary = computeSalesVolumeSummary(series, monthlyLeads, monthlyOrders)
+  assert.equal(summary.windowSalesVolume, 230000)
+  assert.equal(summary.windowWonCount, 2)
+  assert.equal(summary.windowClosedCount, 3)
+  assert.equal(summary.avgConversionRate, 67)
+  assert.equal(summary.bestMonth.monthKey, '2026-11')
+  assert.equal(summary.allTimeSalesVolume, 230000)
+})
+
+test('hasExceededDragThreshold, groupOrdersByStatus, and applyOptimisticOrderStatus drive tactile Kanban lanes', async () => {
+  const {
+    ORDER_KANBAN_LANES,
+    hasExceededDragThreshold,
+    groupOrdersByStatus,
+    applyOptimisticOrderStatus,
+  } = await import('./crm-metrics.js')
+
+  assert.deepEqual(
+    ORDER_KANBAN_LANES.map((l) => l.value),
+    ['en_preparation', 'retouche', 'expediee', 'livree']
+  )
+
+  assert.equal(hasExceededDragThreshold(3, 4), false) // hypot = 5 < 6
+  assert.equal(hasExceededDragThreshold(4, 5), true) // hypot > 6
+  assert.equal(hasExceededDragThreshold(6, 0), true)
+
+  const sampleOrders = [
+    { id: 1, order_number: 'CMD-1', status: 'en_preparation', total: 45000 },
+    { id: 2, order_number: 'CMD-2', status: 'retouche', total: 72000 },
+    { id: 3, order_number: 'CMD-3', status: 'annulee', total: 20000 },
+  ]
+  const lanes = groupOrdersByStatus(sampleOrders)
+  assert.equal(lanes[0].orders.length, 1)
+  assert.equal(lanes[0].totalCfa, 45000)
+  assert.equal(lanes[1].orders.length, 1)
+  assert.equal(lanes[2].orders.length, 0)
+
+  const updated = applyOptimisticOrderStatus(sampleOrders, 1, 'expediee')
+  assert.equal(updated.find((o) => o.id === 1).status, 'expediee')
+  assert.equal(updated.find((o) => o.id === 2).status, 'retouche')
+})
+
+
