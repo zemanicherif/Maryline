@@ -8,6 +8,7 @@ import {
   computeFunnelData,
   computeSourceBreakdown,
   groupTasksByUrgency,
+  groupCrmTasksByUrgency,
   filterInboxItems,
   filterMessageThreads,
   filterEmails,
@@ -150,6 +151,20 @@ test('groupTasksByUrgency keeps same-day earlier timestamps in today instead of 
   assert.equal(grouped.overdue.length, 0)
   assert.equal(grouped.today.length, 1)
   assert.equal(grouped.today[0].id, 99)
+})
+
+test('groupCrmTasksByUrgency separates overdue, due-today, future, and completed tasks', () => {
+  const now = new Date(2026, 11, 6, 12).getTime()
+  const grouped = groupCrmTasksByUrgency([
+    { id: 1, status: 'pending', due_at: new Date(2026, 11, 6, 11).toISOString() },
+    { id: 2, status: 'pending', due_at: new Date(2026, 11, 6, 14).toISOString() },
+    { id: 3, status: 'pending', due_at: new Date(2026, 11, 7, 9).toISOString() },
+    { id: 4, status: 'done', due_at: new Date(2026, 11, 5, 9).toISOString() },
+  ], now)
+
+  assert.deepEqual(grouped.overdue.map((task) => task.id), [1])
+  assert.deepEqual(grouped.today.map((task) => task.id), [2])
+  assert.deepEqual(grouped.upcoming.map((task) => task.id), [3])
 })
 
 test('workspace filter helpers filter inbox, messages, emails, meetings, and notes', () => {
