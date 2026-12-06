@@ -75,13 +75,13 @@ function TaskDateTimePicker({ value, onChange, now }) {
       >
         <span className="inline-flex items-center gap-2 min-w-0">
           <CalendarIcon className="w-4 h-4 text-emerald-700 shrink-0" />
-          <span className="truncate text-[12px] font-medium text-slate-800">
+          <span className="truncate text-[12px] font-bold text-slate-800">
             {selectedIsValid
               ? selectedDate.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
               : 'Choisir une date'}
           </span>
         </span>
-        <span className="inline-flex items-center gap-1.5 text-[12px] text-slate-600 shrink-0">
+        <span className="inline-flex items-center gap-1.5 text-[12px] font-bold text-slate-700 shrink-0">
           <ClockIcon className="w-3.5 h-3.5" />
           {selectedIsValid ? selectedDate.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '--:--'}
           <ChevronIcon className={`w-3.5 h-3.5 transition-transform ${isOpen ? '-rotate-90' : 'rotate-90'}`} />
@@ -108,7 +108,7 @@ function TaskDateTimePicker({ value, onChange, now }) {
                 >
                   <ChevronIcon direction="left" />
                 </button>
-                <h3 className="text-[13px] font-semibold text-slate-900 capitalize">{monthLabel}</h3>
+                <h3 className="text-[13px] font-bold text-slate-900 capitalize">{monthLabel}</h3>
                 <button
                   type="button"
                   onClick={() => setVisibleMonth(new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + 1, 1))}
@@ -121,7 +121,7 @@ function TaskDateTimePicker({ value, onChange, now }) {
 
               <div className="grid grid-cols-7 gap-1 text-center">
                 {WEEKDAYS.map((day) => (
-                  <span key={day} className="py-1 text-[10px] font-semibold text-slate-400">{day}</span>
+                  <span key={day} className="py-1 text-[10px] font-bold text-slate-500">{day}</span>
                 ))}
                 {calendarCells.map((cell) => {
                   if (!cell.day) return <span key={cell.key} />
@@ -136,7 +136,7 @@ function TaskDateTimePicker({ value, onChange, now }) {
                       onClick={() => chooseDate(cell.date)}
                       aria-label={cell.date.toLocaleDateString('fr-FR', { dateStyle: 'full' })}
                       aria-pressed={isSelected}
-                      className={`h-9 rounded-lg text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:text-slate-300 ${
+                      className={`h-9 rounded-lg text-[12px] font-bold transition-colors disabled:cursor-not-allowed disabled:text-slate-300 ${
                         isSelected
                           ? 'bg-emerald-700 text-white shadow-sm'
                           : isToday
@@ -151,7 +151,7 @@ function TaskDateTimePicker({ value, onChange, now }) {
               </div>
 
               <div className="mt-3 pt-3 border-t border-slate-200/70 flex items-center justify-between gap-3">
-                <label htmlFor="task-due-time" className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                <label htmlFor="task-due-time" className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
                   <ClockIcon className="w-3.5 h-3.5" />
                   Heure
                 </label>
@@ -168,10 +168,10 @@ function TaskDateTimePicker({ value, onChange, now }) {
                     nextDate.setHours(hours, minutes, 0, 0)
                     onChange(toLocalDateTimeValue(nextDate))
                   }}
-                  className="h-9 px-3 rounded-lg liquid-glass-input text-[13px] font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500/40"
+                  className="h-9 px-3 rounded-lg liquid-glass-input text-[13px] font-bold text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500/40"
                 />
               </div>
-              <p className="mt-2 text-[10.5px] text-slate-500">Sélectionne le jour, puis règle l’heure de la relance.</p>
+              <p className="mt-2 text-[10.5px] font-semibold text-slate-600">Sélectionne le jour, puis règle l’heure de la relance.</p>
             </div>
           </motion.div>
         )}
