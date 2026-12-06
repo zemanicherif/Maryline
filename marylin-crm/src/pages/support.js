@@ -2,13 +2,21 @@ import { useEffect, useState } from 'react'
 import CrmShell from '../components/CrmShell'
 import { CheckIcon, PlusIcon, SupportIcon } from '../components/Icons'
 import { LeadEditorModal } from '../components/LeadModal'
+import { authFetch } from '../lib/client-auth'
 import { formatRelativeActivity } from '../lib/crm-metrics'
+import { useTeamSession } from '../lib/team-session-context'
 
 export default function SupportPage() {
+  const teamSession = useTeamSession()
+  const isOwner = Boolean(teamSession?.canManageTeam)
   const [tickets, setTickets] = useState([])
   const [counts, setCounts] = useState(null)
   const [leads, setLeads] = useState([])
   const [loading, setLoading] = useState(true)
+  const [savingTicket, setSavingTicket] = useState(false)
+  const [savingWhatsapp, setSavingWhatsapp] = useState(false)
+  const [supportWhatsappNumber, setSupportWhatsappNumber] = useState('')
+  const [whatsappLink, setWhatsappLink] = useState('')
   const [filter, setFilter] = useState('all')
   const [form, setForm] = useState({ subject: '', category: 'Boutique', priority: 'normale', description: '' })
   const [notice, setNotice] = useState('')
@@ -16,13 +24,15 @@ export default function SupportPage() {
 
   async function loadData() {
     try {
-      const [sRes, lRes] = await Promise.all([fetch('/api/support'), fetch('/api/leads')])
-      if (sRes.ok) {
-        const data = await sRes.json()
-        setTickets(data.tickets || [])
-        setCounts(data.counts || null)
-      }
+      const [sRes, lRes] = await Promise.all([authFetch('/api/support'), fetch('/api/leads')])
+      const supportData = await sRes.json()
+      if (!sRes.ok) throw new Error(supportData.error || 'Impossible de charger les demandes.')
+      setTickets(supportData.tickets || [])
+      setCounts(supportData.counts || null)
+      if (isOwner) setSupportWhatsappNumber(supportData.supportWhatsappNumber || '')
       if (lRes.ok) setLeads((await lRes.json()).leads || [])
+    } catch (error) {
+      flash(error.message || 'Impossible de charger les demandes de support.')
     } finally {
       setLoading(false)
     }
@@ -30,7 +40,7 @@ export default function SupportPage() {
 
   useEffect(() => {
     loadData()
-  }, [])
+  }, [isOwner])
 
   function flash(msg) {
     setNotice(msg)
@@ -39,32 +49,78 @@ export default function SupportPage() {
 
   async function handleCreateTicket(e) {
     e.preventDefault()
-    if (!form.subject.trim()) return
-    const res = await fetch('/api/support', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(form),
-    })
-    if (res.ok) {
+    if (!form.subject.trim() || savingTicket) return
+    const whatsappWindow = window.open('about:blank', '_blank')
+    if (whatsappWindow) whatsappWindow.opener = null
+    setWhatsappLink('')
+    setSavingTicket(true)
+    try {
+      const res = await authFetch('/api/support', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(form),
+      })
       const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Impossible d’enregistrer la demande.')
       setTickets(data.tickets || [])
       setCounts(data.counts || null)
       setForm({ subject: '', category: 'Boutique', priority: 'normale', description: '' })
-      flash('Demande enregistrée.')
+      if (data.whatsappUrl) {
+        if (whatsappWindow) {
+          whatsappWindow.location.href = data.whatsappUrl
+        } else {
+          setWhatsappLink(data.whatsappUrl)
+        }
+        flash('Demande enregistrée. Appuyez sur « Envoyer » dans WhatsApp pour la transmettre.')
+      } else {
+        if (whatsappWindow) whatsappWindow.close()
+        flash(isOwner
+          ? 'Demande enregistrée. Ajoutez le numéro WhatsApp ci-dessus pour activer le transfert.'
+          : 'Demande enregistrée. Le numéro WhatsApp du support n’est pas encore configuré.')
+      }
+    } catch (error) {
+      if (whatsappWindow) whatsappWindow.close()
+      flash(error.message || 'Impossible d’enregistrer la demande.')
+    } finally {
+      setSavingTicket(false)
+    }
+  }
+
+  async function handleSaveWhatsappNumber(e) {
+    e.preventDefault()
+    if (savingWhatsapp) return
+    setSavingWhatsapp(true)
+    try {
+      const res = await authFetch('/api/support', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ supportWhatsappNumber }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Impossible d’enregistrer le numéro.')
+      setSupportWhatsappNumber(data.supportWhatsappNumber || '')
+      flash(data.supportWhatsappNumber ? 'Numéro WhatsApp enregistré.' : 'Numéro WhatsApp supprimé.')
+    } catch (error) {
+      flash(error.message || 'Impossible d’enregistrer le numéro WhatsApp.')
+    } finally {
+      setSavingWhatsapp(false)
     }
   }
 
   async function toggleStatus(ticket) {
     const nextStatus = ticket.status === 'resolu' ? 'ouvert' : 'resolu'
-    const res = await fetch('/api/support', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: ticket.id, status: nextStatus }),
-    })
-    if (res.ok) {
+    try {
+      const res = await authFetch('/api/support', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: ticket.id, status: nextStatus }),
+      })
       const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Impossible de modifier la demande.')
       setTickets(data.tickets || [])
       setCounts(data.counts || null)
+    } catch (error) {
+      flash(error.message || 'Impossible de modifier la demande.')
     }
   }
 
@@ -149,6 +205,35 @@ export default function SupportPage() {
 
           {/* Right: Create Request + Keyboard Shortcuts */}
           <div className="lg:col-span-5 space-y-4">
+            {isOwner && (
+              <form onSubmit={handleSaveWhatsappNumber} className="p-5 rounded-2xl liquid-glass-card space-y-3">
+                <div>
+                  <h2 className="text-[14px] font-semibold text-slate-900">WhatsApp du support</h2>
+                  <p className="text-[12px] text-slate-500 mt-1">
+                    Ajoutez le numéro avec son indicatif international. Il sera utilisé pour préparer les messages d’assistance.
+                  </p>
+                </div>
+                <label className="block space-y-1">
+                  <span className="text-[12px] font-medium text-slate-700">Numéro WhatsApp</span>
+                  <input
+                    type="tel"
+                    autoComplete="tel"
+                    value={supportWhatsappNumber}
+                    onChange={(e) => setSupportWhatsappNumber(e.target.value)}
+                    placeholder="+ indicatif pays et numéro"
+                    className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] outline-none"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={savingWhatsapp}
+                  className="h-9 px-3 rounded-xl liquid-glass-pill text-slate-800 text-[12.5px] font-medium disabled:opacity-50"
+                >
+                  {savingWhatsapp ? 'Enregistrement…' : 'Enregistrer le numéro'}
+                </button>
+              </form>
+            )}
+
             <form onSubmit={handleCreateTicket} className="p-5 rounded-2xl liquid-glass-card space-y-3.5">
               <h2 className="text-[14px] font-semibold text-slate-900">Nouvelle demande d’assistance</h2>
               <label className="block space-y-1">
@@ -200,11 +285,25 @@ export default function SupportPage() {
               </label>
               <button
                 type="submit"
-                className="w-full inline-flex items-center justify-center gap-1.5 h-9 rounded-xl liquid-glass-btn-primary text-white text-[13px] font-medium"
+                disabled={savingTicket}
+                className="w-full inline-flex items-center justify-center gap-1.5 h-9 rounded-xl liquid-glass-btn-primary text-white text-[13px] font-medium disabled:opacity-50"
               >
                 <PlusIcon className="w-3.5 h-3.5" />
-                <span>Envoyer la demande</span>
+                <span>{savingTicket ? 'Enregistrement…' : 'Envoyer la demande'}</span>
               </button>
+              <p className="text-[11.5px] text-slate-500">
+                La demande est enregistrée dans le CRM. WhatsApp s’ouvrira avec un message prêt à envoyer.
+              </p>
+              {whatsappLink && (
+                <a
+                  href={whatsappLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="block text-center text-[12px] font-medium text-emerald-700 underline"
+                >
+                  Ouvrir WhatsApp pour envoyer la demande
+                </a>
+              )}
             </form>
 
             <div className="p-5 rounded-2xl liquid-glass-card space-y-2.5 text-[12.5px]">

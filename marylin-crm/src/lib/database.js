@@ -27,6 +27,7 @@ import {
   sanitizeWorkerPublic,
   toLoginProfileSummary,
 } from './auth-session'
+import { normalizeSupportWhatsAppNumber } from './support-whatsapp'
 
 const STORE_DIR = path.join(process.cwd(), '.data')
 const STORE_FILE = path.join(STORE_DIR, 'crm-store.json')
@@ -907,6 +908,7 @@ function createInitialStore() {
       },
     ],
     nextOrderId: 7,
+    supportWhatsappNumber: '',
     settings: {
       initialized: true,
       demoMode: true,
@@ -1035,6 +1037,7 @@ function createBlankStore() {
     nextProductId: 1,
     orders: [],
     nextOrderId: 1,
+    supportWhatsappNumber: '',
     settings: {
       initialized: false,
       demoMode: false,
@@ -2417,6 +2420,18 @@ export async function getSupportTickets() {
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
 }
 
+export async function getSupportWhatsAppNumber() {
+  const store = await getStore()
+  return normalizeSupportWhatsAppNumber(store.supportWhatsappNumber || '')
+}
+
+export async function updateSupportWhatsAppNumber(value) {
+  const store = await getStore()
+  store.supportWhatsappNumber = normalizeSupportWhatsAppNumber(value || '')
+  await saveStore(store)
+  return store.supportWhatsappNumber
+}
+
 export async function createSupportTicket(data) {
   const store = await getStore()
   const subject = String(data.subject || '').trim()
@@ -2432,6 +2447,7 @@ export async function createSupportTicket(data) {
     description: String(data.description || '').trim(),
   }
   store.supportTickets.unshift(ticket)
+  await saveStore(store)
   return ticket
 }
 
@@ -2441,6 +2457,7 @@ export async function updateSupportTicket(id, updates) {
   if (!ticket) return null
   if (updates.status !== undefined) ticket.status = updates.status
   if (updates.priority !== undefined) ticket.priority = updates.priority
+  await saveStore(store)
   return ticket
 }
 
