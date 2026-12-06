@@ -220,11 +220,6 @@ export default function HomeCommandCenter() {
     setChatError('')
     setLastFailedPrompt('')
 
-    const historySnapshot = chatMessages.map((msg) => ({
-      role: msg.role,
-      text: msg.text,
-    }))
-
     if (!skipAppendUser) {
       setChatMessages((prev) => [
         ...prev,
@@ -244,7 +239,6 @@ export default function HomeCommandCenter() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: prompt,
-          history: historySnapshot,
         }),
       })
 
@@ -445,6 +439,11 @@ export default function HomeCommandCenter() {
                         <div className="text-[11px] font-semibold text-emerald-800 mb-1.5">
                           Mentor IA · Espace privé de {firstName}
                         </div>
+                        {msg.model === 'maryline-mentor-local' && (
+                          <div className="mb-2 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-2 text-[11px] leading-relaxed text-amber-900">
+                            Mode de secours : le modèle généraliste est indisponible. Les salutations et les données CRM restent accessibles, mais les questions générales nécessitent la configuration de Gemini.
+                          </div>
+                        )}
                         <FormattedAssistantMessage text={msg.text} />
                       </div>
                     )}

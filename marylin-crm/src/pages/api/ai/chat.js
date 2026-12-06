@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai'
 import {
   appendMentorMessages,
+  getCrmTasks,
   getInboxItems,
   getLeadStats,
   getLeads,
@@ -9,6 +10,7 @@ import {
   getNotes,
   getOrders,
   getProducts,
+  getMentorThread,
   getSettings,
   getWorkerPublicById,
   getWorkers,
@@ -36,14 +38,14 @@ export default async function handler(req, res) {
       return res.status(401).json({ error: 'Veuillez vous connecter avec votre code PIN personnel.' })
     }
 
-    const { message, history = [] } = req.body || {}
+    const { message } = req.body || {}
     const trimmedMessage = String(message || '').trim()
 
     if (!trimmedMessage) {
       return res.status(400).json({ error: 'Veuillez saisir une question ou un message pour votre mentor.' })
     }
 
-    const [workers, leads, stats, orders, meetings, messageThreads, inboxItems, notes, products, settings] = await Promise.all([
+    const [workers, leads, stats, orders, meetings, messageThreads, inboxItems, notes, products, crmTasks, settings, mentorThread] = await Promise.all([
       getWorkers(),
       getLeads(),
       getLeadStats(),
@@ -53,7 +55,9 @@ export default async function handler(req, res) {
       getInboxItems(),
       getNotes(),
       getProducts(),
+      getCrmTasks(),
       getSettings(),
+      getMentorThread(sessionMember.id),
     ])
 
     const boutiqueName = settings?.boutique_name || 'Votre Entreprise'
@@ -68,6 +72,7 @@ export default async function handler(req, res) {
       inboxItems,
       notes,
       products,
+      crmTasks,
       activeSpaceId: sessionMember.id,
       boutiqueName,
     })
@@ -79,7 +84,7 @@ export default async function handler(req, res) {
     if (apiKey) {
       const systemInstruction = buildGeminiSystemInstruction(snapshot)
       const contents = [
-        ...sanitizeChatHistory(history),
+        ...sanitizeChatHistory(mentorThread),
         { role: 'user', parts: [{ text: trimmedMessage }] },
       ]
 
@@ -87,7 +92,7 @@ export default async function handler(req, res) {
         apiKey,
         httpOptions: {
           headers: { 'User-Agent': 'aistudio-build' },
-          timeout: 10000,
+          timeout: 30000,
           retryOptions: { attempts: 1 },
         },
       })
@@ -117,6 +122,8 @@ export default async function handler(req, res) {
           member: sessionMember,
           query: trimmedMessage,
           leads,
+          crmTasks,
+          products,
           stats,
           workers,
           boutiqueName,
@@ -128,6 +135,8 @@ export default async function handler(req, res) {
         member: sessionMember,
         query: trimmedMessage,
         leads,
+        crmTasks,
+        products,
         stats,
         workers,
         boutiqueName,

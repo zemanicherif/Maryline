@@ -80,6 +80,12 @@ const CRM_KEYWORDS = [
   'whatsapp',
   'vente',
   'ventes',
+  'prix',
+  'tarif',
+  'combien',
+  'catalogue',
+  'taille',
+  'couleur',
 ]
 
 function matchesAny(text, keywords) {
@@ -99,6 +105,8 @@ export function generatePersonalMentorReply({
   member,
   query = '',
   leads = [],
+  crmTasks = [],
+  products = [],
   stats = {},
   workers = TEAM_MEMBERS,
   boutiqueName = 'MARYLINE',
@@ -109,12 +117,71 @@ export function generatePersonalMentorReply({
   const isOwner = isOwnerMember(activeMember)
   const intent = classifyMentorIntent(query)
   const q = String(query || '').toLowerCase()
+  const normalize = (value) => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const normalizedQuery = normalize(query)
 
-  if (q.includes('météo') || q.includes('meteo') || q.includes('quel temps')) {
-    return `Je n'ai pas de capteur météo en direct, mais j'espère qu'il fait beau chez vous ! Souhaitez-vous que l'on fasse le point sur votre activité ou vos relances dans le CRM ?`
+  if (/^(salut|bonjour|bonsoir|coucou|hello|hey)\b/.test(normalizedQuery.trim())) {
+    const asksHow = /\b(comment tu vas|comment allez-vous|ca va|comment vas-tu)\b/.test(normalizedQuery)
+    return asksHow
+      ? `Salut ${firstName} ! Ça va bien, merci 😊 Et toi, comment tu vas ?`
+      : `Salut ${firstName} ! 😊 Comment tu vas ?`
   }
-  if (q.startsWith('bonjour') || q.startsWith('salut') || q.startsWith('coucou') || q.startsWith('hello')) {
-    return `Bonjour ${firstName} ! Je suis votre assistant intelligent. Comment puis-je vous aider aujourd'hui ?`
+
+  if (/\b(meteo|quel temps|temperature|temperatures)\b/.test(normalizedQuery)) {
+    return `Je ne peux pas consulter la météo en direct pour le moment. Si tu me donnes la ville, je peux au moins t’aider à savoir quoi vérifier ou à prévoir ta journée sans inventer la météo.`
+  }
+
+  if (/\b(prix|tarif|combien|catalogue|taille|couleur|stock|produit|article)\b/.test(normalizedQuery)) {
+    const activeProducts = products.filter((product) => product.active !== false)
+    const matchedProducts = activeProducts.filter((product) => {
+      const searchable = normalize(`${product.name} ${product.sku} ${product.category}`)
+      return searchable.split(/\s+/).filter((word) => word.length > 2).some((word) => normalizedQuery.includes(word))
+    })
+    if (matchedProducts.length) {
+      return matchedProducts.slice(0, 5).map((product) => (
+        `**${product.name}** : ${Number(product.price || 0).toLocaleString('fr-FR')} CFA.`
+        + `${product.stock !== undefined ? ` Stock : ${Number(product.stock) || 0}.` : ''}`
+        + `${product.variants ? ` Tailles et couleurs : ${product.variants}.` : ''}`
+      )).join('\n')
+    }
+    if (activeProducts.length) {
+      return `Bien sûr, ${firstName} 😊 Tu cherches le prix ou la disponibilité de quel article ? Je peux vérifier le catalogue de ${resolvedBrand}.`
+    }
+  }
+
+  if (intent === 'crm') {
+    const memberNames = new Set([
+      activeMember.firstName,
+      activeMember.shortName,
+      activeMember.name,
+      activeMember.id,
+    ].map(normalize).filter(Boolean))
+    const memberLeadIds = new Set(
+      leads
+        .filter((lead) => isOwner || memberNames.has(normalize(lead.responsable)))
+        .map((lead) => Number(lead.id))
+    )
+    const memberTasks = crmTasks.filter((task) => (
+      task.status === 'pending'
+      && (
+        isOwner
+        || memberNames.has(normalize(task.assigned_to))
+        || (task.lead_id && memberLeadIds.has(Number(task.lead_id)))
+      )
+    ))
+    if (memberTasks.length && /\b(tache|taches|relance|relances|rappelle|rappeler|a faire|a venir|programme)\b/.test(normalizedQuery)) {
+      const sortedTasks = memberTasks
+        .slice()
+        .sort((a, b) => String(a.due_at).localeCompare(String(b.due_at)))
+        .slice(0, 8)
+      return [
+        `Voici les prochaines tâches programmées${isOwner ? ' dans l’équipe' : ` pour toi, ${firstName}`} :`,
+        ...sortedTasks.map((task) => (
+          `- **${task.title}** · ${new Date(task.due_at).toLocaleString('fr-FR')} · ${task.assigned_to || 'Non attribuée'}`
+          + `${task.lead_name ? ` · ${task.lead_name}` : ''}`
+        )),
+      ].join('\n')
+    }
   }
 
   if (intent === 'discipline') {
@@ -196,16 +263,5 @@ export function generatePersonalMentorReply({
     return text
   }
 
-  return [
-    `**Ton mentor personnel · À ton écoute, ${firstName}**`,
-    '',
-    `J’ai bien noté ta question : *« ${String(query || '').trim()} »*.`,
-    '',
-    'Voici une façon claire d’avancer dès maintenant :',
-    '• **Clarifier l’essentiel** : Identifie ce qui compte vraiment pour toi dans cette situation (ton résultat concret et ton bien-être).',
-    '• **Passer à une petite action vérifiable** : Choisis un pas simple réalisable aujourd’hui en moins de 15 minutes pour garder le momentum.',
-    '• **Garder le recul** : Avancer régulièrement vaut toujours mieux que viser la perfection immédiate.',
-    '',
-    `Tu peux me parler librement de n’importe quel sujet (psychologie, discipline, organisation, prise de décision ou travail) — donne-moi un peu plus de contexte sur ce que tu veux débloquer !`,
-  ].join('\n')
+  return `Je veux te répondre correctement, ${firstName}, mais mon modèle généraliste n’est pas disponible pour le moment. Je préfère te le dire plutôt que d’inventer une réponse. Je peux quand même t’aider avec les informations du CRM, les relances, les tâches et le catalogue de ${resolvedBrand}.`
 }

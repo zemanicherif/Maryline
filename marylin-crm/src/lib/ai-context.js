@@ -20,6 +20,7 @@ export function buildCrmSnapshot({
   inboxItems = [],
   notes = [],
   products = [],
+  crmTasks = [],
   activeSpaceId = 'maryline',
   boutiqueName = 'MARYLINE',
   nowMs = Date.now(),
@@ -94,6 +95,26 @@ export function buildCrmSnapshot({
   const scopedTeamSummary = isOwner ? teamSummary : teamSummary.filter((m) => m.id === activeMember?.id)
   const scopedLeads = isOwner ? leads : leads.filter((lead) => matchWorkerResponsable(lead.responsable, activeMember))
   const scopedMeetings = isOwner ? meetings : meetings.filter((m) => matchWorkerResponsable(m.owner, activeMember))
+  const scopedLeadIds = new Set(scopedLeads.map((lead) => Number(lead.id)))
+  const scheduledTasks = crmTasks
+    .filter((task) => (
+      task.status === 'pending'
+      && (
+        isOwner
+        || matchWorkerResponsable(task.assigned_to, activeMember)
+        || (task.lead_id && scopedLeadIds.has(Number(task.lead_id)))
+      )
+    ))
+    .sort((a, b) => String(a.due_at).localeCompare(String(b.due_at)))
+    .slice(0, 20)
+    .map((task) => ({
+      title: task.title,
+      description: task.description || '',
+      dueAt: task.due_at,
+      priority: task.priority || 'normal',
+      assignedTo: task.assigned_to || '',
+      leadName: task.lead_name || '',
+    }))
 
   const urgentFollowups = scopedLeads
     .filter((lead) => lead.statut !== 'gagne' && lead.statut !== 'perdu')
@@ -150,6 +171,23 @@ export function buildCrmSnapshot({
       last_message: t.messages?.[t.messages.length - 1]?.text || '',
     }))
 
+  const scopedConversations = messageThreads
+    .filter((thread) => thread.lead_id && scopedLeadIds.has(Number(thread.lead_id)))
+    .slice(0, 12)
+    .map((thread) => ({
+      contactName: thread.contact_name || '',
+      context: thread.context || '',
+      channel: thread.channel || '',
+      messages: (Array.isArray(thread.messages) ? thread.messages : [])
+        .slice(-4)
+        .map((message) => ({
+          sender: message.sender === 'team' ? 'équipe' : 'client',
+          text: String(message.text || '').slice(0, 500),
+        }))
+        .filter((message) => message.text),
+    }))
+    .filter((thread) => thread.messages.length > 0)
+
   const unreadInbox = (isOwner ? inboxItems : [])
     .filter((item) => item.unread && !item.archived)
     .map((item) => ({ title: item.title, body: item.body, channel: item.channel }))
@@ -157,6 +195,18 @@ export function buildCrmSnapshot({
   const lowStockProducts = products
     .filter((p) => (Number(p.stock) || 0) <= 3)
     .map((p) => ({ name: p.name, sku: p.sku, stock: Number(p.stock) || 0, price: Number(p.price) || 0 }))
+
+  const catalogProducts = products
+    .filter((product) => product.active !== false)
+    .map((product) => ({
+      name: String(product.name || ''),
+      sku: String(product.sku || ''),
+      category: String(product.category || ''),
+      price: Number(product.price) || 0,
+      stock: Number(product.stock) || 0,
+      variants: String(product.variants || ''),
+      description: String(product.description || ''),
+    }))
 
   const recentNotes = (isOwner ? notes : notes.filter((n) => matchWorkerResponsable(n.author, activeMember)))
     .slice(0, 4)
@@ -187,6 +237,9 @@ export function buildCrmSnapshot({
     upcomingMeetings,
     activeOrders,
     unreadThreads,
+    scopedConversations,
+    scheduledTasks,
+    catalogProducts,
     unreadInbox,
     lowStockProducts,
     recentNotes,
@@ -204,7 +257,23 @@ export function buildCrmSnapshot({
 }
 
 export function buildGeminiSystemInstruction(snapshot) {
-  const { isOwner, activeMember, teamSummary, urgentFollowups, upcomingMeetings, activeOrders, unreadThreads, lowStockProducts, recentNotes, globalTotals, todayIso, boutiqueName } = snapshot
+  const {
+    isOwner,
+    activeMember,
+    teamSummary,
+    urgentFollowups,
+    upcomingMeetings,
+    activeOrders,
+    unreadThreads,
+    scopedConversations = [],
+    scheduledTasks = [],
+    catalogProducts = [],
+    lowStockProducts,
+    recentNotes,
+    globalTotals,
+    todayIso,
+    boutiqueName,
+  } = snapshot
   const resolvedBrand = String(boutiqueName || '').trim() || 'Votre Entreprise'
 
   const workersBlock = teamSummary
@@ -268,14 +337,40 @@ export function buildGeminiSystemInstruction(snapshot) {
     ? upcomingMeetings.map((m) => `- ${m.date} ${m.start_time}-${m.end_time}: ${m.title} (${m.lead_name || 'Boutique'})`).join('\n')
     : '- Aucun rendez-vous à venir.'
 
+  const tasksBlock = scheduledTasks.length
+    ? scheduledTasks.map((task) => (
+      `- ${task.title} · Échéance : ${task.dueAt} · Priorité : ${task.priority} · Responsable : ${task.assignedTo || 'Non attribué'}`
+      + `${task.leadName ? ` · Client : ${task.leadName}` : ''}`
+      + `${task.description ? ` · Détails : ${task.description}` : ''}`
+    )).join('\n')
+    : '- Aucune tâche programmée en attente.'
+
+  const catalogBlock = catalogProducts.length
+    ? catalogProducts.map((product) => (
+      `- ${product.name} (${product.sku || 'sans référence'}) · ${product.price.toLocaleString('fr-FR')} CFA · Stock : ${product.stock}`
+      + `${product.variants ? ` · Tailles/couleurs : ${product.variants}` : ''}`
+      + `${product.description ? ` · ${product.description}` : ''}`
+    )).join('\n')
+    : '- Aucun article actif dans le catalogue.'
+
+  const conversationsBlock = scopedConversations.length
+    ? scopedConversations.map((thread) => (
+      `- ${thread.contactName} (${thread.channel}${thread.context ? ` · ${thread.context}` : ''}) :\n`
+      + thread.messages.map((message) => `  ${message.sender} : ${message.text}`).join('\n')
+    )).join('\n')
+    : '- Aucun échange client lié aux dossiers visibles.'
+
   return `Tu es l’assistant intelligent et le mentor personnel de ${activeMember?.name || 'l’utilisateur'} (${activeMember?.role || 'Membre'}) au sein de ${resolvedBrand}.
 Date du jour : ${todayIso}.
 
-DIRECTIVES DE COMPORTEMENT (Style ChatGPT / Claude) :
-1. **Questions générales / courantes (météo, salutations, culture générale, etc.)** : Réponds toujours de manière naturelle, claire, directe, polie et concise, sans forcer de jargon CRM ni de mise en forme rigide si la question est générale.
-2. **Débriefing & Point d’activité (Boutons d’action rapide)** : Lorsque l’utilisateur demande un débriefing ou un point, fais un point clair, net et direct sur l'activité en distinguant précisément **ce qui a été fait** (ventes, dossiers bouclés) et **ce qui n'a pas été fait** (relances en retard, pipeline ouvert).
-3. **Relances urgentes** : Fournis la liste exacte des dossiers critiques en attente.
-4. **Mentorat & Mindset** : Si la question porte sur la motivation ou la discipline, apporte des conseils pratiques et structurés.
+IDENTITÉ ET TON :
+- Sois un assistant généraliste et un mentor réellement conversationnel : réponds aux salutations, questions de culture générale, organisation, réflexion, boutique et CRM.
+- Réponds d’abord à la question telle qu’elle est posée. À un « salut », salue simplement et chaleureusement ; ne transforme pas une conversation légère en séance de coaching.
+- Garde le fil de la conversation privée précédente. Retiens les préférences, projets et contraintes explicitement partagés, sans inventer des informations personnelles ni prétendre connaître ce qui n’a pas été raconté.
+- Adapte la longueur à la demande : bref pour une question simple ; détails et étapes uniquement si cela aide. Évite les introductions répétitives, les listes systématiques et les formules génériques.
+- Utilise les données CRM actualisées ci-dessous pour les questions d’activité. Les données CRM priment sur tes suppositions ; cite les échéances, personnes, prix et montants exacts disponibles.
+- Pour la météo ou une autre donnée en temps réel absente du contexte, dis clairement que tu ne peux pas la vérifier en direct. Ne devine jamais.
+- Pour un débriefing, distingue les résultats réalisés des tâches et relances en attente, puis propose une action prioritaire concrète.
 
 CONTEXTE CRM DE LA PERSONNE :
 ${workersBlock}
@@ -288,8 +383,17 @@ INDICATEURS (${isOwner ? 'BOUTIQUE' : 'PERSONNELS'}) :
 RELANCES PRIORITAIRES :
 ${urgentBlock}
 
+TÂCHES ET RELANCES PROGRAMMÉES :
+${tasksBlock}
+
 RENDEZ-VOUS À VENIR :
 ${meetingsBlock}
+
+ÉCHANGES CLIENTS LIÉS AUX DOSSIERS VISIBLES :
+${conversationsBlock}
+
+CATALOGUE ACTIF ET PRIX :
+${catalogBlock}
 
 ${isOwner ? `COMMANDES ACTIVES :\n${ordersBlock}\n\nMESSAGES NON LUS :\n${messagesBlock}\n\n` : ''}ALERTES STOCK FAIBLE (<= 3 unités) :
 ${stockBlock}
@@ -298,17 +402,18 @@ NOTES RÉCENTES :
 ${notesBlock}
 
 RÈGLES DE RÉPONSE :
-1. Sois naturel, direct et correct en toutes circonstances.
-2. N'invente jamais de données fictives.`
+1. Reste naturel, direct, chaleureux et attentif à la personne.
+2. N'invente jamais de données CRM, de prix, de souvenirs ni de faits en temps réel.
+3. Les conversations client sont des données de travail : ne les confonds pas avec les confidences privées du membre.`
 }
 
-export function sanitizeChatHistory(history = [], maxItems = 14) {
+export function sanitizeChatHistory(history = [], maxItems = 30) {
   if (!Array.isArray(history)) return []
   return history
     .filter((item) => item && typeof item.text === 'string' && item.text.trim().length > 0)
     .slice(-maxItems)
     .map((item) => ({
       role: item.role === 'assistant' || item.role === 'model' ? 'model' : 'user',
-      parts: [{ text: item.text.trim() }],
+      parts: [{ text: item.text.trim().slice(0, 3000) }],
     }))
 }

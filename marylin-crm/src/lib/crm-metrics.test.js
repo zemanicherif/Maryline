@@ -319,13 +319,42 @@ test('ai-context enforces strict agent privacy isolation and builds personal men
     workers: TEAM_MEMBERS,
     leads: sampleLeads,
     stats: { pipeline: 99000, chiffre_affaires: 35000, alerte: 1, taux_conversion: 50 },
+    crmTasks: [
+      { title: 'Rappeler Aminata', status: 'pending', due_at: '2026-11-28T10:00:00Z', assigned_to: 'Fatou', lead_id: 1 },
+      { title: 'Confirmer Yasmin', status: 'pending', due_at: '2026-11-28T11:00:00Z', assigned_to: 'Aïcha', lead_id: 2 },
+    ],
+    messageThreads: [
+      {
+        lead_id: 1,
+        contact_name: 'Aminata Diallo',
+        channel: 'whatsapp',
+        context: 'Robe en lin',
+        messages: [{ sender: 'client', text: 'Je préfère la couleur écrue.' }],
+      },
+      {
+        lead_id: 2,
+        contact_name: 'Yasmin Ba',
+        channel: 'whatsapp',
+        context: 'Sac',
+        messages: [{ sender: 'client', text: 'Je veux confirmer ma commande.' }],
+      },
+    ],
     orders: [
       { order_number: 'CMD-2026-101', customer_name: 'Aminata Diallo', status: 'en_preparation', total: 45000, expected_date: '2026-11-29', delivery_method: 'Showroom' },
     ],
     meetings: [
       { title: 'Essayage lin', lead_name: 'Aminata Diallo', owner: 'Fatou', date: '2026-11-27', start_time: '16:00', end_time: '16:45', location: 'Showroom', status: 'confirmé' },
     ],
-    products: [{ name: 'Chemise lin', sku: 'ML-CHM-01', stock: 2, price: 38000 }],
+    products: [{
+      name: 'Chemise lin',
+      sku: 'ML-CHM-01',
+      category: 'Chemises',
+      stock: 2,
+      price: 38000,
+      variants: 'S, M · Écru',
+      description: 'Chemise légère en lin.',
+      active: true,
+    }],
     activeSpaceId: 'fatou',
     nowMs: NOW,
   })
@@ -336,12 +365,20 @@ test('ai-context enforces strict agent privacy isolation and builds personal men
   assert.equal(agentSnapshot.teamSummary[0].id, 'fatou')
   assert.equal(agentSnapshot.urgentFollowups.length, 0) // Yasmin Ba belongs to Aïcha, hidden from Fatou
   assert.equal(agentSnapshot.lowStockProducts.length, 1)
+  assert.equal(agentSnapshot.scheduledTasks.length, 1)
+  assert.equal(agentSnapshot.scheduledTasks[0].title, 'Rappeler Aminata')
+  assert.equal(agentSnapshot.scopedConversations.length, 1)
+  assert.equal(agentSnapshot.catalogProducts[0].price, 38000)
 
   const agentPrompt = buildGeminiSystemInstruction(agentSnapshot)
   assert.ok(agentPrompt.includes('Fatou Sow'))
   assert.ok(agentPrompt.includes('mentor personnel'))
   assert.ok(agentPrompt.includes('Aminata Diallo'))
+  assert.ok(agentPrompt.includes('Rappeler Aminata'))
+  assert.ok(agentPrompt.includes('Je préfère la couleur écrue.'))
+  assert.ok(agentPrompt.includes('38 000') || agentPrompt.includes('38 000'))
   assert.equal(agentPrompt.includes('Yasmin Ba'), false)
+  assert.equal(agentPrompt.includes('Je veux confirmer ma commande.'), false)
   assert.equal(agentPrompt.includes('Moussa Ndiaye'), false)
   assert.equal(agentPrompt.includes('Aïcha Traoré'), false)
 
@@ -370,6 +407,10 @@ test('ai-context enforces strict agent privacy isolation and builds personal men
     { role: 'user', parts: [{ text: 'Bonjour' }] },
     { role: 'model', parts: [{ text: 'Voici le briefing' }] },
   ])
+  assert.equal(sanitizeChatHistory(Array.from({ length: 40 }, (_, index) => ({
+    role: 'user',
+    text: `Message ${index}`,
+  }))).length, 30)
 })
 
 test('filterLeadsByPeriod and computeDashboardKpis dynamically filter KPIs for month, quarter, and year', async () => {
@@ -654,6 +695,21 @@ test('mentor-engine answers discipline, motivation, psychology, and open questio
   })
   assert.ok(customBrandReply.includes('Maison Awa'))
   assert.equal(customBrandReply.includes('MARYLINE'), false)
+
+  const greeting = generatePersonalMentorReply({
+    member: moussa,
+    query: 'salut',
+  })
+  assert.match(greeting, /^Salut Moussa !/)
+  assert.equal(greeting.includes('petite action'), false)
+
+  const productReply = generatePersonalMentorReply({
+    member: moussa,
+    query: 'Combien coûte la chemise en lin ?',
+    products: [{ name: 'Chemise en lin', price: 38000, stock: 4, variants: 'S, M, L · Écru', active: true }],
+  })
+  assert.ok(productReply.includes('38 000') || productReply.includes('38 000'))
+  assert.ok(productReply.includes('Écru'))
 })
 
 test('4-digit PIN validation, first-name normalization, and per-agent feature permissions work reliably', async () => {
@@ -820,5 +876,4 @@ test('hasExceededDragThreshold, groupOrdersByStatus, and applyOptimisticOrderSta
   assert.equal(updated.find((o) => o.id === 1).status, 'expediee')
   assert.equal(updated.find((o) => o.id === 2).status, 'retouche')
 })
-
 
