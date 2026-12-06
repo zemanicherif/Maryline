@@ -57,7 +57,7 @@ function TaskDateTimePicker({ value, onChange, now }) {
 
   useEffect(() => {
     if (activePanel === 'date') {
-      selectedDayRef.current?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' })
+      selectedDayRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: 'smooth' })
     }
   }, [activePanel, dateMode, selectedKey, visibleMonth])
 
