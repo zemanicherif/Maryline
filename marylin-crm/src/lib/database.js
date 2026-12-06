@@ -1718,12 +1718,16 @@ export async function createCrmTask(taskData = {}) {
   const dueAt = new Date(taskData.dueAt)
   const assignedTo = String(taskData.assignedTo || '').trim()
   const priority = String(taskData.priority || 'normal')
+  const kind = String(taskData.kind || 'task')
+  const channel = String(taskData.channel || 'other')
   const leadId = taskData.leadId === '' || taskData.leadId == null ? null : Number(taskData.leadId)
 
   if (!title || title.length > 200) throw new Error('Le titre est requis et doit contenir au maximum 200 caractères.')
   if (!taskData.dueAt || Number.isNaN(dueAt.getTime())) throw new Error('Choisis une date et une heure valides.')
   if (description.length > 2000) throw new Error('La description doit contenir au maximum 2 000 caractères.')
   if (assignedTo.length > 120) throw new Error('Le nom du responsable est trop long.')
+  if (!['task', 'followup'].includes(kind)) throw new Error('Le type sélectionné est invalide.')
+  if (!['whatsapp', 'call', 'other'].includes(channel)) throw new Error('Le canal sélectionné est invalide.')
   if (!['low', 'normal', 'high'].includes(priority)) throw new Error('La priorité sélectionnée est invalide.')
   if (leadId !== null && (!Number.isInteger(leadId) || !store.crmLeads.some((lead) => lead.id === leadId))) {
     throw new Error('Le client ou prospect sélectionné est introuvable.')
@@ -1737,6 +1741,8 @@ export async function createCrmTask(taskData = {}) {
     lead_id: leadId,
     due_at: dueAt.toISOString(),
     assigned_to: assignedTo,
+    kind,
+    channel,
     priority,
     status: 'pending',
     created_at: timestamp,

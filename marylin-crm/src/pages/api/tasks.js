@@ -3,9 +3,14 @@ import {
   getCrmTasks,
   updateCrmTaskStatus,
 } from '../../lib/database'
+import { getSessionMemberIdFromRequest } from '../../lib/server-auth'
 
 export default async function handler(req, res) {
   try {
+    if (!getSessionMemberIdFromRequest(req)) {
+      return res.status(401).json({ error: 'Veuillez vous connecter pour gérer les relances et tâches.' })
+    }
+
     if (req.method === 'GET') {
       return res.status(200).json({ tasks: await getCrmTasks() })
     }
