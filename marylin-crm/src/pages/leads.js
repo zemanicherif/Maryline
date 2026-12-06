@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/router'
 import CrmShell from '../components/CrmShell'
 import {
@@ -59,6 +59,7 @@ export default function LeadsWorkspacePage() {
   const [stageFilter, setStageFilter] = useState('all')
   const [selectedIds, setSelectedIds] = useState([])
   const [showViewMenu, setShowViewMenu] = useState(false)
+  const viewMenuRef = useRef(null)
   const [visibleColumns, setVisibleColumns] = useState(TABLE_COLUMNS.map((c) => c.key))
 
   const [drawerLead, setDrawerLead] = useState(null)
@@ -85,6 +86,25 @@ export default function LeadsWorkspacePage() {
   useEffect(() => {
     loadData()
   }, [])
+
+  useEffect(() => {
+    if (!showViewMenu) return undefined
+
+    function handlePointerDown(event) {
+      if (!viewMenuRef.current?.contains(event.target)) setShowViewMenu(false)
+    }
+
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') setShowViewMenu(false)
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [showViewMenu])
 
   useEffect(() => {
     if (!router.isReady) return
@@ -230,7 +250,7 @@ export default function LeadsWorkspacePage() {
       onSelectLead={(lead) => setDrawerLead(lead)}
     >
       {/* Sub-header Tabs & View Controls (Exact Accordee /leads Toolbar) */}
-      <div className="px-4 md:px-6 min-h-[48px] py-2 liquid-glass-bar flex flex-wrap items-center justify-between gap-3">
+      <div className={`px-4 md:px-6 min-h-[48px] py-2 liquid-glass-bar flex flex-wrap items-center justify-between gap-3 ${showViewMenu ? 'relative z-40' : ''}`}>
         <div className="flex items-center gap-1 overflow-x-auto" role="tablist" aria-label="Filtrer les prospects">
           {tabs.map((item) => {
             const activeTab = tab === item.key
@@ -286,7 +306,7 @@ export default function LeadsWorkspacePage() {
             </button>
           </div>
 
-          <div className="relative">
+          <div ref={viewMenuRef} className={`relative ${showViewMenu ? 'z-50' : ''}`}>
             <button
               type="button"
               onClick={() => setShowViewMenu((prev) => !prev)}
@@ -297,7 +317,7 @@ export default function LeadsWorkspacePage() {
               <span>Colonnes</span>
             </button>
             {showViewMenu && (
-              <div className="absolute right-0 mt-1.5 w-52 liquid-glass-modal rounded-xl p-3 z-30 space-y-1.5">
+              <div className="absolute right-0 mt-1.5 w-52 liquid-glass-modal rounded-xl p-3 z-50 space-y-1.5">
                 <div className="text-[11.5px] font-semibold text-slate-900 pb-1 border-b border-white/75">
                   Colonnes visibles
                 </div>
