@@ -20,7 +20,7 @@ export function TeamSessionProvider({ children }) {
   const [authLoading, setAuthLoading] = useState(true)
   const [initialized, setInitialized] = useState(true)
   const [boutiqueName, setBoutiqueName] = useState('MARYLINE')
-  const [boutiqueSubtitle, setBoutiqueSubtitle] = useState('Atelier & Showroom Dakar')
+  const [boutiqueSubtitle, setBoutiqueSubtitle] = useState('FP ONLINE STORE')
   const [authenticated, setAuthenticated] = useState(false)
   const [activeMember, setActiveMember] = useState(null)
   const [members, setMembers] = useState([])

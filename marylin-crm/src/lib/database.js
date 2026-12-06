@@ -33,6 +33,8 @@ const STORE_FILE = path.join(STORE_DIR, 'crm-store.json')
 const STORE_REVISION = Symbol('storeRevision')
 const SUPABASE_TABLE = 'maryline_crm_state'
 const SUPABASE_AUDIO_BUCKET = 'maryline-team-audio'
+const DEFAULT_BOUTIQUE_SUBTITLE = 'FP ONLINE STORE'
+const LEGACY_BOUTIQUE_SUBTITLE = 'Ouagadougou'
 
 const SOURCE_VALUES = ['whatsapp', 'facebook_ads', 'instagram_reels', 'tiktok_reels', 'boutique']
 const STAGE_VALUES = [
@@ -112,6 +114,8 @@ function createInitialStore() {
   return {
     crmLeads,
     nextLeadId: crmLeads.length + 1,
+    crmTasks: [],
+    nextCrmTaskId: 1,
     interactions: [
       {
         id: 1,
@@ -908,7 +912,7 @@ function createInitialStore() {
       demoMode: true,
       setupCompleted: false,
       boutique_name: 'MARYLINE',
-      boutique_subtitle: 'Atelier & Showroom Dakar',
+      boutique_subtitle: DEFAULT_BOUTIQUE_SUBTITLE,
       currency: 'CFA',
       default_owner: 'MARYLINE',
       followup_alert_days: 7,
@@ -1009,6 +1013,8 @@ function createBlankStore() {
   return {
     crmLeads: [],
     nextLeadId: 1,
+    crmTasks: [],
+    nextCrmTaskId: 1,
     interactions: [],
     nextInteractionId: 1,
     payments: [],
@@ -1481,6 +1487,9 @@ async function getStore() {
   if (!store.settings || typeof store.settings !== 'object') {
     store.settings = createBlankStore().settings
   }
+  if (store.settings.boutique_subtitle === LEGACY_BOUTIQUE_SUBTITLE) {
+    store.settings.boutique_subtitle = DEFAULT_BOUTIQUE_SUBTITLE
+  }
   if (store.settings.initialized === undefined) {
     store.settings.initialized = store.workers.length > 0
   }
@@ -1494,6 +1503,13 @@ async function getStore() {
   if (!Array.isArray(store.teamNotifications)) {
     store.teamNotifications = []
     store.nextTeamNotificationId = 1
+  }
+  if (!Array.isArray(store.crmTasks)) {
+    store.crmTasks = []
+    store.nextCrmTaskId = 1
+  }
+  if (!Number.isInteger(store.nextCrmTaskId) || store.nextCrmTaskId < 1) {
+    store.nextCrmTaskId = store.crmTasks.reduce((maxId, task) => Math.max(maxId, Number(task.id) || 0), 0) + 1
   }
 
   return store
@@ -1680,6 +1696,73 @@ export async function deleteLead(id) {
   await saveStore(store)
 }
 
+export async function getCrmTasks() {
+  const store = await getStore()
+  return store.crmTasks
+    .filter((task) => task.status === 'pending')
+    .map((task) => {
+      const lead = store.crmLeads.find((item) => item.id === task.lead_id)
+      return {
+        ...task,
+        lead_name: lead?.nom || null,
+        lead_phone: lead?.telephone || null,
+      }
+    })
+    .sort((a, b) => String(a.due_at).localeCompare(String(b.due_at)))
+}
+
+export async function createCrmTask(taskData = {}) {
+  const store = await getStore()
+  const title = String(taskData.title || '').trim()
+  const description = String(taskData.description || '').trim()
+  const dueAt = new Date(taskData.dueAt)
+  const assignedTo = String(taskData.assignedTo || '').trim()
+  const priority = String(taskData.priority || 'normal')
+  const leadId = taskData.leadId === '' || taskData.leadId == null ? null : Number(taskData.leadId)
+
+  if (!title || title.length > 200) throw new Error('Le titre est requis et doit contenir au maximum 200 caractères.')
+  if (!taskData.dueAt || Number.isNaN(dueAt.getTime())) throw new Error('Choisis une date et une heure valides.')
+  if (description.length > 2000) throw new Error('La description doit contenir au maximum 2 000 caractères.')
+  if (assignedTo.length > 120) throw new Error('Le nom du responsable est trop long.')
+  if (!['low', 'normal', 'high'].includes(priority)) throw new Error('La priorité sélectionnée est invalide.')
+  if (leadId !== null && (!Number.isInteger(leadId) || !store.crmLeads.some((lead) => lead.id === leadId))) {
+    throw new Error('Le client ou prospect sélectionné est introuvable.')
+  }
+
+  const timestamp = new Date().toISOString()
+  const task = {
+    id: store.nextCrmTaskId++,
+    title,
+    description,
+    lead_id: leadId,
+    due_at: dueAt.toISOString(),
+    assigned_to: assignedTo,
+    priority,
+    status: 'pending',
+    created_at: timestamp,
+    updated_at: timestamp,
+    completed_at: null,
+  }
+  store.crmTasks.push(task)
+  await saveStore(store)
+  return task
+}
+
+export async function updateCrmTaskStatus(id, status) {
+  const store = await getStore()
+  if (!['pending', 'done', 'cancelled'].includes(status)) {
+    throw new Error('Le statut sélectionné est invalide.')
+  }
+  const task = store.crmTasks.find((item) => item.id === Number(id))
+  if (!task) return null
+
+  task.status = status
+  task.updated_at = new Date().toISOString()
+  task.completed_at = status === 'done' ? task.updated_at : null
+  await saveStore(store)
+  return task
+}
+
 export async function getLeadStats() {
   const store = await getStore()
   const leads = store.crmLeads
@@ -1741,6 +1824,11 @@ export async function getLeadStats() {
       }
     }
   }
+
+  alerte += (store.crmTasks || []).filter((task) => {
+    const dueAt = new Date(task.due_at).getTime()
+    return task.status === 'pending' && Number.isFinite(dueAt) && dueAt < nowMs
+  }).length
 
   return {
     total: leads.length,
@@ -2399,7 +2487,7 @@ export async function setupOwnerWorkspace(data = {}, { replaceDemo = false } = {
   }
 
   const boutiqueName = String(data.boutiqueName || '').trim()
-  const boutiqueSubtitle = String(data.boutiqueSubtitle || '').trim() || 'Showroom & Activité commerciale'
+  const boutiqueSubtitle = String(data.boutiqueSubtitle || '').trim() || DEFAULT_BOUTIQUE_SUBTITLE
   const firstName = String(data.firstName || '').trim()
   const lastName = String(data.lastName || '').trim()
   const role = String(data.role || '').trim() || 'Propriétaire & Gérant(e)'
@@ -2518,7 +2606,7 @@ export async function clearDemoActivityKeepCatalog() {
     ...store.settings,
     initialized: true,
     boutique_name: store.settings?.boutique_name || 'MARYLINE',
-    boutique_subtitle: store.settings?.boutique_subtitle || 'Atelier & Showroom Dakar',
+    boutique_subtitle: store.settings?.boutique_subtitle || DEFAULT_BOUTIQUE_SUBTITLE,
     default_owner: store.settings?.default_owner || owner.firstName || 'MARYLINE',
   }
   await saveStore(store)

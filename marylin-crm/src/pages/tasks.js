@@ -9,11 +9,28 @@ import {
   getAvatarGradient,
   getInitials,
   getSourceMeta,
+  groupCrmTasksByUrgency,
   groupTasksByUrgency,
 } from '../lib/crm-metrics'
+import { useTeamSession } from '../lib/team-session-context'
+
+function getDefaultTaskDateTime() {
+  const date = new Date()
+  date.setDate(date.getDate() + 1)
+  date.setHours(9, 0, 0, 0)
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+}
+
+function formatLocalDateTimeInput(milliseconds) {
+  const date = new Date(milliseconds - new Date(milliseconds).getTimezoneOffset() * 60000)
+  return date.toISOString().slice(0, 16)
+}
 
 export default function TasksPage() {
+  const teamSession = useTeamSession()
   const [leads, setLeads] = useState([])
+  const [crmTasks, setCrmTasks] = useState([])
+  const [tasksError, setTasksError] = useState('')
   const [whatsappReminders, setWhatsappReminders] = useState([])
   const [whatsappRemindersAvailable, setWhatsappRemindersAvailable] = useState(false)
   const [remindersError, setRemindersError] = useState('')
@@ -27,16 +44,35 @@ export default function TasksPage() {
   const [editingLead, setEditingLead] = useState(null)
   const [whatsappLead, setWhatsappLead] = useState(null)
   const [notice, setNotice] = useState('')
+  const [createTaskOpen, setCreateTaskOpen] = useState(false)
+  const [savingTask, setSavingTask] = useState(false)
+  const [taskFormError, setTaskFormError] = useState('')
+  const [taskForm, setTaskForm] = useState({
+    title: '',
+    description: '',
+    leadId: '',
+    dueAt: '',
+    assignedTo: '',
+    priority: 'normal',
+  })
 
   async function loadData() {
     try {
-      const [leadsRes, statsRes, remindersRes] = await Promise.all([
+      const [leadsRes, statsRes, remindersRes, tasksRes] = await Promise.all([
         fetch('/api/leads'),
         fetch('/api/stats'),
         fetch('/api/whatsapp/reminders'),
+        fetch('/api/tasks'),
       ])
       if (leadsRes.ok) setLeads((await leadsRes.json()).leads || [])
       if (statsRes.ok) setStats(await statsRes.json())
+      if (tasksRes.ok) {
+        const tasksData = await tasksRes.json()
+        setCrmTasks(tasksData.tasks || [])
+        setTasksError('')
+      } else {
+        setTasksError('Les tâches ne sont pas disponibles. Actualise la page ou réessaie plus tard.')
+      }
       if (remindersRes.ok) {
         const remindersData = await remindersRes.json()
         setWhatsappReminders(remindersData.reminders || [])
@@ -50,6 +86,9 @@ export default function TasksPage() {
         setWhatsappRemindersAvailable(false)
         setRemindersError('')
       }
+    } catch (loadError) {
+      console.error('CRM tasks page load error:', loadError)
+      setTasksError('Impossible de charger les relances et les tâches. Réessaie.')
     } finally {
       setLoading(false)
     }
@@ -66,12 +105,26 @@ export default function TasksPage() {
 
   const scopedLeads = useMemo(() => {
     if (scope === 'mine') {
-      return leads.filter((l) => ['MARYLINE', 'Moi', 'Fatou'].includes(l.responsable))
+      return leads.filter((lead) => ['MARYLINE', 'Moi', 'Fatou'].includes(lead.responsable))
     }
     return leads
   }, [leads, scope])
 
   const grouped = useMemo(() => groupTasksByUrgency(scopedLeads), [scopedLeads])
+  const scopedCrmTasks = useMemo(() => {
+    if (scope !== 'mine') return crmTasks
+    const activeMemberNames = [
+      teamSession?.activeMember?.firstName,
+      teamSession?.activeMember?.shortName,
+    ].filter(Boolean).map((name) => String(name).toLocaleLowerCase('fr'))
+    if (!activeMemberNames.length) return crmTasks.filter((task) => ['MARYLINE', 'Moi', 'Fatou'].includes(task.assigned_to))
+    return crmTasks.filter((task) => activeMemberNames.includes(String(task.assigned_to || '').toLocaleLowerCase('fr')))
+  }, [crmTasks, scope, teamSession?.activeMember])
+  const groupedCrmTasks = useMemo(() => groupCrmTasksByUrgency(scopedCrmTasks, now), [scopedCrmTasks, now])
+  const assigneeOptions = useMemo(() => [...new Set([
+    ...(teamSession?.members || []).flatMap((member) => [member.firstName, member.shortName]),
+    ...leads.map((lead) => lead.responsable),
+  ].filter(Boolean))], [teamSession?.members, leads])
 
   async function markContacted(lead) {
     const res = await fetch(`/api/leads/${lead.id}`, {
@@ -100,18 +153,85 @@ export default function TasksPage() {
     await loadData()
   }
 
+  function openNewTask() {
+    const defaultAssignee = teamSession?.activeMember?.firstName
+      || teamSession?.activeMember?.shortName
+      || ''
+    setTaskForm({
+      title: '',
+      description: '',
+      leadId: '',
+      dueAt: getDefaultTaskDateTime(),
+      assignedTo: defaultAssignee,
+      priority: 'normal',
+    })
+    setTasksError('')
+    setTaskFormError('')
+    setCreateTaskOpen(true)
+  }
+
+  async function saveTask(event) {
+    event.preventDefault()
+    setSavingTask(true)
+    setTaskFormError('')
+    try {
+      const dueDate = new Date(taskForm.dueAt)
+      if (!taskForm.title.trim()) throw new Error('Ajoute un titre pour la tâche.')
+      if (!taskForm.dueAt || Number.isNaN(dueDate.getTime())) throw new Error('Choisis une date et une heure valides.')
+      const response = await fetch('/api/tasks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...taskForm,
+          dueAt: dueDate.toISOString(),
+        }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Impossible de créer la tâche.')
+      setCreateTaskOpen(false)
+      await loadData()
+      setNotice('La tâche a bien été créée.')
+      window.setTimeout(() => setNotice(''), 3000)
+    } catch (taskError) {
+      console.error('CRM task creation error:', taskError)
+      setTaskFormError(taskError.message || 'Impossible de créer la tâche.')
+    } finally {
+      setSavingTask(false)
+    }
+  }
+
+  async function updateTaskStatus(task, status) {
+    setTasksError('')
+    try {
+      const response = await fetch('/api/tasks', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: task.id, status }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Impossible de mettre à jour la tâche.')
+      await loadData()
+      setNotice(status === 'done' ? 'Tâche marquée comme terminée.' : 'Tâche annulée.')
+      window.setTimeout(() => setNotice(''), 3000)
+    } catch (taskError) {
+      console.error('CRM task update error:', taskError)
+      setTasksError(taskError.message || 'Impossible de mettre à jour la tâche.')
+    }
+  }
+
   const pendingWhatsAppReminders = whatsappReminders.filter((reminder) => reminder.status === 'pending')
 
   const sections = [
-    { key: 'overdue', title: 'En retard', items: grouped.overdue, tone: 'text-red-600', pill: 'Urgent' },
-    { key: 'today', title: "Aujourd'hui", items: grouped.today, tone: 'text-amber-700', pill: 'À faire' },
-    { key: 'upcoming', title: 'À venir', items: grouped.upcoming, tone: 'text-gray-700', pill: 'Planifié' },
+    { key: 'overdue', title: 'En retard', items: grouped.overdue, taskItems: groupedCrmTasks.overdue, tone: 'text-red-600', pill: 'Urgent' },
+    { key: 'today', title: "Aujourd'hui", items: grouped.today, taskItems: groupedCrmTasks.today, tone: 'text-amber-700', pill: 'À faire' },
+    { key: 'upcoming', title: 'À venir', items: grouped.upcoming, taskItems: groupedCrmTasks.upcoming, tone: 'text-gray-700', pill: 'Planifié' },
   ].filter((sec) => {
-    if (tab === 'all') return sec.items.length > 0
-    return tab === sec.key
+    if (tab !== 'all' && tab !== sec.key) return false
+    return sec.items.length > 0 || sec.taskItems.length > 0
   })
 
   const openTotal = grouped.overdue.length + grouped.today.length + grouped.upcoming.length
+    + groupedCrmTasks.overdue.length + groupedCrmTasks.today.length + groupedCrmTasks.upcoming.length
 
   return (
     <CrmShell
@@ -132,9 +252,9 @@ export default function TasksPage() {
         <div className="flex items-center gap-1 overflow-x-auto" role="tablist" aria-label="Filtrer les relances">
           {[
             { key: 'all', label: 'Ouvertes', count: openTotal },
-            { key: 'overdue', label: 'En retard', count: grouped.overdue.length },
-            { key: 'today', label: "Aujourd'hui", count: grouped.today.length },
-            { key: 'upcoming', label: 'À venir', count: grouped.upcoming.length },
+            { key: 'overdue', label: 'En retard', count: grouped.overdue.length + groupedCrmTasks.overdue.length },
+            { key: 'today', label: "Aujourd'hui", count: grouped.today.length + groupedCrmTasks.today.length },
+            { key: 'upcoming', label: 'À venir', count: grouped.upcoming.length + groupedCrmTasks.upcoming.length },
           ].map((item) => (
             <button
               key={item.key}
@@ -152,29 +272,41 @@ export default function TasksPage() {
           ))}
         </div>
 
-        <div className="inline-flex p-0.5 rounded-xl liquid-glass-pill" role="group" aria-label="Équipe">
+        <div className="flex items-center gap-2">
+          <div className="inline-flex p-0.5 rounded-xl liquid-glass-pill" role="group" aria-label="Équipe">
+            <button
+              type="button"
+              onClick={() => setScope('everyone')}
+              className={`px-2.5 py-1 rounded-lg text-[12px] font-medium accordee-transition ${
+                scope === 'everyone' ? 'liquid-glass-nav-active text-slate-950' : 'text-slate-600 hover:text-slate-950'
+              }`}
+            >
+              Toute l’équipe
+            </button>
+            <button
+              type="button"
+              onClick={() => setScope('mine')}
+              className={`px-2.5 py-1 rounded-lg text-[12px] font-medium accordee-transition ${
+                scope === 'mine' ? 'liquid-glass-nav-active text-slate-950' : 'text-slate-600 hover:text-slate-950'
+              }`}
+            >
+              Mes relances
+            </button>
+          </div>
           <button
             type="button"
-            onClick={() => setScope('everyone')}
-            className={`px-2.5 py-1 rounded-lg text-[12px] font-medium accordee-transition ${
-              scope === 'everyone' ? 'liquid-glass-nav-active text-slate-950' : 'text-slate-600 hover:text-slate-950'
-            }`}
+            onClick={openNewTask}
+            className="h-8 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[12px] font-semibold whitespace-nowrap accordee-transition"
           >
-            Toute l’équipe
-          </button>
-          <button
-            type="button"
-            onClick={() => setScope('mine')}
-            className={`px-2.5 py-1 rounded-lg text-[12px] font-medium accordee-transition ${
-              scope === 'mine' ? 'liquid-glass-nav-active text-slate-950' : 'text-slate-600 hover:text-slate-950'
-            }`}
-          >
-            Mes relances
+            + Nouvelle relance / tâche
           </button>
         </div>
       </div>
 
       <div className="p-4 md:p-6 space-y-6">
+        {tasksError && (
+          <p role="alert" className="text-[12px] text-rose-700">{tasksError}</p>
+        )}
         {whatsappRemindersAvailable && (pendingWhatsAppReminders.length > 0 || remindersError) && (
           <section className="p-4 md:p-5 rounded-2xl liquid-glass-card space-y-3">
             <div className="flex items-center justify-between gap-3">
@@ -227,7 +359,9 @@ export default function TasksPage() {
             <section key={section.key} className="space-y-3">
               <div className="flex items-center gap-2">
                 <h2 className={`text-[13px] font-semibold ${section.tone}`}>{section.title}</h2>
-                <span className="text-[12px] font-mono-num text-gray-400">{section.items.length}</span>
+                <span className="text-[12px] font-mono-num text-gray-400">
+                  {section.items.length + section.taskItems.length}
+                </span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                 {section.items.map((lead) => {
@@ -306,11 +440,224 @@ export default function TasksPage() {
                     </article>
                   )
                 })}
+                {section.taskItems.map((task) => {
+                  const linkedLead = leads.find((lead) => lead.id === task.lead_id)
+                  const dueAt = new Date(task.due_at)
+                  return (
+                    <article
+                      key={`crm-task-${task.id}`}
+                      className="p-4 rounded-2xl liquid-glass-card liquid-glass-card-hover accordee-transition flex flex-col justify-between gap-3"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13.5px] font-semibold text-gray-900 break-words">{task.title}</div>
+                          {task.description && (
+                            <p className="text-[12px] text-gray-600 mt-1 whitespace-pre-wrap">{task.description}</p>
+                          )}
+                          {linkedLead && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedLead(linkedLead)}
+                              className="text-[12px] text-emerald-800 hover:underline mt-1"
+                            >
+                              Client / prospect : {linkedLead.nom || linkedLead.telephone}
+                            </button>
+                          )}
+                        </div>
+                        <span className={`text-[10.5px] font-medium px-2 py-0.5 rounded shrink-0 ${
+                          task.priority === 'high'
+                            ? 'bg-red-50 text-red-700'
+                            : task.priority === 'low'
+                              ? 'bg-slate-100 text-slate-600'
+                              : 'bg-amber-50 text-amber-800'
+                        }`}>
+                          {task.priority === 'high' ? 'Urgente' : task.priority === 'low' ? 'Basse' : 'Normale'}
+                        </span>
+                      </div>
+                      <div className={`inline-flex items-center gap-1.5 text-[12px] ${section.tone}`}>
+                        <ClockIcon className="w-3.5 h-3.5" />
+                        <span>{dueAt.toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/75 pt-2">
+                        <div className="flex items-center gap-2 text-[12px] text-gray-600 min-w-0">
+                          <span
+                            className="w-5 h-5 rounded-full flex items-center justify-center text-[9.5px] font-semibold text-gray-900 shrink-0"
+                            style={{ background: getAvatarGradient(task.assigned_to || 'M') }}
+                          >
+                            {getInitials(task.assigned_to || 'Non attribuée')}
+                          </span>
+                          <span className="truncate">{task.assigned_to || 'Non attribuée'}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {linkedLead?.telephone && (
+                            <button
+                              type="button"
+                              onClick={() => setWhatsappLead(linkedLead)}
+                              aria-label={`Relance WhatsApp pour ${linkedLead.nom || linkedLead.telephone}`}
+                              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 text-emerald-700 text-[11.5px] font-semibold accordee-transition"
+                            >
+                              <WhatsappIcon className="w-3.5 h-3.5" />
+                              <span>WhatsApp</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => updateTaskStatus(task, 'cancelled')}
+                            className="h-8 px-2.5 rounded-lg liquid-glass-pill text-slate-600 text-[11.5px] font-medium hover:text-red-700"
+                          >
+                            Annuler
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateTaskStatus(task, 'done')}
+                            className="h-8 px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11.5px] font-medium"
+                          >
+                            Terminer
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  )
+                })}
               </div>
             </section>
           ))
         )}
       </div>
+
+      {createTaskOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/25 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="new-crm-task-title"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !savingTask) setCreateTaskOpen(false)
+          }}
+        >
+          <form
+            onSubmit={saveTask}
+            className="w-full max-w-xl max-h-[90vh] overflow-y-auto liquid-glass-modal rounded-2xl accordee-scroll"
+          >
+            <div className="flex items-start justify-between px-5 py-4 border-b border-white/75">
+              <div>
+                <h2 id="new-crm-task-title" className="text-[16px] font-semibold text-slate-900">Nouvelle tâche / relance</h2>
+                <p className="text-[12px] text-slate-500 mt-1">Elle apparaîtra dans le tableau des relances à l’échéance choisie. Aucun message WhatsApp ne sera envoyé automatiquement.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateTaskOpen(false)}
+                disabled={savingTask}
+                aria-label="Fermer"
+                className="w-8 h-8 rounded-lg liquid-glass-pill text-slate-600 disabled:opacity-50"
+              >
+                ×
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-slate-700">Titre de la tâche *</span>
+                <input
+                  autoFocus
+                  required
+                  maxLength={200}
+                  value={taskForm.title}
+                  onChange={(event) => setTaskForm({ ...taskForm, title: event.target.value })}
+                  placeholder="Ex. Rappeler pour confirmer la taille"
+                  className="w-full h-10 px-3 rounded-lg liquid-glass-input text-[13px] outline-none"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-slate-700">Client ou prospect (facultatif)</span>
+                <select
+                  value={taskForm.leadId}
+                  onChange={(event) => setTaskForm({ ...taskForm, leadId: event.target.value })}
+                  className="w-full h-10 px-3 rounded-lg liquid-glass-input text-[13px] outline-none"
+                >
+                  <option value="">Aucun client lié</option>
+                  {leads.map((lead) => (
+                    <option key={lead.id} value={lead.id}>
+                      {lead.nom || lead.telephone || lead.email || `Prospect ${lead.id}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-[12px] font-medium text-slate-700">Date et heure *</span>
+                  <input
+                    type="datetime-local"
+                    required
+                    min={formatLocalDateTimeInput(now)}
+                    value={taskForm.dueAt}
+                    onChange={(event) => setTaskForm({ ...taskForm, dueAt: event.target.value })}
+                    className="w-full h-10 px-3 rounded-lg liquid-glass-input text-[13px] outline-none"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[12px] font-medium text-slate-700">Priorité</span>
+                  <select
+                    value={taskForm.priority}
+                    onChange={(event) => setTaskForm({ ...taskForm, priority: event.target.value })}
+                    className="w-full h-10 px-3 rounded-lg liquid-glass-input text-[13px] outline-none"
+                  >
+                    <option value="low">Basse</option>
+                    <option value="normal">Normale</option>
+                    <option value="high">Urgente</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-slate-700">Responsable</span>
+                <select
+                  value={taskForm.assignedTo}
+                  onChange={(event) => setTaskForm({ ...taskForm, assignedTo: event.target.value })}
+                  className="w-full h-10 px-3 rounded-lg liquid-glass-input text-[13px] outline-none"
+                >
+                  <option value="">Non attribuée</option>
+                  {assigneeOptions.map((assignee) => (
+                    <option key={assignee} value={assignee}>{assignee}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-slate-700">Détails (facultatif)</span>
+                <textarea
+                  maxLength={2000}
+                  rows={3}
+                  value={taskForm.description}
+                  onChange={(event) => setTaskForm({ ...taskForm, description: event.target.value })}
+                  placeholder="Ajoute les informations utiles pour effectuer cette tâche."
+                  className="w-full px-3 py-2 rounded-lg liquid-glass-input text-[13px] outline-none resize-y"
+                />
+              </label>
+
+              {taskFormError && <p role="alert" className="text-[12px] text-rose-700">{taskFormError}</p>}
+            </div>
+            <div className="flex justify-end gap-2 px-5 py-4 border-t border-white/75">
+              <button
+                type="button"
+                onClick={() => setCreateTaskOpen(false)}
+                disabled={savingTask}
+                className="h-9 px-3 rounded-lg liquid-glass-pill text-slate-700 text-[12px] font-medium disabled:opacity-50"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                disabled={savingTask}
+                className="h-9 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[12px] font-semibold disabled:opacity-50"
+              >
+                {savingTask ? 'Enregistrement…' : 'Créer la tâche'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {notice && (
         <div

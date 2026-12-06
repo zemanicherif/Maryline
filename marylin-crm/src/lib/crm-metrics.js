@@ -255,6 +255,27 @@ export function groupTasksByUrgency(leads, nowMs = Date.now()) {
   return { overdue, today, upcoming, done }
 }
 
+export function groupCrmTasksByUrgency(tasks, nowMs = Date.now()) {
+  const grouped = { overdue: [], today: [], upcoming: [] }
+  const now = new Date(nowMs)
+
+  for (const task of tasks) {
+    if (task.status !== 'pending') continue
+    const dueAt = new Date(task.due_at)
+    if (Number.isNaN(dueAt.getTime())) continue
+    const urgency = dueAt.getTime() < nowMs
+      ? 'overdue'
+      : dueAt.getFullYear() === now.getFullYear()
+        && dueAt.getMonth() === now.getMonth()
+        && dueAt.getDate() === now.getDate()
+        ? 'today'
+        : 'upcoming'
+    grouped[urgency].push({ ...task, urgency })
+  }
+
+  return grouped
+}
+
 export function filterInboxItems(items, { tab = 'all', search = '' } = {}) {
   const q = search.trim().toLocaleLowerCase('fr')
   return items.filter((item) => {
