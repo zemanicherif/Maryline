@@ -10,6 +10,7 @@ import {
   SparklesIcon,
   TrendIcon,
 } from '../components/Icons'
+import AiActionCards from '../components/AiActionCards'
 import { LeadDetailDrawer, LeadEditorModal } from '../components/LeadModal'
 import TeamDirectoryModal from '../components/TeamDirectoryModal'
 import {
@@ -95,6 +96,7 @@ export default function HomeCommandCenter() {
   const [chatLoading, setChatLoading] = useState(false)
   const [chatError, setChatError] = useState('')
   const [lastFailedPrompt, setLastFailedPrompt] = useState('')
+  const [busyActionKey, setBusyActionKey] = useState('')
 
   const [teamModalOpen, setTeamModalOpen] = useState(false)
   const [selectedLead, setSelectedLead] = useState(null)
@@ -102,6 +104,7 @@ export default function HomeCommandCenter() {
   const [editingLead, setEditingLead] = useState(null)
 
   const threadEndRef = useRef(null)
+  const chatInputRef = useRef(null)
 
   const loadData = useCallback(async () => {
     if (!activeWorker?.id) return
@@ -258,10 +261,11 @@ export default function HomeCommandCenter() {
       setChatMessages((prev) => [
         ...prev,
         {
-          id: `assistant-${Date.now()}`,
+          id: data.messageId || `assistant-${Date.now()}`,
           role: 'assistant',
           text: data.reply,
           model: data.model,
+          actions: Array.isArray(data.actions) ? data.actions : [],
         },
       ])
     } catch (err) {
@@ -270,6 +274,45 @@ export default function HomeCommandCenter() {
     } finally {
       setChatLoading(false)
     }
+  }
+
+  async function handleActionDecision(messageId, actionId, decision) {
+    if (!messageId || busyActionKey) return
+    const key = `${messageId}::${decision === 'confirm_all' ? 'all' : actionId}`
+    setBusyActionKey(key)
+    setChatError('')
+    try {
+      const res = await authFetch('/api/ai/execute-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messageId, actionId, decision }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || 'Impossible de valider cette action CRM.')
+      }
+      setChatMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === messageId
+            ? { ...msg, actions: Array.isArray(data.actions) ? data.actions : msg.actions }
+            : msg
+        )
+      )
+      if (data.refreshRequired) {
+        await loadData()
+      }
+    } catch (err) {
+      setChatError(err.message || 'Erreur lors de l’exécution de l’action CRM.')
+    } finally {
+      setBusyActionKey('')
+    }
+  }
+
+  function applyCommandStarter(template) {
+    setChatInput(template)
+    requestAnimationFrame(() => {
+      chatInputRef.current?.focus()
+    })
   }
 
   function handleFormSubmit(event) {
@@ -360,7 +403,7 @@ export default function HomeCommandCenter() {
             Bonjour, {firstName}
           </h1>
           <p className="mt-2 text-[14.5px] text-slate-700 max-w-xl font-medium">
-            Votre mentor personnel et assistant privé : posez librement toute question (psychologie, discipline, motivation, organisation, clients ou ventes).
+            Votre mentor personnel et assistant exécutif : posez librement toute question ou demandez une action CRM (tâche, prospect, commande, rendez-vous, note), validée en 1 clic.
           </p>
 
           {/* Owner-only Team & PIN Management Button (never visible to agents) */}
@@ -418,6 +461,59 @@ export default function HomeCommandCenter() {
               )}
             </div>
 
+            {/* Empty-Thread Executive Action Starters */}
+            {chatMessages.length === 0 && !chatLoading && !chatError && (
+              <div className="px-4 py-2.5 bg-white/20 border-b border-white/65 flex flex-wrap items-center gap-2 text-[11.5px]">
+                <span className="font-semibold text-slate-600 mr-1">Actions directes :</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyCommandStarter(
+                      myOpenLeads[0]?.nom
+                        ? `Crée une tâche de relance WhatsApp pour ${myOpenLeads[0].nom} demain à 10h`
+                        : 'Crée une tâche de relance client demain à 10h'
+                    )
+                  }
+                  className="h-7 px-2.5 rounded-lg bg-white/75 hover:bg-white border border-white/90 text-slate-800 font-medium whitespace-nowrap shrink-0 accordee-transition"
+                >
+                  Planifier une tâche
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyCommandStarter('Ajoute un prospect Fatimata Diop +221 77 123 45 67 pour 65000 CFA')
+                  }
+                  className="h-7 px-2.5 rounded-lg bg-white/75 hover:bg-white border border-white/90 text-slate-800 font-medium whitespace-nowrap shrink-0 accordee-transition"
+                >
+                  Nouveau prospect
+                </button>
+                {teamSession?.hasPermission?.('orders') && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyCommandStarter('Passe la commande CMD-2026-101 en retouche atelier')
+                    }
+                    className="h-7 px-2.5 rounded-lg bg-white/75 hover:bg-white border border-white/90 text-slate-800 font-medium whitespace-nowrap shrink-0 accordee-transition"
+                  >
+                    Avancer une commande
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyCommandStarter(
+                      myOpenLeads[0]?.nom
+                        ? `Ajoute une note pour ${myOpenLeads[0].nom} : Préfère le lin écru taille M`
+                        : 'Ajoute une note : Préparer la sélection capsule lin de la semaine'
+                    )
+                  }
+                  className="h-7 px-2.5 rounded-lg bg-white/75 hover:bg-white border border-white/90 text-slate-800 font-medium whitespace-nowrap shrink-0 accordee-transition"
+                >
+                  Enregistrer une note
+                </button>
+              </div>
+            )}
+
             {/* Private Conversation History Area */}
             {(chatMessages.length > 0 || chatLoading || chatError) && (
               <div
@@ -439,12 +535,18 @@ export default function HomeCommandCenter() {
                         <div className="text-[11px] font-semibold text-emerald-800 mb-1.5">
                           Mentor IA · Espace privé de {firstName}
                         </div>
-                        {msg.model === 'maryline-mentor-local' && (
+                        {msg.model === 'maryline-mentor-local' && (!Array.isArray(msg.actions) || msg.actions.length === 0) && (
                           <div className="mb-2 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-2 text-[11px] leading-relaxed text-amber-900">
-                            Mode de secours : le modèle généraliste est indisponible. Les salutations et les données CRM restent accessibles, mais les questions générales nécessitent la configuration de Gemini.
+                            Mode de secours : le modèle généraliste est indisponible. Les salutations, les actions CRM directes et les données du CRM restent accessibles, mais les questions générales nécessitent la configuration de Gemini.
                           </div>
                         )}
                         <FormattedAssistantMessage text={msg.text} />
+                        <AiActionCards
+                          messageId={msg.id}
+                          actions={msg.actions}
+                          busyKey={busyActionKey}
+                          onDecision={handleActionDecision}
+                        />
                       </div>
                     )}
                   </div>
@@ -483,11 +585,12 @@ export default function HomeCommandCenter() {
             {/* Open Mentor Chat Form */}
             <form onSubmit={handleFormSubmit} className="p-3.5 flex items-end gap-2.5 bg-white/30">
               <textarea
+                ref={chatInputRef}
                 rows={2}
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
                 onKeyDown={handleTextareaKeyDown}
-                placeholder="Posez librement votre question (discipline, mental, motivation, clients…)"
+                placeholder="Posez une question ou demandez une action (ex: Crée une tâche pour Aminata demain 10h)…"
                 aria-label="Message pour votre mentor personnel IA"
                 className="flex-1 text-[13.5px] text-slate-900 placeholder:text-slate-500 outline-none bg-transparent resize-none py-1 px-1.5 max-h-28 leading-snug"
               />

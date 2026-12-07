@@ -20,10 +20,34 @@ import {
   buildGeminiSystemInstruction,
   sanitizeChatHistory,
 } from '../../../lib/ai-context'
+import {
+  AI_CRM_FUNCTION_DECLARATIONS,
+  parseExplicitActionCommand,
+  resolveAndStageAction,
+} from '../../../lib/ai-actions'
 import { generatePersonalMentorReply } from '../../../lib/mentor-engine'
 import { getSessionMemberIdFromRequest } from '../../../lib/server-auth'
 
-const GEMINI_MODEL = 'gemini-3.6-flash'
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.6-flash'
+
+function buildFallbackStagedReply(stagedActions = []) {
+  if (stagedActions.length === 0) return ''
+  const validOnes = stagedActions.filter((a) => a.valid)
+  const invalidOnes = stagedActions.filter((a) => !a.valid)
+
+  const parts = []
+  if (validOnes.length > 0) {
+    parts.push(
+      validOnes.length === 1
+        ? `J’ai préparé l’action **${validOnes[0].title}** (${validOnes[0].categoryLabel}). Vérifie les détails ci-dessous et clique sur **Confirmer et exécuter** pour l’enregistrer dans le CRM.`
+        : `J’ai préparé **${validOnes.length} actions** ci-dessous. Tu peux les vérifier et cliquer sur **Confirmer et exécuter** pour les appliquer au CRM.`
+    )
+  }
+  if (invalidOnes.length > 0) {
+    parts.push(invalidOnes.map((a) => `⚠️ **${a.title}** : ${a.validationError}`).join('\n'))
+  }
+  return parts.join('\n\n')
+}
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -80,6 +104,42 @@ export default async function handler(req, res) {
     const apiKey = process.env.GEMINI_API_KEY
     let replyText = ''
     let usedModel = GEMINI_MODEL
+    let proposedActions = []
+
+    const runLocalExecutiveOrMentor = () => {
+      usedModel = 'maryline-mentor-local'
+      const explicitCalls = parseExplicitActionCommand({
+        query: trimmedMessage,
+        member: sessionMember,
+        leads,
+        orders,
+      })
+      if (explicitCalls.length > 0) {
+        proposedActions = explicitCalls.map((functionCall, index) =>
+          resolveAndStageAction({
+            functionCall,
+            member: sessionMember,
+            leads,
+            crmTasks,
+            orders,
+            workers,
+            index,
+          })
+        )
+        replyText = buildFallbackStagedReply(proposedActions)
+        return
+      }
+      replyText = generatePersonalMentorReply({
+        member: sessionMember,
+        query: trimmedMessage,
+        leads,
+        crmTasks,
+        products,
+        stats,
+        workers,
+        boutiqueName,
+      })
+    }
 
     if (apiKey) {
       const systemInstruction = buildGeminiSystemInstruction(snapshot)
@@ -98,17 +158,79 @@ export default async function handler(req, res) {
       })
 
       try {
-        const response = await ai.models.generateContent({
+        const tools = [{ functionDeclarations: AI_CRM_FUNCTION_DECLARATIONS }]
+        const response1 = await ai.models.generateContent({
           model: GEMINI_MODEL,
           contents,
           config: {
             systemInstruction,
+            tools,
           },
         })
 
-        replyText = typeof response?.text === 'string' ? response.text.trim() : ''
-        if (!replyText) {
-          throw new Error('Le modèle Gemini n’a retourné aucune réponse.')
+        const functionCalls = Array.isArray(response1?.functionCalls) ? response1.functionCalls : []
+        if (functionCalls.length > 0) {
+          proposedActions = functionCalls.map((functionCall, index) =>
+            resolveAndStageAction({
+              functionCall,
+              member: sessionMember,
+              leads,
+              crmTasks,
+              orders,
+              workers,
+              index,
+            })
+          )
+
+          const previousContent = response1.candidates?.[0]?.content
+          if (previousContent) {
+            const functionResponseParts = functionCalls.map((call, idx) => {
+              const staged = proposedActions[idx]
+              return {
+                functionResponse: {
+                  id: call.id,
+                  name: call.name,
+                  response: staged?.valid
+                    ? {
+                        stagedForConfirmation: true,
+                        title: staged.title,
+                        summary: staged.summary,
+                      }
+                    : {
+                        stagedForConfirmation: false,
+                        error: staged?.validationError || 'Action impossible à préparer.',
+                      },
+                },
+              }
+            })
+
+            try {
+              const response2 = await ai.models.generateContent({
+                model: GEMINI_MODEL,
+                contents: [
+                  ...contents,
+                  previousContent,
+                  { role: 'user', parts: functionResponseParts },
+                ],
+                config: {
+                  systemInstruction,
+                  tools,
+                },
+              })
+              replyText = typeof response2?.text === 'string' ? response2.text.trim() : ''
+            } catch (followUpErr) {
+              console.warn('Gemini follow-up summary fallback:', followUpErr)
+            }
+          }
+
+          if (!replyText) {
+            replyText = buildFallbackStagedReply(proposedActions)
+          }
+        } else {
+          replyText = typeof response1?.text === 'string' ? response1.text.trim() : ''
+          if (!replyText) {
+            throw new Error('Le modèle Gemini n’a retourné aucune réponse.')
+          }
         }
       } catch (error) {
         const status = Number(error?.status)
@@ -117,40 +239,30 @@ export default async function handler(req, res) {
         }
 
         console.error('Gemini indisponible, utilisation du mentor local:', error)
-        usedModel = 'maryline-mentor-local'
-        replyText = generatePersonalMentorReply({
-          member: sessionMember,
-          query: trimmedMessage,
-          leads,
-          crmTasks,
-          products,
-          stats,
-          workers,
-          boutiqueName,
-        })
+        runLocalExecutiveOrMentor()
       }
     } else {
-      usedModel = 'maryline-mentor-local'
-      replyText = generatePersonalMentorReply({
-        member: sessionMember,
-        query: trimmedMessage,
-        leads,
-        crmTasks,
-        products,
-        stats,
-        workers,
-        boutiqueName,
-      })
+      runLocalExecutiveOrMentor()
     }
 
-    await appendMentorMessages(sessionMember.id, [
+    const assistantMessageId = `assistant-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const updatedThread = await appendMentorMessages(sessionMember.id, [
       { role: 'user', text: trimmedMessage },
-      { role: 'assistant', text: replyText, model: usedModel },
+      {
+        id: assistantMessageId,
+        role: 'assistant',
+        text: replyText,
+        model: usedModel,
+        actions: proposedActions,
+      },
     ])
+    const savedAssistant = updatedThread.find((m) => m.id === assistantMessageId) || updatedThread[updatedThread.length - 1]
 
     return res.status(200).json({
       reply: replyText,
       model: usedModel,
+      messageId: savedAssistant?.id || assistantMessageId,
+      actions: savedAssistant?.actions || proposedActions,
       activeSpaceId: sessionMember.id,
       generatedAt: new Date().toISOString(),
     })

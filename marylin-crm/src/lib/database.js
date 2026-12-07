@@ -2131,6 +2131,7 @@ export async function createMeeting(data) {
     notes: String(data.notes || '').trim(),
   }
   store.meetings.push(meeting)
+  await saveStore(store)
   return meeting
 }
 
@@ -2141,12 +2142,14 @@ export async function updateMeeting(id, updates) {
   for (const key of ['title', 'lead_id', 'lead_name', 'type', 'location', 'date', 'start_time', 'end_time', 'owner', 'status', 'notes']) {
     if (updates[key] !== undefined) meeting[key] = updates[key]
   }
+  await saveStore(store)
   return meeting
 }
 
 export async function deleteMeeting(id) {
   const store = await getStore()
   store.meetings = store.meetings.filter((m) => m.id !== Number(id))
+  await saveStore(store)
 }
 
 // --- Notes ---
@@ -2175,6 +2178,7 @@ export async function createNote(data) {
     content: String(data.content || ''),
   }
   store.notes.unshift(note)
+  await saveStore(store)
   return note
 }
 
@@ -2186,12 +2190,14 @@ export async function updateNote(id, updates) {
     if (updates[key] !== undefined) note[key] = updates[key]
   }
   note.updated_at = new Date().toISOString()
+  await saveStore(store)
   return note
 }
 
 export async function deleteNote(id) {
   const store = await getStore()
   store.notes = store.notes.filter((n) => n.id !== Number(id))
+  await saveStore(store)
 }
 
 // --- Whiteboards ---
@@ -2831,7 +2837,12 @@ export async function getMentorThread(memberId) {
   const cleanId = String(memberId || '').trim().toLowerCase()
   if (!cleanId) return []
   const list = store.mentorThreads[cleanId]
-  return Array.isArray(list) ? list.map((m) => ({ ...m })) : []
+  return Array.isArray(list)
+    ? list.map((m) => ({
+        ...m,
+        actions: Array.isArray(m.actions) ? m.actions.map((a) => ({ ...a })) : [],
+      }))
+    : []
 }
 
 export async function appendMentorMessages(memberId, newMessages = []) {
@@ -2849,6 +2860,7 @@ export async function appendMentorMessages(memberId, newMessages = []) {
       role: msg.role === 'assistant' ? 'assistant' : 'user',
       text: String(msg.text),
       model: msg.model || null,
+      actions: Array.isArray(msg.actions) ? msg.actions.map((a) => ({ ...a })) : [],
       createdAt: msg.createdAt || new Date().toISOString(),
     })
   }
@@ -2856,7 +2868,24 @@ export async function appendMentorMessages(memberId, newMessages = []) {
     store.mentorThreads[cleanId] = existing.slice(-80)
   }
   await saveStore(store)
-  return store.mentorThreads[cleanId].map((m) => ({ ...m }))
+  return store.mentorThreads[cleanId].map((m) => ({
+    ...m,
+    actions: Array.isArray(m.actions) ? m.actions.map((a) => ({ ...a })) : [],
+  }))
+}
+
+export async function updateMentorMessageActions(memberId, messageId, nextActions = []) {
+  const store = await getStore()
+  const cleanId = String(memberId || '').trim().toLowerCase()
+  if (!cleanId || !Array.isArray(store.mentorThreads[cleanId])) return null
+  const msg = store.mentorThreads[cleanId].find((item) => item.id === messageId)
+  if (!msg) return null
+  msg.actions = Array.isArray(nextActions) ? nextActions.map((a) => ({ ...a })) : []
+  await saveStore(store)
+  return {
+    ...msg,
+    actions: msg.actions.map((a) => ({ ...a })),
+  }
 }
 
 export async function clearMentorThread(memberId) {
