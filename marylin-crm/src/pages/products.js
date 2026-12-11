@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useRouter } from 'next/router'
+import { AnimatePresence, motion } from 'framer-motion'
 import CrmShell from '../components/CrmShell'
-import ProductPhotoCarousel from '../components/ProductPhotoCarousel'
+import ProductPhotoCarousel, {
+  CAROUSEL_SLIDE_VARIANTS,
+  CategoryStudioSilhouette,
+} from '../components/ProductPhotoCarousel'
 import ProductPhotoManager from '../components/ProductPhotoManager'
 import WhatsappFollowUpModal from '../components/WhatsappFollowUpModal'
+import { ProductCatalogSkeleton } from '../components/LiquidSkeleton'
 import {
   BellIcon,
   ChevronIcon,
@@ -87,6 +93,8 @@ export default function ProductsPage() {
   })
   const [savingWaitlist, setSavingWaitlist] = useState(false)
   const [whatsappTarget, setWhatsappTarget] = useState(null) // { lead, initialMessage }
+  const [lightboxFailedUrls, setLightboxFailedUrls] = useState({})
+  const lightboxTouchRef = useRef(null)
   const [leadEditorOpen, setLeadEditorOpen] = useState(false)
   const [notice, setNotice] = useState('')
 
@@ -185,6 +193,52 @@ export default function ProductsPage() {
     [lightbox]
   )
 
+  function stepLightbox(direction) {
+    setLightbox((prev) => {
+      if (!prev || lightboxSlides.length <= 1) return prev
+      return {
+        ...prev,
+        index: getNextCarouselIndex(prev.index, lightboxSlides.length, direction),
+        direction: direction === 'prev' ? -1 : 1,
+        zoomed: false,
+      }
+    })
+  }
+
+  function jumpLightbox(targetIndex) {
+    setLightbox((prev) => {
+      if (!prev) return prev
+      const currentIdx = prev.index % Math.max(1, lightboxSlides.length)
+      if (targetIndex === currentIdx) return prev
+      return {
+        ...prev,
+        index: targetIndex,
+        direction: targetIndex > currentIdx ? 1 : -1,
+        zoomed: false,
+      }
+    })
+  }
+
+  function handleLightboxTouchStart(event) {
+    if (lightboxSlides.length <= 1) return
+    const touch = event.touches?.[0]
+    if (!touch) return
+    lightboxTouchRef.current = { x: touch.clientX, y: touch.clientY }
+  }
+
+  function handleLightboxTouchEnd(event) {
+    const start = lightboxTouchRef.current
+    lightboxTouchRef.current = null
+    if (!start || lightboxSlides.length <= 1) return
+    const touch = event.changedTouches?.[0]
+    if (!touch) return
+    const dx = touch.clientX - start.x
+    const dy = touch.clientY - start.y
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+      stepLightbox(dx < 0 ? 'next' : 'prev')
+    }
+  }
+
   useEffect(() => {
     if (!lightbox || !lightbox.autoPlay || lightboxSlides.length <= 1) return undefined
     const timer = window.setInterval(() => {
@@ -193,10 +247,12 @@ export default function ProductsPage() {
           ? {
               ...prev,
               index: getNextCarouselIndex(prev.index, lightboxSlides.length, 'next'),
+              direction: 1,
+              zoomed: false,
             }
           : null
       )
-    }, 3200)
+    }, 3400)
     return () => window.clearInterval(timer)
   }, [lightbox?.product?.id, lightbox?.autoPlay, lightboxSlides.length])
 
@@ -213,13 +269,23 @@ export default function ProductsPage() {
         if (e.key === 'ArrowRight') {
           setLightbox((prev) =>
             prev
-              ? { ...prev, index: getNextCarouselIndex(prev.index, lightboxSlides.length, 'next') }
+              ? {
+                  ...prev,
+                  index: getNextCarouselIndex(prev.index, lightboxSlides.length, 'next'),
+                  direction: 1,
+                  zoomed: false,
+                }
               : null
           )
         } else if (e.key === 'ArrowLeft') {
           setLightbox((prev) =>
             prev
-              ? { ...prev, index: getNextCarouselIndex(prev.index, lightboxSlides.length, 'prev') }
+              ? {
+                  ...prev,
+                  index: getNextCarouselIndex(prev.index, lightboxSlides.length, 'prev'),
+                  direction: -1,
+                  zoomed: false,
+                }
               : null
           )
         }
@@ -631,7 +697,7 @@ export default function ProductsPage() {
         </div>
 
         {loading ? (
-          <div className="py-12 text-center text-[13px] text-slate-400">Chargement du catalogue…</div>
+          <ProductCatalogSkeleton count={6} />
         ) : visibleProducts.length === 0 ? (
           <div className="py-12 text-center liquid-glass-card rounded-2xl space-y-2.5">
             <ProductsIcon className="w-7 h-7 text-slate-300 mx-auto" />
@@ -645,8 +711,8 @@ export default function ProductsPage() {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {visibleProducts.map((product) => {
+          <div className="grid grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(290px,1fr))] gap-4">
+            {visibleProducts.map((product, idx) => {
               const physical = Number(product.stock) || 0
               const sb = stockBreakdown[product.id] || {
                 physicalStock: physical,
@@ -669,25 +735,37 @@ export default function ProductsPage() {
                 waitingCount: 0,
                 readyCount: 0,
               }
-
               return (
-                <article
+                <motion.article
                   key={product.id}
-                  className="p-4 sm:p-5 rounded-2xl liquid-glass-card liquid-glass-card-hover flex flex-col justify-between gap-4 accordee-transition"
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{
+                    duration: 0.28,
+                    delay: Math.min(idx * 0.04, 0.24),
+                    ease: [0.16, 1, 0.3, 1],
+                  }}
+                  className="min-w-0 overflow-hidden p-4 sm:p-5 rounded-2xl liquid-glass-card liquid-glass-card-hover flex flex-col justify-between gap-4 accordee-transition"
                 >
-                  <div className="space-y-3.5">
+                  <div className="space-y-3.5 min-w-0">
                     <ProductPhotoCarousel
                       product={product}
-                      onOpenLightbox={(p, idx) =>
-                        setLightbox({ product: p, index: idx, autoPlay: true })
+                      onOpenLightbox={(p, slideIdx) =>
+                        setLightbox({
+                          product: p,
+                          index: slideIdx,
+                          autoPlay: true,
+                          direction: 1,
+                          zoomed: false,
+                        })
                       }
                       onOpenPhotoManager={(p) => openEditModal(p, true)}
                     />
 
-                    <div className="space-y-1.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-[11.5px] text-slate-500 font-mono-num">
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex items-start justify-between gap-2 min-w-0">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[11.5px] text-slate-500 font-mono-num truncate">
                             {product.sku} <span aria-hidden="true">·</span> {product.category}
                           </div>
                           <h3 className="text-[15.5px] font-semibold text-slate-900 mt-0.5 truncate">
@@ -703,8 +781,8 @@ export default function ProductsPage() {
                         {product.description || 'Création boutique MARYLINE.'}
                       </p>
 
-                      <div className="text-[12px] text-slate-500 space-y-1">
-                        <div>
+                      <div className="text-[12px] text-slate-500 space-y-1 min-w-0">
+                        <div className="break-words">
                           Variantes : <span className="text-slate-700 font-medium">{product.variants || 'Standard'}</span>
                         </div>
                         <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -746,9 +824,9 @@ export default function ProductsPage() {
                     </div>
                   </div>
 
-                  <div className="pt-3 border-t border-emerald-950/[0.07] space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
+                  <div className="pt-3 border-t border-emerald-950/[0.07] space-y-2.5 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
                         <span className={`text-[12px] font-semibold font-mono-num whitespace-nowrap ${stockColor}`}>
                           {stockLabel}
                         </span>
@@ -756,7 +834,7 @@ export default function ProductsPage() {
                           type="button"
                           onClick={() => adjustStock(product, -1)}
                           aria-label={`Diminuer stock ${product.name}`}
-                          className="w-7 h-7 sm:w-6 sm:h-6 rounded-md liquid-glass-pill text-[12px] font-semibold text-slate-700 hover:bg-white shrink-0"
+                          className="w-7 h-7 sm:w-6 sm:h-6 rounded-md liquid-glass-pill text-[12px] font-semibold text-slate-700 hover:bg-white shrink-0 active:scale-95 transition-transform"
                         >
                           -
                         </button>
@@ -764,7 +842,7 @@ export default function ProductsPage() {
                           type="button"
                           onClick={() => adjustStock(product, 1)}
                           aria-label={`Augmenter stock ${product.name}`}
-                          className="w-7 h-7 sm:w-6 sm:h-6 rounded-md liquid-glass-pill text-[12px] font-semibold text-slate-700 hover:bg-white shrink-0"
+                          className="w-7 h-7 sm:w-6 sm:h-6 rounded-md liquid-glass-pill text-[12px] font-semibold text-slate-700 hover:bg-white shrink-0 active:scale-95 transition-transform"
                         >
                           +
                         </button>
@@ -774,8 +852,8 @@ export default function ProductsPage() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <button
                           type="button"
                           onClick={() => openWaitlistModal(product)}
@@ -802,25 +880,25 @@ export default function ProductsPage() {
                           onClick={() =>
                             setMatchModal({ product, matches, isNewArrival: false })
                           }
-                          className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-800 hover:bg-white whitespace-nowrap shrink-0"
+                          className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-800 hover:bg-white whitespace-nowrap shrink-0 active:scale-95 transition-transform"
                         >
                           <CustomersIcon className="w-3.5 h-3.5 text-emerald-700" />
                           <span>Clients ({matches.length})</span>
                         </button>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap ml-auto">
                         <button
                           type="button"
                           onClick={() => router.push(`/orders?new=1&productId=${product.id}`)}
-                          className="h-8 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-800 hover:bg-white whitespace-nowrap shrink-0"
+                          className="h-8 sm:h-7 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-800 hover:bg-white whitespace-nowrap shrink-0 active:scale-95 transition-transform"
                         >
                           Commander
                         </button>
                         <button
                           type="button"
                           onClick={() => openEditModal(product, false)}
-                          className="h-8 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-700 hover:bg-white whitespace-nowrap shrink-0"
+                          className="h-8 sm:h-7 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-700 hover:bg-white whitespace-nowrap shrink-0 active:scale-95 transition-transform"
                         >
                           Éditer
                         </button>
@@ -828,14 +906,14 @@ export default function ProductsPage() {
                           type="button"
                           onClick={() => handleDeleteProduct(product)}
                           aria-label={`Supprimer ${product.name}`}
-                          className="w-8 h-8 rounded-lg liquid-glass-pill text-slate-400 hover:text-red-600 flex items-center justify-center shrink-0"
+                          className="w-8 h-8 sm:w-7 sm:h-7 rounded-lg liquid-glass-pill text-slate-400 hover:text-red-600 flex items-center justify-center shrink-0 active:scale-95 transition-transform"
                         >
                           <TrashIcon className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
                   </div>
-                </article>
+                </motion.article>
               )
             })}
           </div>
@@ -1160,191 +1238,284 @@ export default function ProductsPage() {
         </div>
       )}
 
-      {/* Interactive Lightbox Gallery Modal */}
-      {lightbox && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/60 backdrop-blur-md"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Galerie photos de ${lightbox.product?.name}`}
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setLightbox(null)
-          }}
-        >
-          <div className="w-full max-w-3xl liquid-glass-modal rounded-2xl p-4 sm:p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[11.5px] text-slate-500 font-mono-num">
-                  {lightbox.product?.sku} · {lightbox.product?.category} · {formatCfa(lightbox.product?.price)}
-                </div>
-                <h2 className="text-[16px] font-semibold text-slate-900 truncate">
-                  {lightbox.product?.name}
-                </h2>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {lightboxSlides.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setLightbox((prev) => (prev ? { ...prev, autoPlay: !prev.autoPlay } : null))
-                    }
-                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-slate-800 hover:bg-white"
-                  >
-                    {lightbox.autoPlay ? (
-                      <>
-                        <PauseIcon className="w-3.5 h-3.5" />
-                        <span>Pause</span>
-                      </>
-                    ) : (
-                      <>
-                        <PlayIcon className="w-3.5 h-3.5" />
-                        <span>Défiler</span>
-                      </>
-                    )}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = lightbox.product
-                    setLightbox(null)
-                    openEditModal(target, true)
-                  }}
-                  className="h-8 px-3 rounded-lg liquid-glass-btn-primary text-white text-[12px] font-medium whitespace-nowrap"
-                >
-                  Gérer les photos
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLightbox(null)}
-                  aria-label="Fermer la galerie"
-                  className="w-8 h-8 rounded-lg liquid-glass-pill text-slate-700 hover:bg-white flex items-center justify-center"
-                >
-                  <CloseIcon className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {lightboxSlides.length > 0 && (() => {
-              const safeIdx = lightbox.index % lightboxSlides.length
-              const activeSlide = lightboxSlides[safeIdx]
-              return (
-                <>
-                  <div className="relative aspect-[4/3] w-full rounded-xl overflow-hidden bg-[#ECEBE7] border border-slate-900/[0.08]">
-                    {activeSlide.url ? (
-                      <img
-                        src={activeSlide.url}
-                        alt={`${lightbox.product?.name} · ${activeSlide.colorName}`}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div
-                        className="w-full h-full flex flex-col items-center justify-center gap-2 p-6"
-                        style={{
-                          background: `radial-gradient(circle at 30% 25%, #FFFFFF 0%, ${activeSlide.colorHex || '#E5E7EB'}44 65%, #E7E5E4 100%)`,
-                        }}
-                      >
-                        <span
-                          className="w-16 h-16 rounded-full border-2 border-white shadow-md"
-                          style={{ backgroundColor: activeSlide.colorHex || '#D6C3A5' }}
-                        />
-                        <span className="text-[14px] font-medium text-slate-800">
-                          Coloris {activeSlide.colorName}
-                        </span>
-                      </div>
-                    )}
-
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 via-black/30 to-transparent"
-                    />
-
-                    <div className="absolute inset-x-4 bottom-3 flex items-center justify-between gap-2 text-white">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="w-3.5 h-3.5 rounded-full border border-white/90"
-                          style={{ backgroundColor: activeSlide.colorHex || '#E5E7EB' }}
-                        />
-                        <span className="text-[13.5px] font-medium">{activeSlide.colorName}</span>
-                      </div>
-                      <span className="text-[12px] font-mono-num text-white/90">
-                        {safeIdx + 1} / {lightboxSlides.length}
-                      </span>
-                    </div>
-
-                    {lightboxSlides.length > 1 && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setLightbox((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    index: getNextCarouselIndex(prev.index, lightboxSlides.length, 'prev'),
-                                  }
-                                : null
-                            )
-                          }
-                          aria-label="Photo précédente"
-                          className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/90 hover:bg-white text-slate-900 shadow flex items-center justify-center"
-                        >
-                          <ChevronIcon direction="left" className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setLightbox((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    index: getNextCarouselIndex(prev.index, lightboxSlides.length, 'next'),
-                                  }
-                                : null
-                            )
-                          }
-                          aria-label="Photo suivante"
-                          className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/90 hover:bg-white text-slate-900 shadow flex items-center justify-center"
-                        >
-                          <ChevronIcon direction="right" className="w-4 h-4" />
-                        </button>
-                      </>
-                    )}
+      {/* Interactive Animated Lightbox Gallery Modal */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {lightbox && (
+          <motion.div
+            key="product-lightbox-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-5 bg-slate-950/60 backdrop-blur-md"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Galerie photos de ${lightbox.product?.name}`}
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setLightbox(null)
+            }}
+          >
+            <motion.div
+              key="product-lightbox-panel"
+              initial={{ opacity: 0, scale: 0.94, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+              className="w-full max-w-3xl max-h-[92vh] overflow-y-auto accordee-scroll liquid-glass-modal rounded-2xl p-3.5 sm:p-5 space-y-3.5 sm:space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] sm:text-[11.5px] text-slate-500 font-mono-num truncate">
+                    {lightbox.product?.sku} · {lightbox.product?.category} · {formatCfa(lightbox.product?.price)}
                   </div>
+                  <h2 className="text-[15px] sm:text-[16px] font-semibold text-slate-900 truncate">
+                    {lightbox.product?.name}
+                  </h2>
+                </div>
 
-                  {/* Clickable Thumbnails Strip */}
-                  <div className="flex items-center gap-2 overflow-x-auto pb-1 accordee-scroll">
-                    {lightboxSlides.map((slide, idx) => (
+                <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap shrink-0">
+                  {lightboxSlides.length > 0 && (() => {
+                    const safeIdx = lightbox.index % lightboxSlides.length
+                    const currentSlide = lightboxSlides[safeIdx]
+                    const canZoom = Boolean(currentSlide?.url && !lightboxFailedUrls[currentSlide.url])
+                    if (!canZoom) return null
+                    return (
                       <button
-                        key={slide.id || idx}
                         type="button"
                         onClick={() =>
-                          setLightbox((prev) => (prev ? { ...prev, index: idx } : null))
+                          setLightbox((prev) =>
+                            prev ? { ...prev, zoomed: !prev.zoomed, autoPlay: false } : null
+                          )
                         }
-                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-left transition-all shrink-0 ${
-                          idx === safeIdx
-                            ? 'border-emerald-600 bg-emerald-50/80 text-slate-950'
-                            : 'border-slate-200 bg-white/60 text-slate-700 hover:bg-white'
+                        className={`inline-flex items-center gap-1 h-8 px-2.5 sm:px-3 rounded-lg text-[12px] font-medium transition-colors ${
+                          lightbox.zoomed
+                            ? 'bg-emerald-700 text-white'
+                            : 'liquid-glass-pill text-slate-800 hover:bg-white'
                         }`}
                       >
-                        <span
-                          className="w-4 h-4 rounded-full border border-slate-300 shrink-0"
-                          style={{ backgroundColor: slide.colorHex || '#E5E7EB' }}
-                        />
-                        <span className="text-[12px] font-medium whitespace-nowrap">
-                          {slide.colorName}
-                        </span>
+                        <span>{lightbox.zoomed ? 'Zoom 1x' : 'Zoom'}</span>
                       </button>
-                    ))}
-                  </div>
-                </>
-              )
-            })()}
-          </div>
-        </div>
-      )}
+                    )
+                  })()}
+                  {lightboxSlides.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLightbox((prev) => (prev ? { ...prev, autoPlay: !prev.autoPlay } : null))
+                      }
+                      className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-slate-800 hover:bg-white"
+                    >
+                      {lightbox.autoPlay ? (
+                        <>
+                          <PauseIcon className="w-3.5 h-3.5" />
+                          <span>Pause</span>
+                        </>
+                      ) : (
+                        <>
+                          <PlayIcon className="w-3.5 h-3.5" />
+                          <span>Défiler</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = lightbox.product
+                      setLightbox(null)
+                      openEditModal(target, true)
+                    }}
+                    className="h-8 px-2.5 sm:px-3 rounded-lg liquid-glass-btn-primary text-white text-[12px] font-medium whitespace-nowrap"
+                  >
+                    Gérer les photos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLightbox(null)}
+                    aria-label="Fermer la galerie"
+                    className="w-8 h-8 rounded-lg liquid-glass-pill text-slate-700 hover:bg-white flex items-center justify-center"
+                  >
+                    <CloseIcon className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {lightboxSlides.length > 0 && (() => {
+                const safeIdx = lightbox.index % lightboxSlides.length
+                const activeSlide = lightboxSlides[safeIdx]
+                const hasRealImage = Boolean(activeSlide?.url && !lightboxFailedUrls[activeSlide.url])
+                return (
+                  <>
+                    <div
+                      className="relative aspect-[4/3] sm:aspect-[16/10] max-h-[58vh] w-full rounded-xl overflow-hidden bg-[#ECEBE7] border border-slate-900/[0.08] select-none"
+                      onTouchStart={handleLightboxTouchStart}
+                      onTouchEnd={handleLightboxTouchEnd}
+                    >
+                      {lightbox.autoPlay && lightboxSlides.length > 1 && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-0 inset-x-0 z-20 h-[3px] bg-black/15 overflow-hidden"
+                        >
+                          <motion.div
+                            key={`lightbox-progress-${safeIdx}-${lightbox.autoPlay}`}
+                            className="h-full bg-gradient-to-r from-emerald-400 via-white to-emerald-200 origin-left"
+                            initial={{ scaleX: 0 }}
+                            animate={{ scaleX: 1 }}
+                            transition={{ duration: 3.4, ease: 'linear' }}
+                          />
+                        </div>
+                      )}
+
+                      <AnimatePresence initial={false} custom={lightbox.direction ?? 1} mode="popLayout">
+                        <motion.div
+                          key={`${activeSlide.id || safeIdx}-${activeSlide.url || 'studio'}`}
+                          custom={lightbox.direction ?? 1}
+                          variants={CAROUSEL_SLIDE_VARIANTS}
+                          initial="enter"
+                          animate="center"
+                          exit="exit"
+                          className="absolute inset-0 w-full h-full"
+                        >
+                          {hasRealImage ? (
+                            <img
+                              src={activeSlide.url}
+                              alt={`${lightbox.product?.name} · ${activeSlide.colorName}`}
+                              referrerPolicy="no-referrer"
+                              draggable={false}
+                              onClick={() =>
+                                setLightbox((prev) =>
+                                  prev ? { ...prev, zoomed: !prev.zoomed, autoPlay: false } : null
+                                )
+                              }
+                              onError={() =>
+                                setLightboxFailedUrls((prev) => ({ ...prev, [activeSlide.url]: true }))
+                              }
+                              className={`w-full h-full object-cover transition-transform duration-300 ease-out ${
+                                lightbox.zoomed
+                                  ? 'scale-[1.38] cursor-zoom-out'
+                                  : 'scale-100 cursor-zoom-in'
+                              }`}
+                            />
+                          ) : (
+                            <div
+                              className="w-full h-full flex flex-col items-center justify-center gap-2.5 p-6"
+                              style={{
+                                background: `radial-gradient(circle at 30% 25%, #FFFFFF 0%, ${activeSlide.colorHex || '#E5E7EB'}44 65%, #E7E5E4 100%)`,
+                              }}
+                            >
+                              <CategoryStudioSilhouette
+                                category={lightbox.product?.category}
+                                colorHex={activeSlide.colorHex || '#D6C3A5'}
+                                className="w-28 h-24 sm:w-32 sm:h-28"
+                              />
+                              <span className="text-[13.5px] sm:text-[14px] font-medium text-slate-800">
+                                Teinte {activeSlide.colorName}
+                              </span>
+                            </div>
+                          )}
+                        </motion.div>
+                      </AnimatePresence>
+
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 via-black/30 to-transparent"
+                      />
+
+                      <div className="pointer-events-none absolute inset-x-4 bottom-3 flex items-center justify-between gap-2 text-white">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border border-white/90 shrink-0"
+                            style={{ backgroundColor: activeSlide.colorHex || '#E5E7EB' }}
+                          />
+                          <span className="text-[13px] sm:text-[13.5px] font-medium truncate">
+                            {activeSlide.colorName}
+                          </span>
+                        </div>
+                        <span className="text-[11.5px] sm:text-[12px] font-mono-num text-white/90 px-2 py-0.5 rounded-full bg-black/30 backdrop-blur-sm shrink-0">
+                          {safeIdx + 1} / {lightboxSlides.length}
+                        </span>
+                      </div>
+
+                      {lightboxSlides.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => stepLightbox('prev')}
+                            aria-label="Photo précédente"
+                            className="absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2 z-10 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/90 hover:bg-white text-slate-900 shadow flex items-center justify-center hover:scale-105 active:scale-90 transition-transform"
+                          >
+                            <ChevronIcon direction="left" className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => stepLightbox('next')}
+                            aria-label="Photo suivante"
+                            className="absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2 z-10 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/90 hover:bg-white text-slate-900 shadow flex items-center justify-center hover:scale-105 active:scale-90 transition-transform"
+                          >
+                            <ChevronIcon direction="right" className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Clickable Visual Thumbnails Strip */}
+                    <div className="flex items-center gap-2 overflow-x-auto pb-1 accordee-scroll">
+                      {lightboxSlides.map((slide, idx) => {
+                        const thumbHasImg = Boolean(slide?.url && !lightboxFailedUrls[slide.url])
+                        const isSelected = idx === safeIdx
+                        return (
+                          <motion.button
+                            key={slide.id || idx}
+                            type="button"
+                            onClick={() => jumpLightbox(idx)}
+                            whileHover={{ y: -2 }}
+                            whileTap={{ scale: 0.96 }}
+                            className={`flex items-center gap-2 p-1.5 pr-2.5 rounded-xl border text-left transition-colors shrink-0 ${
+                              isSelected
+                                ? 'border-emerald-600 bg-emerald-50/90 text-slate-950 ring-2 ring-emerald-500/20'
+                                : 'border-slate-200 bg-white/70 text-slate-700 hover:bg-white'
+                            }`}
+                          >
+                            <span
+                              className="w-10 h-8 rounded-lg overflow-hidden border border-slate-200/80 shrink-0 flex items-center justify-center"
+                              style={
+                                thumbHasImg
+                                  ? undefined
+                                  : { backgroundColor: `${slide.colorHex || '#E5E7EB'}55` }
+                              }
+                            >
+                              {thumbHasImg ? (
+                                <img
+                                  src={slide.url}
+                                  alt=""
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <span
+                                  className="w-4 h-4 rounded-full border border-white shadow-sm"
+                                  style={{ backgroundColor: slide.colorHex || '#E5E7EB' }}
+                                />
+                              )}
+                            </span>
+                            <span className="text-[12px] font-medium whitespace-nowrap">
+                              {slide.colorName}
+                            </span>
+                          </motion.button>
+                        )
+                      })}
+                    </div>
+                  </>
+                )
+              })()}
+            </motion.div>
+          </motion.div>
+        )}
+          </AnimatePresence>,
+          document.body
+        )}
 
       {/* Restock Waitlist Modal (Global or Per Product) */}
       {waitlistModal && (() => {

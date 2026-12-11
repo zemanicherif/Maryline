@@ -13,6 +13,7 @@ import {
   UsersGroupIcon,
 } from '../components/Icons'
 import { LeadDetailDrawer, LeadEditorModal } from '../components/LeadModal'
+import { ListSkeleton } from '../components/LiquidSkeleton'
 import {
   TEAM_GENERAL_CHANNEL_ID,
   filterInboxItems,
@@ -244,7 +245,7 @@ export default function InboxPage() {
         {/* Left List */}
         <div className="lg:col-span-5 border-b lg:border-b-0 lg:border-r border-slate-900/[0.06] overflow-y-auto accordee-scroll divide-y divide-slate-900/[0.05]">
           {loading ? (
-            <div className="p-8 text-center text-[13px] text-gray-400">Chargement…</div>
+            <ListSkeleton rows={6} label="Chargement des notifications" />
           ) : visibleItems.length === 0 ? (
             <div className="p-10 text-center space-y-2">
               <InboxIcon className="w-7 h-7 text-gray-300 mx-auto" />

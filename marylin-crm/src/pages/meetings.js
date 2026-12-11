@@ -9,6 +9,7 @@ import {
   TrashIcon,
 } from '../components/Icons'
 import { LeadEditorModal } from '../components/LeadModal'
+import { CardsWorkspaceSkeleton } from '../components/LiquidSkeleton'
 import {
   filterMeetingsByView,
   formatShortDate,
@@ -187,7 +188,7 @@ export default function MeetingsPage() {
       {/* Agenda Content */}
       <div className="flex-1 p-4 md:p-6 space-y-6 overflow-y-auto accordee-scroll">
         {loading ? (
-          <div className="py-12 text-center text-[13px] text-slate-400">Chargement des réunions d’équipe…</div>
+          <CardsWorkspaceSkeleton count={4} columnsClass="grid-cols-1 md:grid-cols-2 gap-4" label="Chargement des réunions d’équipe" />
         ) : groupedByDate.length === 0 ? (
           <div className="p-10 rounded-2xl liquid-glass-card text-center space-y-3 max-w-lg mx-auto">
             <MeetingsIcon className="w-8 h-8 text-slate-400 mx-auto" />

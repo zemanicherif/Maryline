@@ -9,6 +9,7 @@ import {
   StarIcon,
 } from '../components/Icons'
 import { LeadEditorModal } from '../components/LeadModal'
+import { ListSkeleton } from '../components/LiquidSkeleton'
 import { filterEmails, getAvatarGradient, getInitials } from '../lib/crm-metrics'
 
 export default function EmailsPage() {
@@ -163,7 +164,7 @@ export default function EmailsPage() {
 
           <div className="flex-1 overflow-y-auto accordee-scroll divide-y divide-slate-900/[0.04]">
             {loading ? (
-              <div className="p-8 text-center text-[12.5px] text-gray-400">Chargement…</div>
+              <ListSkeleton rows={5} label="Chargement des e-mails" />
             ) : visibleEmails.length === 0 ? (
               <div className="p-10 text-center space-y-2">
                 <EmailsIcon className="w-7 h-7 text-gray-300 mx-auto" />

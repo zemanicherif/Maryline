@@ -499,4 +499,485 @@
     animation: none !important;
     transform: scale(1.02) !important;
   }
+
+  .liquid-glass-skeleton::after {
+    animation: none !important;
+  }
+}
+
+/* ============================================================================
+   1. Liquid Glass Skeleton Shimmer
+   ============================================================================ */
+@keyframes liquidSkeletonShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.liquid-glass-skeleton {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(232, 246, 240, 0.34) 55%,
+    rgba(255, 255, 255, 0.48) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.8);
+}
+
+.liquid-glass-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.62) 45%,
+    rgba(167, 243, 208, 0.28) 55%,
+    transparent 100%
+  );
+  animation: liquidSkeletonShimmer 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* ============================================================================
+   5. Mode Sombre "Émeraude Obsidienne" — Liquid Glass Authentique
+   ============================================================================ */
+html.dark {
+  color-scheme: dark;
+}
+
+html.dark body {
+  background-color: #050e0b;
+  color: #ecfdf5;
+}
+
+html.dark .liquid-glass-backdrop {
+  background-color: #050e0b;
+}
+
+html.dark .liquid-glass-backdrop-img {
+  filter: brightness(0.44) contrast(1.12) saturate(1.38);
+}
+
+html.dark .liquid-glass-backdrop-dark-veil {
+  opacity: 1;
+  background:
+    radial-gradient(circle at 16% 24%, rgba(16, 185, 129, 0.22) 0%, transparent 45%),
+    radial-gradient(circle at 82% 18%, rgba(52, 211, 153, 0.16) 0%, transparent 48%),
+    linear-gradient(155deg, rgba(4, 11, 9, 0.78) 0%, rgba(7, 19, 15, 0.64) 52%, rgba(4, 10, 8, 0.84) 100%);
+}
+
+html.dark .liquid-glass-sidebar {
+  background: linear-gradient(
+    158deg,
+    rgba(9, 22, 18, 0.76) 0%,
+    rgba(14, 34, 27, 0.56) 46%,
+    rgba(8, 19, 15, 0.74) 100%
+  );
+  border-color: rgba(167, 243, 208, 0.22);
+  box-shadow:
+    0 26px 60px -14px rgba(0, 0, 0, 0.65),
+    0 6px 18px -2px rgba(0, 0, 0, 0.35),
+    inset 0 2px 3px rgba(255, 255, 255, 0.14),
+    inset 2px 0 4px rgba(255, 255, 255, 0.09),
+    inset -2px 0 6px rgba(16, 185, 129, 0.25),
+    inset 0 -2px 6px rgba(52, 211, 153, 0.20);
+}
+
+html.dark .glass-card-sidebar:hover {
+  border-color: rgba(167, 243, 208, 0.34);
+  box-shadow:
+    0 34px 72px -14px rgba(0, 0, 0, 0.72),
+    0 10px 24px -4px rgba(16, 185, 129, 0.22),
+    inset 0 2px 4px rgba(255, 255, 255, 0.18),
+    inset -2px 0 6px rgba(16, 185, 129, 0.32),
+    inset 0 -2px 6px rgba(52, 211, 153, 0.26);
+}
+
+html.dark .liquid-glass-sidebar::before {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.06) 0px,
+      rgba(255, 255, 255, 0.01) 5px,
+      rgba(16, 185, 129, 0.07) 10px,
+      rgba(255, 255, 255, 0.05) 15px
+    ),
+    linear-gradient(
+      132deg,
+      rgba(255, 255, 255, 0.10) 0%,
+      rgba(255, 255, 255, 0.01) 38%,
+      rgba(16, 185, 129, 0.10) 70%,
+      rgba(255, 255, 255, 0.07) 100%
+    );
+  mix-blend-mode: screen;
+}
+
+html.dark .liquid-glass-sidebar::after {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.10) 0%,
+    transparent 24%,
+    transparent 78%,
+    rgba(52, 211, 153, 0.10) 100%
+  );
+}
+
+html.dark .liquid-glass-nav-active {
+  background: linear-gradient(
+    135deg,
+    rgba(16, 185, 129, 0.26) 0%,
+    rgba(255, 255, 255, 0.09) 100%
+  );
+  color: #f8fafc;
+  border-color: rgba(167, 243, 208, 0.36);
+  box-shadow:
+    0 10px 24px -6px rgba(0, 0, 0, 0.45),
+    0 2px 8px rgba(16, 185, 129, 0.18),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.20),
+    inset 0 -1px 1px rgba(16, 185, 129, 0.22);
+}
+
+html.dark .liquid-glass-shell {
+  background: linear-gradient(
+    140deg,
+    rgba(9, 21, 17, 0.62) 0%,
+    rgba(13, 30, 24, 0.44) 48%,
+    rgba(8, 19, 15, 0.58) 100%
+  );
+  backdrop-filter: blur(16px) saturate(170%) brightness(1.02);
+  -webkit-backdrop-filter: blur(16px) saturate(170%) brightness(1.02);
+  border-color: rgba(167, 243, 208, 0.18);
+  box-shadow:
+    0 28px 64px -16px rgba(0, 0, 0, 0.65),
+    0 6px 16px -2px rgba(0, 0, 0, 0.35),
+    inset 0 2px 3px rgba(255, 255, 255, 0.12),
+    inset 2px 0 4px rgba(255, 255, 255, 0.07),
+    inset -2px 0 4px rgba(16, 185, 129, 0.18),
+    inset 0 -2px 4px rgba(16, 185, 129, 0.14);
+}
+
+html.dark .liquid-glass-bar {
+  background: linear-gradient(
+    180deg,
+    rgba(10, 24, 19, 0.78) 0%,
+    rgba(13, 30, 24, 0.58) 100%
+  );
+  border-bottom-color: rgba(167, 243, 208, 0.16);
+  box-shadow:
+    0 6px 20px -6px rgba(0, 0, 0, 0.38),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.10);
+}
+
+html.dark .liquid-glass-card {
+  background: linear-gradient(
+    134deg,
+    rgba(12, 28, 22, 0.72) 0%,
+    rgba(16, 38, 30, 0.50) 52%,
+    rgba(11, 25, 20, 0.66) 100%
+  );
+  border-color: rgba(167, 243, 208, 0.18);
+  box-shadow:
+    0 14px 34px -10px rgba(0, 0, 0, 0.52),
+    0 3px 10px -2px rgba(0, 0, 0, 0.28),
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.12),
+    inset 1.5px 0 3px rgba(255, 255, 255, 0.06),
+    inset -1.5px 0 3px rgba(16, 185, 129, 0.16),
+    inset 0 -1.5px 3px rgba(16, 185, 129, 0.14);
+}
+
+html.dark .liquid-glass-card-hover:hover {
+  background: linear-gradient(
+    134deg,
+    rgba(15, 34, 27, 0.80) 0%,
+    rgba(20, 46, 36, 0.58) 52%,
+    rgba(13, 30, 24, 0.74) 100%
+  );
+  border-color: rgba(167, 243, 208, 0.32);
+  box-shadow:
+    0 18px 40px -10px rgba(0, 0, 0, 0.62),
+    0 0 0 1px rgba(16, 185, 129, 0.14),
+    inset 0 2px 2px rgba(255, 255, 255, 0.16),
+    inset 0 -1.5px 3px rgba(52, 211, 153, 0.22);
+}
+
+html.dark .liquid-glass-pill {
+  background: linear-gradient(
+    145deg,
+    rgba(18, 40, 32, 0.78) 0%,
+    rgba(12, 27, 22, 0.64) 100%
+  );
+  border-color: rgba(167, 243, 208, 0.22);
+  color: #e2e8f0;
+  box-shadow:
+    0 6px 16px -4px rgba(0, 0, 0, 0.42),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.14),
+    inset 0 -1px 1px rgba(16, 185, 129, 0.14);
+}
+
+html.dark .liquid-glass-pill:hover {
+  background: linear-gradient(
+    145deg,
+    rgba(24, 52, 42, 0.88) 0%,
+    rgba(16, 36, 29, 0.76) 100%
+  );
+  border-color: rgba(167, 243, 208, 0.36);
+  color: #ffffff;
+}
+
+html.dark .liquid-glass-input {
+  background: linear-gradient(
+    180deg,
+    rgba(8, 20, 16, 0.78) 0%,
+    rgba(12, 27, 22, 0.62) 100%
+  );
+  border-color: rgba(167, 243, 208, 0.20);
+  color: #ecfdf5;
+  box-shadow:
+    0 4px 12px -3px rgba(0, 0, 0, 0.35),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.08);
+}
+
+html.dark .liquid-glass-input::placeholder,
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #94a3b8;
+}
+
+html.dark .liquid-glass-modal {
+  background: linear-gradient(
+    162deg,
+    rgba(10, 24, 19, 0.94) 0%,
+    rgba(14, 33, 27, 0.90) 55%,
+    rgba(9, 21, 17, 0.94) 100%
+  );
+  border-color: rgba(167, 243, 208, 0.26);
+  box-shadow:
+    0 30px 72px -16px rgba(0, 0, 0, 0.75),
+    inset 0 2px 2px rgba(255, 255, 255, 0.14),
+    inset 0 -1.5px 3px rgba(16, 185, 129, 0.22);
+}
+
+html.dark .liquid-glass-btn-primary {
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.92) 0%, rgba(5, 150, 105, 0.96) 100%);
+  border-color: rgba(167, 243, 208, 0.45);
+  color: #ffffff;
+  box-shadow:
+    0 10px 22px -5px rgba(16, 185, 129, 0.34),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.34);
+}
+
+html.dark .liquid-glass-btn-primary:hover {
+  background: linear-gradient(180deg, rgba(52, 211, 153, 0.95) 0%, rgba(16, 185, 129, 0.98) 100%);
+}
+
+html.dark .liquid-glass-skeleton {
+  background: linear-gradient(
+    135deg,
+    rgba(16, 36, 29, 0.70) 0%,
+    rgba(22, 48, 39, 0.46) 55%,
+    rgba(14, 31, 25, 0.64) 100%
+  );
+  border-color: rgba(167, 243, 208, 0.16);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.08);
+}
+
+html.dark .liquid-glass-skeleton::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(167, 243, 208, 0.14) 45%,
+    rgba(52, 211, 153, 0.22) 55%,
+    transparent 100%
+  );
+}
+
+html.dark .lane {
+  background: linear-gradient(
+    160deg,
+    rgba(11, 26, 21, 0.72) 0%,
+    rgba(15, 35, 28, 0.48) 55%,
+    rgba(10, 23, 19, 0.66) 100%
+  );
+  border-color: rgba(167, 243, 208, 0.18);
+  box-shadow:
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.10),
+    0 6px 18px -8px rgba(0, 0, 0, 0.45);
+}
+
+html.dark .lane--hot {
+  background: linear-gradient(
+    160deg,
+    rgba(6, 78, 59, 0.68) 0%,
+    rgba(16, 185, 129, 0.28) 55%,
+    rgba(10, 32, 25, 0.75) 100%
+  );
+  border-color: rgba(52, 211, 153, 0.68);
+}
+
+html.dark .ocard {
+  background: linear-gradient(
+    145deg,
+    rgba(16, 36, 29, 0.90) 0%,
+    rgba(11, 25, 20, 0.82) 100%
+  );
+  border-color: rgba(167, 243, 208, 0.20);
+  box-shadow:
+    0 6px 16px -6px rgba(0, 0, 0, 0.48),
+    inset 0 1px 1px rgba(255, 255, 255, 0.10);
+}
+
+html.dark .ocard--ghost {
+  background: linear-gradient(
+    145deg,
+    rgba(16, 44, 35, 0.96) 0%,
+    rgba(6, 78, 59, 0.90) 100%
+  );
+  border-color: rgba(52, 211, 153, 0.65);
+}
+
+/* Harmonisation typographique & surfaces translucides en mode sombre */
+html.dark select option {
+  background-color: #0b1914;
+  color: #ecfdf5;
+}
+
+html.dark .text-slate-950,
+html.dark .text-slate-900,
+html.dark .text-gray-950,
+html.dark .text-gray-900 {
+  color: #f1f5f9;
+}
+
+html.dark .text-slate-800,
+html.dark .text-gray-800 {
+  color: #e2e8f0;
+}
+
+html.dark .text-slate-700,
+html.dark .text-gray-700 {
+  color: #cbd5e1;
+}
+
+html.dark .text-slate-600,
+html.dark .text-gray-600 {
+  color: #94a3b8;
+}
+
+html.dark .text-slate-500,
+html.dark .text-gray-500 {
+  color: #94a3b8;
+}
+
+html.dark .text-slate-400,
+html.dark .text-gray-400 {
+  color: #64748b;
+}
+
+html.dark .text-emerald-700,
+html.dark .text-emerald-800 {
+  color: #34d399;
+}
+
+html.dark .text-amber-700,
+html.dark .text-amber-800 {
+  color: #fbbf24;
+}
+
+html.dark .text-red-700,
+html.dark .text-red-800 {
+  color: #f87171;
+}
+
+/* Préserver le texte sombre sur les pastilles, avatars pastel et aperçus studio */
+html.dark [style*="linear-gradient"],
+html.dark [style*="radial-gradient"] span {
+  color: #0f172a;
+}
+
+html.dark .bg-white\/20,
+html.dark .bg-white\/25,
+html.dark .bg-white\/30,
+html.dark .bg-white\/35,
+html.dark .bg-white\/40,
+html.dark .bg-white\/45,
+html.dark .bg-white\/50,
+html.dark .bg-white\/60,
+html.dark .bg-white\/70,
+html.dark .bg-white\/75,
+html.dark .bg-white\/80,
+html.dark .bg-white\/85,
+html.dark .bg-white\/90 {
+  background-color: rgba(16, 36, 29, 0.56);
+}
+
+html.dark .hover\:bg-white\/45:hover,
+html.dark .hover\:bg-white\/60:hover,
+html.dark .hover\:bg-white\/70:hover,
+html.dark .hover\:bg-white\/80:hover,
+html.dark .hover\:bg-white\/85:hover,
+html.dark .hover\:bg-white:hover {
+  background-color: rgba(24, 52, 42, 0.72);
+}
+
+html.dark .hover\:text-slate-950:hover,
+html.dark .hover\:text-slate-900:hover,
+html.dark .hover\:text-slate-800:hover {
+  color: #ffffff;
+}
+
+html.dark .bg-emerald-50,
+html.dark .bg-emerald-50\/75,
+html.dark .bg-emerald-50\/80,
+html.dark .bg-emerald-50\/90,
+html.dark .bg-emerald-100\/85,
+html.dark .bg-emerald-100\/90,
+html.dark .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.16);
+}
+
+html.dark .bg-amber-100\/85,
+html.dark .bg-amber-100,
+html.dark .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.16);
+}
+
+html.dark .bg-red-50,
+html.dark .bg-red-100 {
+  background-color: rgba(239, 68, 68, 0.16);
+}
+
+html.dark .border-emerald-950\/\[0\.06\],
+html.dark .border-emerald-950\/\[0\.07\],
+html.dark .border-slate-900\/\[0\.05\],
+html.dark .border-slate-900\/\[0\.06\],
+html.dark .border-slate-900\/\[0\.07\],
+html.dark .border-slate-900\/\[0\.08\],
+html.dark .border-white\/60,
+html.dark .border-white\/65,
+html.dark .border-white\/75,
+html.dark .border-white\/80,
+html.dark .border-slate-200,
+html.dark .border-gray-200 {
+  border-color: rgba(167, 243, 208, 0.14);
+}
+
+html.dark .divide-slate-900\/\[0\.04\] > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-slate-900\/\[0\.05\] > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-slate-900\/\[0\.06\] > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-white\/60 > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgba(167, 243, 208, 0.12);
+}
+
+html.dark .accordee-scroll::-webkit-scrollbar-thumb {
+  background: rgba(167, 243, 208, 0.22);
+}
+
+html.dark .accordee-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(52, 211, 153, 0.42);
 }

@@ -465,3 +465,20 @@ export function LogoutIcon({ className = 'w-4 h-4' }) {
     </svg>
   )
 }
+
+export function SunIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <circle cx="10" cy="10" r="3.5" />
+      <path d="M10 2.5v1.5M10 16v1.5M2.5 10H4M16 10h1.5M4.7 4.7l1.1 1.1M14.2 14.2l1.1 1.1M15.3 4.7l-1.1 1.1M5.8 14.2l-1.1 1.1" />
+    </svg>
+  )
+}
+
+export function MoonIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M16.2 12.1A6.5 6.5 0 0 1 7.9 3.8a6.7 6.7 0 1 0 8.3 8.3Z" />
+    </svg>
+  )
+}

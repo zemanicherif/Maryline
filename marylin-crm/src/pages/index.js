@@ -13,6 +13,7 @@ import {
 import AiActionCards from '../components/AiActionCards'
 import { LeadDetailDrawer, LeadEditorModal } from '../components/LeadModal'
 import TeamDirectoryModal from '../components/TeamDirectoryModal'
+import { LeadCardsSkeleton } from '../components/LiquidSkeleton'
 import {
   computeSourceBreakdown,
   formatCfa,
@@ -660,11 +661,7 @@ export default function HomeCommandCenter() {
             </div>
 
             {loading ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {[0, 1, 2, 3].map((idx) => (
-                  <div key={idx} className="h-[92px] rounded-xl border border-gray-200 bg-gray-50/50 animate-pulse" />
-                ))}
-              </div>
+              <LeadCardsSkeleton count={4} />
             ) : recentLeads.length === 0 ? (
               <div className="p-6 rounded-xl liquid-glass-card text-center space-y-3">
                 <p className="text-[13px] text-slate-600">

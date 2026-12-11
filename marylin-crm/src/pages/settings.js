@@ -3,6 +3,7 @@ import CrmShell from '../components/CrmShell'
 import { CheckIcon, CustomersIcon } from '../components/Icons'
 import { LeadEditorModal } from '../components/LeadModal'
 import TeamDirectoryModal from '../components/TeamDirectoryModal'
+import { CardsWorkspaceSkeleton } from '../components/LiquidSkeleton'
 import { authFetch } from '../lib/client-auth'
 import { useTeamSession } from '../lib/team-session-context'
 
@@ -153,32 +154,35 @@ export default function SettingsPage() {
         )}
 
         {!settings ? (
-          <div className="py-10 text-[13px] text-slate-400">Chargement des paramètres…</div>
+          <CardsWorkspaceSkeleton count={2} columnsClass="grid-cols-1 gap-5" label="Chargement des paramètres" />
         ) : (
           <form onSubmit={handleSave} className="space-y-5">
             <section className="p-5 rounded-2xl liquid-glass-card space-y-4">
-              <h2 className="text-[14px] font-semibold text-slate-900">Identité & Showroom</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-[14px] font-semibold text-slate-900">Identité & Boutique en ligne</h2>
+                  <p className="text-[12px] text-slate-500 mt-0.5">
+                    Paramètres commerciaux, devise et cadence de suivi client.
+                  </p>
+                </div>
+                <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-emerald-50/90 border border-emerald-200/80 text-[11px] font-semibold tracking-wider text-emerald-800 uppercase">
+                  {settings.boutique_subtitle || 'FP ONLINE STORE'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <label className="block space-y-1">
                   <span className="text-[12px] font-medium text-slate-700">Nom de l’enseigne</span>
                   <input
-                    value={settings.boutique_name}
+                    value={settings.boutique_name || ''}
                     onChange={(e) => setSettings({ ...settings, boutique_name: e.target.value })}
-                    className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] outline-none"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-[12px] font-medium text-slate-700">Localisation / Ville</span>
-                  <input
-                    value={settings.boutique_subtitle}
-                    onChange={(e) => setSettings({ ...settings, boutique_subtitle: e.target.value })}
                     className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] outline-none"
                   />
                 </label>
                 <label className="block space-y-1">
                   <span className="text-[12px] font-medium text-slate-700">Responsable par défaut</span>
                   <select
-                    value={settings.default_owner}
+                    value={settings.default_owner || ''}
                     onChange={(e) => setSettings({ ...settings, default_owner: e.target.value })}
                     className="w-full h-9 px-2.5 rounded-lg liquid-glass-input text-[13px] outline-none"
                   >
@@ -188,6 +192,37 @@ export default function SettingsPage() {
                       </option>
                     ))}
                   </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[12px] font-medium text-slate-700">Devise principale</span>
+                  <select
+                    value={settings.currency || 'CFA'}
+                    onChange={(e) => setSettings({ ...settings, currency: e.target.value })}
+                    className="w-full h-9 px-2.5 rounded-lg liquid-glass-input text-[13px] outline-none"
+                  >
+                    <option value="CFA">Franc CFA (CFA)</option>
+                    <option value="EUR">Euro (EUR)</option>
+                    <option value="USD">Dollar (USD)</option>
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[12px] font-medium text-slate-700">Téléphone commercial</span>
+                  <input
+                    type="tel"
+                    value={settings.business_phone || ''}
+                    onChange={(e) => setSettings({ ...settings, business_phone: e.target.value })}
+                    placeholder="Ex. +221 77 123 45 67"
+                    className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] outline-none font-mono-num"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[12px] font-medium text-slate-700">Horaires du service client</span>
+                  <input
+                    value={settings.business_hours || ''}
+                    onChange={(e) => setSettings({ ...settings, business_hours: e.target.value })}
+                    placeholder="Lun–Sam · 09h00 – 19h30"
+                    className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] outline-none"
+                  />
                 </label>
                 <label className="block space-y-1">
                   <span className="text-[12px] font-medium text-slate-700">Seuil alerte relance (jours)</span>
@@ -201,14 +236,6 @@ export default function SettingsPage() {
                   />
                 </label>
               </div>
-              <label className="block space-y-1">
-                <span className="text-[12px] font-medium text-slate-700">Signature e-mail</span>
-                <input
-                  value={settings.email_signature}
-                  onChange={(e) => setSettings({ ...settings, email_signature: e.target.value })}
-                  className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] outline-none"
-                />
-              </label>
             </section>
 
             <section className="p-5 rounded-2xl liquid-glass-card space-y-3">

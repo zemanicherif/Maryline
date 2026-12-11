@@ -4,6 +4,7 @@ import CrmShell from '../components/CrmShell'
 import { CalendarIcon, CheckIcon, ChevronIcon, ClockIcon, PlusIcon, WhatsappIcon } from '../components/Icons'
 import { LeadDetailDrawer, LeadEditorModal } from '../components/LeadModal'
 import WhatsappFollowUpModal from '../components/WhatsappFollowUpModal'
+import { CardsWorkspaceSkeleton } from '../components/LiquidSkeleton'
 import {
   formatCfa,
   formatShortDate,
@@ -768,7 +769,7 @@ export default function TasksPage() {
           </section>
         )}
         {loading ? (
-          <div className="py-12 text-center text-[13px] text-slate-500">Chargement des relances…</div>
+          <CardsWorkspaceSkeleton count={4} columnsClass="grid-cols-1 md:grid-cols-2 gap-3" label="Chargement des relances" />
         ) : sections.length === 0 ? (
           <div className="py-12 text-center rounded-2xl liquid-glass-card text-[13px] text-slate-600">
             <p>Aucune relance en attente dans cette catégorie.</p>

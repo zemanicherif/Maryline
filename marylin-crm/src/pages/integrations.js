@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import CrmShell from '../components/CrmShell'
 import { IntegrationsIcon } from '../components/Icons'
 import { LeadEditorModal } from '../components/LeadModal'
+import { CardsWorkspaceSkeleton } from '../components/LiquidSkeleton'
 import { formatRelativeActivity } from '../lib/crm-metrics'
 
 export default function IntegrationsPage() {
@@ -85,7 +86,7 @@ export default function IntegrationsPage() {
         </div>
 
         {loading ? (
-          <div className="py-10 text-[13px] text-slate-400">Chargement des intégrations…</div>
+          <CardsWorkspaceSkeleton count={4} columnsClass="grid-cols-1 md:grid-cols-2 gap-4" label="Chargement des intégrations" />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {integrations.map((item) => (

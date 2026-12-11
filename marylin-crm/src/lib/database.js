@@ -102,7 +102,7 @@ const STORE_REVISION = Symbol('storeRevision')
 const SUPABASE_TABLE = 'maryline_crm_state'
 const SUPABASE_AUDIO_BUCKET = 'maryline-team-audio'
 const DEFAULT_BOUTIQUE_SUBTITLE = 'FP ONLINE STORE'
-const LEGACY_BOUTIQUE_SUBTITLE = 'Ouagadougou'
+const LEGACY_BOUTIQUE_SUBTITLES = new Set(['Ouagadougou', 'Atelier & Showroom Dakar', 'FPONLINE STORE'])
 
 const SOURCE_VALUES = ['whatsapp', 'facebook_ads', 'instagram_reels', 'tiktok_reels', 'boutique']
 const STAGE_VALUES = [
@@ -1104,6 +1104,8 @@ function createInitialStore() {
       followup_alert_days: 7,
       whatsapp_autoreply: true,
       inbox_sound: false,
+      business_phone: '',
+      business_hours: 'Lun–Sam · 09h00 – 19h30',
       email_signature: 'Maryline · Atelier & Showroom Ouaga 2000, Ouagadougou',
     },
     integrations: [
@@ -1235,6 +1237,8 @@ function createBlankStore() {
       followup_alert_days: 7,
       whatsapp_autoreply: true,
       inbox_sound: false,
+      business_phone: '',
+      business_hours: 'Lun–Sam · 09h00 – 19h30',
       email_signature: '',
     },
     integrations: [
@@ -1676,11 +1680,21 @@ async function getStore() {
   if (!store.settings || typeof store.settings !== 'object') {
     store.settings = createBlankStore().settings
   }
-  if (store.settings.boutique_subtitle === LEGACY_BOUTIQUE_SUBTITLE) {
+  if (LEGACY_BOUTIQUE_SUBTITLES.has(store.settings.boutique_subtitle)) {
     store.settings.boutique_subtitle = DEFAULT_BOUTIQUE_SUBTITLE
+    await saveStore(store)
   }
   if (store.settings.initialized === undefined) {
     store.settings.initialized = store.workers.length > 0
+  }
+  if (!store.settings.currency) {
+    store.settings.currency = 'CFA'
+  }
+  if (store.settings.business_phone === undefined) {
+    store.settings.business_phone = ''
+  }
+  if (store.settings.business_hours === undefined) {
+    store.settings.business_hours = 'Lun–Sam · 09h00 – 19h30'
   }
   if (!store.mentorThreads || typeof store.mentorThreads !== 'object') {
     store.mentorThreads = {}
@@ -2903,6 +2917,11 @@ export async function updateSettings(updates) {
   const store = await getStore()
   for (const key of ['boutique_name', 'boutique_subtitle', 'currency', 'default_owner', 'email_signature']) {
     if (updates[key] !== undefined) store.settings[key] = String(updates[key]).trim() || store.settings[key]
+  }
+  for (const optionalKey of ['business_phone', 'business_hours']) {
+    if (updates[optionalKey] !== undefined) {
+      store.settings[optionalKey] = String(updates[optionalKey]).trim()
+    }
   }
   if (updates.followup_alert_days !== undefined) {
     store.settings.followup_alert_days = Math.max(1, Math.min(60, Number(updates.followup_alert_days) || 7))

@@ -7,6 +7,7 @@ import { PlusIcon, SearchIcon, WhatsappIcon } from '../components/Icons'
 import { LeadDetailDrawer, LeadEditorModal } from '../components/LeadModal'
 import WhatsappFollowUpModal from '../components/WhatsappFollowUpModal'
 import { authFetch } from '../lib/client-auth'
+import { TableWorkspaceSkeleton } from '../components/LiquidSkeleton'
 import {
   classifyGhostCustomers,
   computeCustomerLoyalty,
@@ -432,7 +433,7 @@ export default function CustomersPage() {
 
               <div className="flex-1 overflow-x-auto accordee-scroll">
                 {loading ? (
-                  <div className="p-10 text-center text-[13px] text-gray-400">Chargement des clients…</div>
+                  <TableWorkspaceSkeleton rows={5} label="Chargement des clients" />
                 ) : (
                   <table className="w-full min-w-[940px] border-collapse text-left">
                     <thead>

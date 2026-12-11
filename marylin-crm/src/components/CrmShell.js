@@ -17,17 +17,20 @@ import {
   LogoutIcon,
   MeetingsIcon,
   MessagesIcon,
+  MoonIcon,
   OrdersIcon,
   ProductsIcon,
   SearchIcon,
   SettingsIcon,
   SidebarToggleIcon,
+  SunIcon,
   SupportIcon,
   TasksIcon,
 } from './Icons'
 import { formatCfa, formatRelativeActivity, getAvatarGradient, getInitials, getStageMeta } from '../lib/crm-metrics'
 import { useSidebar } from '../lib/sidebar-context'
 import { useTeamSession } from '../lib/team-session-context'
+import { useTheme } from '../lib/theme-context'
 
 function WorkspaceGlassEmblem({ brandName }) {
   const cleanName = String(brandName || '').trim()
@@ -81,6 +84,7 @@ export default function CrmShell({
   const [notifOpen, setNotifOpen] = useState(false)
   const notifRef = useRef(null)
   const teamSession = useTeamSession()
+  const themeCtx = useTheme()
 
   useEffect(() => {
     function handleOutsideClick(e) {
@@ -604,6 +608,34 @@ export default function CrmShell({
                 >
                   <LogoutIcon className="w-3.5 h-3.5" />
                   <span className="hidden md:inline">Déconnexion</span>
+                </button>
+              )}
+
+              {themeCtx && (
+                <button
+                  type="button"
+                  onClick={themeCtx.toggleTheme}
+                  data-testid="theme-toggle-btn"
+                  aria-label={themeCtx.isDark ? 'Passer au thème clair' : 'Passer au thème sombre Émeraude'}
+                  title={themeCtx.isDark ? 'Thème clair Liquid Glass' : 'Thème sombre Émeraude Obsidienne'}
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-full liquid-glass-pill text-slate-700 hover:text-slate-950 accordee-transition active:scale-95"
+                >
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span
+                      key={themeCtx.isDark ? 'sun' : 'moon'}
+                      initial={{ rotate: -45, scale: 0.65, opacity: 0 }}
+                      animate={{ rotate: 0, scale: 1, opacity: 1 }}
+                      exit={{ rotate: 45, scale: 0.65, opacity: 0 }}
+                      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                      className="flex items-center justify-center"
+                    >
+                      {themeCtx.isDark ? (
+                        <SunIcon className="w-4 h-4 text-amber-300" />
+                      ) : (
+                        <MoonIcon className="w-4 h-4" />
+                      )}
+                    </motion.span>
+                  </AnimatePresence>
                 </button>
               )}
 

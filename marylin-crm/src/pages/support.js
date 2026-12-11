@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import CrmShell from '../components/CrmShell'
 import { CheckIcon, PlusIcon, SupportIcon } from '../components/Icons'
 import { LeadEditorModal } from '../components/LeadModal'
+import { CardsWorkspaceSkeleton } from '../components/LiquidSkeleton'
 import { authFetch } from '../lib/client-auth'
 import { formatRelativeActivity } from '../lib/crm-metrics'
 
@@ -139,7 +140,7 @@ export default function SupportPage() {
           {/* Left: Tickets List */}
           <div className="lg:col-span-7 space-y-3">
             {loading ? (
-              <div className="py-10 text-[13px] text-slate-400">Chargement…</div>
+              <CardsWorkspaceSkeleton count={3} columnsClass="grid-cols-1 gap-3" label="Chargement du support" />
             ) : visibleTickets.length === 0 ? (
               <div className="p-8 rounded-2xl liquid-glass-card text-center space-y-2">
                 <SupportIcon className="w-7 h-7 text-slate-300 mx-auto" />

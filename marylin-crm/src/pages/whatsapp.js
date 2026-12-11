@@ -11,6 +11,7 @@ import { subscribeToWhatsAppChanges } from '../lib/whatsapp-realtime'
 import { encodePcmWav } from '../lib/audio-utils'
 import { authFetch } from '../lib/client-auth'
 import { useTeamSession } from '../lib/team-session-context'
+import { ListSkeleton } from '../components/LiquidSkeleton'
 
 function formatTime(value) {
   if (!value) return ''
@@ -1084,7 +1085,7 @@ export default function WhatsAppPage() {
               </div>
               <div className="flex-1 overflow-y-auto divide-y divide-slate-900/[0.04]">
                 {loading ? (
-                  <p className="p-5 text-[12px] text-slate-500">Chargement…</p>
+                  <ListSkeleton rows={5} label="Chargement des conversations WhatsApp" />
                 ) : visibleCustomers.length === 0 ? (
                   <p className="p-5 text-[12px] text-slate-500">Aucune conversation reçue pour le moment.</p>
                 ) : visibleCustomers.map((customer) => (

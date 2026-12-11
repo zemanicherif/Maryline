@@ -1,6 +1,7 @@
 import Head from 'next/head'
 import { SidebarProvider } from '../lib/sidebar-context'
 import { TeamSessionProvider, useTeamSession } from '../lib/team-session-context'
+import { ThemeProvider } from '../lib/theme-context'
 import '../app/globals.css'
 
 function AppFrame({ Component, pageProps }) {
@@ -24,10 +25,12 @@ function AppFrame({ Component, pageProps }) {
 
 export default function App({ Component, pageProps }) {
   return (
-    <SidebarProvider>
-      <TeamSessionProvider>
-        <AppFrame Component={Component} pageProps={pageProps} />
-      </TeamSessionProvider>
-    </SidebarProvider>
+    <ThemeProvider>
+      <SidebarProvider>
+        <TeamSessionProvider>
+          <AppFrame Component={Component} pageProps={pageProps} />
+        </TeamSessionProvider>
+      </SidebarProvider>
+    </ThemeProvider>
   )
 }

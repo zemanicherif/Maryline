@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import CrmShell from '../components/CrmShell'
 import { PlusIcon, SearchIcon, SendIcon } from '../components/Icons'
 import { LeadDetailDrawer, LeadEditorModal } from '../components/LeadModal'
+import { ListSkeleton } from '../components/LiquidSkeleton'
 import {
   SOURCES,
   filterMessageThreads,
@@ -206,7 +207,7 @@ export default function MessagesPage() {
 
           <div className="flex-1 overflow-y-auto accordee-scroll divide-y divide-slate-900/[0.04]">
             {loading ? (
-              <div className="p-6 text-center text-[12.5px] text-gray-400">Chargement…</div>
+              <ListSkeleton rows={5} label="Chargement des messages" />
             ) : visibleThreads.length === 0 ? (
               <div className="p-6 text-center text-[12.5px] text-gray-500">Aucune conversation trouvée.</div>
             ) : (

@@ -13,6 +13,7 @@ import {
 import { LeadEditorModal } from '../components/LeadModal'
 import { canViewMargins } from '../lib/auth-session'
 import { authFetch } from '../lib/client-auth'
+import { TableRowsSkeleton } from '../components/LiquidSkeleton'
 import {
   ORDER_FLOW_STEPS,
   ORDER_STATUSES,
@@ -439,13 +440,7 @@ export default function OrdersPage() {
               </thead>
               <tbody className="divide-y divide-slate-900/[0.06] text-[12.5px]">
                 {loading ? (
-                  [0, 1, 2, 3].map((idx) => (
-                    <tr key={idx}>
-                      <td colSpan={7} className="px-4 py-4">
-                        <div className="h-7 rounded-lg bg-white/70 animate-pulse" />
-                      </td>
-                    </tr>
-                  ))
+                  <TableRowsSkeleton rows={4} colSpan={7} />
                 ) : visibleOrders.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-12 text-center">

@@ -13,6 +13,7 @@ import {
 } from '../components/Icons'
 import { LeadDetailDrawer, LeadEditorModal } from '../components/LeadModal'
 import WhatsappFollowUpModal from '../components/WhatsappFollowUpModal'
+import { TableWorkspaceSkeleton } from '../components/LiquidSkeleton'
 import {
   SOURCES,
   STAGE_PROBABILITIES,
@@ -433,7 +434,7 @@ export default function LeadsWorkspacePage() {
 
       {/* Main Content Area: Table / Kanban / Forecast */}
       {loading ? (
-        <div className="p-10 text-center text-[13px] text-gray-400">Chargement des prospects…</div>
+        <TableWorkspaceSkeleton rows={6} label="Chargement des prospects" />
       ) : layout === 'table' ? (
         <div className="flex-1 flex flex-col justify-between overflow-x-auto accordee-scroll">
           <table className="w-full min-w-[900px] border-collapse text-left">
