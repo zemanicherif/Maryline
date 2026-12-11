@@ -10,8 +10,8 @@ export const TEAM_MEMBERS = [
     spaceLabel: 'Espace Propriétaire',
     title: 'Direction Générale, Création & Clientes VIP',
     email: 'maryline@maryline.boutique',
-    phone: '+221 77 100 00 00',
-    location: 'Showroom & Atelier Dakar Plateau',
+    phone: '+226 70 10 00 00',
+    location: 'Showroom & Atelier Ouaga 2000, Ouagadougou',
     workHours: '09:00 – 19:00',
     monthlyTargetCfa: 1500000,
     bio: 'Fondatrice de la maison MARYLINE, en charge de la direction artistique, de la stratégie globale et de l’accompagnement exclusif des clientes VIP et commandes sur-mesure de prestige.',
@@ -35,10 +35,10 @@ export const TEAM_MEMBERS = [
     role: 'Commerciale Senior Showroom',
     space: 'commercial',
     spaceLabel: 'Espace Commercial',
-    title: 'Showroom Dakar Plateau & Vente Directe WhatsApp',
+    title: 'Showroom Ouaga 2000 & Vente Directe WhatsApp',
     email: 'fatou.sow@maryline.boutique',
-    phone: '+221 77 200 00 01',
-    location: 'Showroom Dakar Plateau',
+    phone: '+226 70 20 00 01',
+    location: 'Showroom Ouaga 2000, Ouagadougou',
     workHours: '09:00 – 18:30',
     monthlyTargetCfa: 900000,
     bio: 'Responsable des ventes physiques au showroom et des interactions clientes directes sur WhatsApp. Experte en morphologie, essayages personnalisés et réactivité commerciale.',
@@ -65,7 +65,7 @@ export const TEAM_MEMBERS = [
     title: 'Social Commerce (Reels Instagram & TikTok) & Diaspora',
     email: 'aicha.traore@maryline.boutique',
     phone: '+225 07 300 00 02',
-    location: 'Abidjan & Dakar (Commerciale Digitale)',
+    location: 'Abidjan & Ouagadougou (Commerciale Digitale)',
     workHours: '09:30 – 19:00',
     monthlyTargetCfa: 850000,
     bio: 'Spécialiste de la relance des paniers abandonnés et de la conversion des leads digitaux issus des Reels. En charge du lien avec la clientèle internationale (Paris, Abidjan) et des envois DHL.',
@@ -91,16 +91,16 @@ export const TEAM_MEMBERS = [
     spaceLabel: 'Espace Commercial',
     title: 'Ventes Comptoir, Gestion des Stocks & Expéditions',
     email: 'moussa.ndiaye@maryline.boutique',
-    phone: '+221 77 400 00 03',
-    location: 'Showroom & Boutique Dakar',
+    phone: '+226 70 40 00 03',
+    location: 'Showroom & Boutique Ouagadougou',
     workHours: '08:30 – 18:00',
     monthlyTargetCfa: 750000,
-    bio: 'Gère les ventes au comptoir, l’accueil des visiteurs spontanés, l’état des stocks physiques, les alertes réapprovisionnement et la coordination des coursiers Dakar.',
+    bio: 'Gère les ventes au comptoir, l’accueil des visiteurs spontanés, l’état des stocks physiques, les alertes réapprovisionnement et la coordination des coursiers Ouagadougou.',
     specialties: [
       'Ventes comptoir showroom',
       'Contrôle des stocks physiques',
       'Conditionnement & expéditions',
-      'Coordination coursiers Dakar'
+      'Coordination coursiers Ouagadougou'
     ],
     assignedLeadNames: ['Binta Fall', 'Nadia Mensah'],
     avatarColor: '#D97706',
@@ -194,7 +194,7 @@ export function generateDeterministicBriefing({ memberId = null, query = '', lea
     } else if (member.id === 'fatou') {
       briefingText += `Bloquez 30 minutes à 11h pour répondre aux questions WhatsApp d'Aminata Diallo sur les coloris lin écru/bleu, puis préparez le portant d'essayage pour Mariam Sarr (ensemble deux pièces beige).`
     } else if (member.id === 'aicha') {
-      briefingText += `Priorité absolue à Clara Martin (85 000 CFA, Robe de soirée) qui attend la confirmation du délai DHL Paris avant midi. Relancez ensuite Yasmin Ba sur la livraison Thiès par message vocal pour un meilleur taux de conversion.`
+      briefingText += `Priorité absolue à Clara Martin (85 000 CFA, Robe de soirée) qui attend la confirmation du délai DHL Paris avant midi. Relancez ensuite Yasmin Ba sur la livraison Bobo-Dioulasso par message vocal pour un meilleur taux de conversion.`
     } else {
       briefingText += `Vérifiez l'inventaire des 2 robes de soirée satin et 3 caftans brodés restants au showroom. Confirmez le colis d'accessoires dorés pour Nadia Mensah avec le transporteur.`
     }
@@ -222,20 +222,20 @@ export function generateDeterministicBriefing({ memberId = null, query = '', lea
 
     text += `\n🎯 **Plan d'attaque recommandé** :\n`
     text += `1. **Aïcha** doit appeler Clara Martin (+33 Paris) avant 12h30 pour sécuriser la commande robe de soirée.\n`
-    text += `2. **Aïcha** envoie les options de créneau transporteur à Yasmin Ba à Thiès.\n`
+    text += `2. **Aïcha** envoie les options de créneau transporteur à Yasmin Ba à Bobo-Dioulasso.\n`
     text += `3. **Fatou** valide le stock lin pour Aminata Diallo sur WhatsApp.`
     return text
   }
 
   // Global Briefing
-  let briefing = `**Briefing Stratégique & Répartition d'Équipe · Maryline Dakar**\n\n`
+  let briefing = `**Briefing Stratégique & Répartition d'Équipe · Maryline Ouagadougou**\n\n`
   briefing += `L'équipe compte **4 collaborateurs dédiés**, répartis en deux espaces opérationnels :\n\n`
   briefing += `👑 **Espace Propriétaire & Direction** :\n`
   briefing += `• **Maryline Diop** : Direction générale, supervision des créations capsules lin, devis sur-mesure et clientes VIP (Khady Ndiaye, Sonia Kouassi).\n\n`
   briefing += `💼 **Espace Agents Commerciaux** :\n`
-  briefing += `• **Fatou Sow** (Commerciale Senior) : Accueil showroom Dakar Plateau, essayages privés et ventes en direct sur WhatsApp (${workloads[1]?.openCount || 2} dossiers actifs).\n`
+  briefing += `• **Fatou Sow** (Commerciale Senior) : Accueil showroom Ouaga 2000, essayages privés et ventes en direct sur WhatsApp (${workloads[1]?.openCount || 2} dossiers actifs).\n`
   briefing += `• **Aïcha Traoré** (Commerciale Digitale & Relances) : Suivi des messages Instagram Reels/TikTok, relances des paniers abandonnés et clients internationaux/diaspora (${workloads[2]?.openCount || 3} dossiers actifs).\n`
-  briefing += `• **Moussa Ndiaye** (Commercial Showroom & Logistique) : Ventes comptoir, tenue des stocks physiques, préparation des colis et gestion des coursiers Dakar.\n\n`
+  briefing += `• **Moussa Ndiaye** (Commercial Showroom & Logistique) : Ventes comptoir, tenue des stocks physiques, préparation des colis et gestion des coursiers Ouagadougou.\n\n`
   briefing += `📊 **Indicateurs clés du moment** :\n`
   briefing += `• Pipeline commercial ouvert : **${(stats.pipeline || 284000).toLocaleString('fr-FR')} CFA**\n`
   briefing += `• Relances urgentes : **${stats.alerte ?? 2} dossiers nécessitent une action aujourd'hui**\n`

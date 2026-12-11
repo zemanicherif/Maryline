@@ -58,7 +58,7 @@ export default function LeadForm({ onSubmit, onCancel, initialData = null }) {
             value={formData.telephone}
             onChange={(e) => setFormData({...formData, telephone: e.target.value})}
             className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            placeholder="Ex: +221 77 123 45 67"
+            placeholder="Ex: +226 70 12 34 56"
           />
         </div>
 

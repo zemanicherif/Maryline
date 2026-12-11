@@ -491,7 +491,7 @@ export default function HomeCommandCenter() {
                 <button
                   type="button"
                   onClick={() =>
-                    applyCommandStarter('Ajoute un prospect Fatimata Diop +221 77 123 45 67 pour 65000 CFA')
+                    applyCommandStarter('Ajoute un prospect Fatimata Diop +226 70 12 34 56 pour 65000 CFA')
                   }
                   className="h-7 px-2.5 rounded-lg bg-white/75 hover:bg-white border border-white/90 text-slate-800 font-medium whitespace-nowrap shrink-0 accordee-transition"
                 >

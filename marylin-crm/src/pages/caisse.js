@@ -181,6 +181,50 @@ export default function CaissePage() {
     }
   }
 
+  function handleDownloadPdfReport(reportText) {
+    const printWindow = window.open('', '_blank', 'width=800,height=900')
+    if (!printWindow) {
+      flash('Veuillez autoriser les fenêtres popup pour télécharger le PDF.')
+      return
+    }
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html lang="fr">
+      <head>
+        <meta charset="utf-8">
+        <title>Rapport de Clôture de Caisse - MARYLINE</title>
+        <style>
+          body { font-family: 'Helvetica Neue', Arial, sans-serif; padding: 32px; color: #1e293b; background: #fff; }
+          .header { text-align: center; border-bottom: 2px solid #0f172a; padding-bottom: 16px; margin-bottom: 24px; }
+          .logo { font-size: 22px; font-weight: bold; letter-spacing: 2px; color: #0f172a; }
+          .subtitle { font-size: 13px; color: #64748b; margin-top: 4px; }
+          .box { background: #f8fafc; border: 1px solid #e2e8f0; padding: 20px; border-radius: 12px; font-family: monospace; white-space: pre-wrap; font-size: 13px; line-height: 1.6; }
+          .footer { margin-top: 32px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 16px; }
+          @media print {
+            button { display: none !important; }
+          }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <div class="logo">MARYLINE BOUTIQUE · OUAGADOUGOU</div>
+          <div class="subtitle">Rapport Officiel de Clôture de Caisse & Rapprochement Financier</div>
+        </div>
+        <div class="box">${reportText}</div>
+        <div style="margin-top: 32px; display: flex; justify-content: space-between;">
+          <div>Signature Vendeur(se) : ........................................</div>
+          <div>Visa Gérance (Maryline) : ........................................</div>
+        </div>
+        <div class="footer">Document officiel généré par Maryline CRM · ${new Date().toLocaleString('fr-FR')}</div>
+        <div style="text-align: center; margin-top: 24px;">
+          <button onclick="window.print()" style="background: #0f172a; color: #fff; padding: 12px 24px; border: none; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer;">Imprimer / Enregistrer en PDF</button>
+        </div>
+      </body>
+      </html>
+    `)
+    printWindow.document.close()
+  }
+
   return (
     <CrmShell
       active="caisse"
@@ -334,6 +378,39 @@ export default function CaissePage() {
                     <div className="text-[12px] font-mono-num font-semibold text-emerald-800">
                       Total physique : {formatCfa(denomTotals.total)}
                     </div>
+                  </div>
+
+                  {/* Quick Preset Buttons */}
+                  <div className="flex flex-wrap items-center gap-2 pt-1 pb-2">
+                    <span className="text-[11.5px] font-medium text-slate-500">Ajout rapide liasse :</span>
+                    <button
+                      type="button"
+                      onClick={() => updateDenominationCount('b_10000', 10)}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 text-[11px] font-mono-num font-semibold border border-emerald-200 hover:bg-emerald-100 transition-all"
+                    >
+                      +10 billets 10k
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateDenominationCount('b_10000', 5)}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 text-[11px] font-mono-num font-semibold border border-emerald-200 hover:bg-emerald-100 transition-all"
+                    >
+                      +5 billets 10k
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateDenominationCount('b_5000', 10)}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 text-[11px] font-mono-num font-semibold border border-emerald-200 hover:bg-emerald-100 transition-all"
+                    >
+                      +10 billets 5k
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateDenominationCount('b_5000', 5)}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 text-[11px] font-mono-num font-semibold border border-emerald-200 hover:bg-emerald-100 transition-all"
+                    >
+                      +5 billets 5k
+                    </button>
                   </div>
 
                   {/* Banknotes Grid */}
@@ -498,7 +575,7 @@ export default function CaissePage() {
                         type="text"
                         value={expensesReason}
                         onChange={(e) => setExpensesReason(e.target.value)}
-                        placeholder="Ex: 3 000 CFA coursier livraison Almadies"
+                        placeholder="Ex: 3 000 CFA coursier livraison Ouaga 2000"
                         className="w-full h-8 px-3 rounded-lg liquid-glass-input text-[12px] outline-none"
                       />
                     </label>

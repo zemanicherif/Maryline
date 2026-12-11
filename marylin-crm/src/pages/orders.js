@@ -45,7 +45,7 @@ const INITIAL_ORDER_FORM = {
   unit_price: '',
   discount_reason: '',
   confirmBelowCost: false,
-  delivery_method: 'Showroom Plateau, Dakar',
+  delivery_method: 'Showroom Ouaga 2000, Ouagadougou',
   expected_date: '',
   notes: '',
 }
@@ -805,7 +805,7 @@ export default function OrdersPage() {
                 <input
                   value={form.customer_phone}
                   onChange={(e) => setForm({ ...form, customer_phone: e.target.value })}
-                  placeholder="+221 77…"
+                  placeholder="+226 70…"
                   className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] outline-none"
                 />
               </label>

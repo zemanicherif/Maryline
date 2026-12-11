@@ -82,7 +82,7 @@ export const AI_CRM_FUNCTION_DECLARATIONS = [
         },
         telephone: {
           type: Type.STRING,
-          description: 'Numéro de téléphone (ex: +221 77 123 45 67).',
+          description: 'Numéro de téléphone (ex: +226 70 12 34 56).',
         },
         email: {
           type: Type.STRING,
@@ -219,7 +219,7 @@ export const AI_CRM_FUNCTION_DECLARATIONS = [
         },
         location: {
           type: Type.STRING,
-          description: 'Lieu du rendez-vous (par défaut Showroom Plateau, Dakar).',
+          description: 'Lieu du rendez-vous (par défaut Showroom Ouaga 2000, Ouagadougou).',
         },
         type: {
           type: Type.STRING,
@@ -843,7 +843,7 @@ export function resolveAndStageAction({
     const matchedLead = rawArgs.leadName ? findLeadMatch(scopedLeads, { leadName: rawArgs.leadName }) : null
     const startTime = /^\d{2}:\d{2}$/.test(String(rawArgs.start_time || '')) ? rawArgs.start_time : '15:00'
     const endTime = /^\d{2}:\d{2}$/.test(String(rawArgs.end_time || '')) ? rawArgs.end_time : '15:45'
-    const location = String(rawArgs.location || '').trim() || 'Showroom Plateau, Dakar'
+    const location = String(rawArgs.location || '').trim() || 'Showroom Ouaga 2000, Ouagadougou'
     const type = String(rawArgs.type || '').trim() || 'Essayage showroom'
     const owner = member?.firstName || member?.shortName || 'MARYLINE'
 

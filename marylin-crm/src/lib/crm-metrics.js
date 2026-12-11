@@ -1777,15 +1777,77 @@ export function computeProductStockBreakdown(products = [], orders = [], leads =
   return breakdownByProductId
 }
 
-export function computeProductSizeStockDetails(product = {}) {
-  const variantsText = String(product?.variants || '').trim()
-  const rawSizesPart = variantsText.split('·')[0] || variantsText
-  const sizeTokens = rawSizesPart
-    .split(/[,/]+/)
-    .map((s) => s.trim().toUpperCase())
-    .filter(Boolean)
+export function parseProductVariantSizes(variantsText = '') {
+  const raw = String(variantsText || '').split('·')[0] || String(variantsText || '')
+  const sizes = []
+  const seen = new Set()
 
-  const sizes = sizeTokens.length > 0 ? sizeTokens : ['STANDARD']
+  const addSize = (token) => {
+    const clean = String(token || '').trim().toUpperCase()
+    if (!clean || seen.has(clean)) return
+    seen.add(clean)
+    sizes.push(clean)
+  }
+
+  for (const part of raw.split(/[,/;]+/).map((s) => s.trim()).filter(Boolean)) {
+    const rangeMatch = part.match(/^(\d{2})\s*[–-]\s*(\d{2})$/)
+    if (rangeMatch) {
+      const start = Number(rangeMatch[1])
+      const end = Number(rangeMatch[2])
+      if (start > 0 && end >= start && end - start <= 12) {
+        for (let n = start; n <= end; n++) addSize(String(n))
+        continue
+      }
+    }
+    addSize(part)
+  }
+
+  return sizes.length > 0 ? sizes : ['STANDARD']
+}
+
+export function normalizeProductSizeStocks(sizeStocks = {}, variantsText = '', fallbackTotal = 0) {
+  const sizes = parseProductVariantSizes(variantsText)
+  const raw = sizeStocks && typeof sizeStocks === 'object' ? sizeStocks : null
+  const hasExplicitSizes = Boolean(
+    raw && sizes.some((sz) => raw[sz] !== undefined && raw[sz] !== null && raw[sz] !== '')
+  )
+
+  if (hasExplicitSizes) {
+    const out = {}
+    for (const sz of sizes) {
+      out[sz] = Math.max(0, Number(raw[sz]) || 0)
+    }
+    return out
+  }
+
+  const physical = Math.max(0, Number(fallbackTotal) || 0)
+  const basePerSize = Math.floor(physical / sizes.length)
+  const remainder = physical % sizes.length
+  const out = {}
+  sizes.forEach((sz, idx) => {
+    out[sz] = basePerSize + (idx < remainder ? 1 : 0)
+  })
+  return out
+}
+
+export function computeProductSizeStockDetails(product = {}) {
+  const sizes = parseProductVariantSizes(product?.variants)
+  const raw = product?.size_stocks && typeof product.size_stocks === 'object' ? product.size_stocks : null
+  const hasExplicitSizes = Boolean(
+    raw && sizes.some((sz) => raw[sz] !== undefined && raw[sz] !== null && raw[sz] !== '')
+  )
+
+  if (hasExplicitSizes) {
+    return sizes.map((sizeName) => {
+      const qty = Math.max(0, Number(raw[sizeName]) || 0)
+      return {
+        size: sizeName,
+        stock: qty,
+        available: qty,
+      }
+    })
+  }
+
   const physical = Math.max(0, Number(product?.stock) || 0)
   const basePerSize = Math.floor(physical / sizes.length)
   const remainder = physical % sizes.length
@@ -1798,6 +1860,130 @@ export function computeProductSizeStockDetails(product = {}) {
       available: qty,
     }
   })
+}
+
+// --- Module 5: Liste d'Attente Réassort (Back-in-Stock Alerts) ---
+export function buildRestockAlertMessage(entry = {}, product = {}) {
+  const clientName = String(entry?.customer_name || '').trim()
+  const greeting = clientName ? `Bonjour ${clientName},` : 'Bonjour,'
+  const productName = String(product?.name || entry?.product_name || 'notre pièce').trim()
+  const desiredSize = String(entry?.desired_size || '').trim().toUpperCase()
+  const desiredColor = String(entry?.desired_color || '').trim()
+  const priceText = Number(product?.price) > 0 ? ` (${formatCfa(product.price)})` : ''
+  const sizePart = desiredSize && desiredSize !== 'STANDARD' ? ` en taille ${desiredSize}` : ''
+  const colorPart = desiredColor ? ` (${desiredColor})` : ''
+
+  return `${greeting} bonne nouvelle de chez MARYLINE à Ouagadougou ! L’article ${productName}${priceText}${sizePart}${colorPart} que vous attendiez vient d’être réapprovisionné en boutique. Souhaitez-vous que nous vous le mettions de côté dès aujourd’hui ?`
+}
+
+export function evaluateRestockWaitlist(waitlist = [], products = [], orders = [], leads = []) {
+  const productList = Array.isArray(products) ? products : []
+  const productsById = new Map(productList.map((p) => [Number(p.id), p]))
+  const stockBreakdown = computeProductStockBreakdown(productList, orders, leads)
+
+  const enriched = []
+  const byProductId = {}
+  let totalWaiting = 0
+  let readyToNotifyCount = 0
+  let notifiedCount = 0
+  let convertedCount = 0
+
+  for (const rawEntry of Array.isArray(waitlist) ? waitlist : []) {
+    if (!rawEntry) continue
+    const pid = rawEntry.product_id != null ? Number(rawEntry.product_id) : null
+    const product = pid != null ? productsById.get(pid) || null : null
+    const desiredSize = String(rawEntry.desired_size || '').trim().toUpperCase()
+    const status = ['waiting', 'notified', 'converted'].includes(rawEntry.status)
+      ? rawEntry.status
+      : 'waiting'
+
+    let overallAvailable = 0
+    let physicalStock = 0
+    let sizeAvailable = null
+    let isBackInStock = false
+
+    if (product && product.active !== false) {
+      const sb = stockBreakdown[Number(product.id)]
+      physicalStock = sb ? sb.physicalStock : Math.max(0, Number(product.stock) || 0)
+      overallAvailable = sb ? sb.availableStock : physicalStock
+      const sizeDetails = computeProductSizeStockDetails(product)
+      const matchedSize = desiredSize
+        ? sizeDetails.find((s) => s.size === desiredSize)
+        : null
+
+      if (matchedSize) {
+        sizeAvailable = matchedSize.stock
+        isBackInStock = matchedSize.stock > 0 && overallAvailable > 0
+      } else {
+        isBackInStock = overallAvailable > 0
+      }
+    }
+
+    const isReadyToNotify = status === 'waiting' && isBackInStock
+
+    if (status === 'waiting') totalWaiting += 1
+    if (isReadyToNotify) readyToNotifyCount += 1
+    if (status === 'notified') notifiedCount += 1
+    if (status === 'converted') convertedCount += 1
+
+    const item = {
+      ...rawEntry,
+      status,
+      desired_size: desiredSize,
+      product: product || null,
+      product_name: product?.name || rawEntry.product_name || 'Article boutique',
+      overallAvailable,
+      physicalStock,
+      sizeAvailable,
+      isBackInStock,
+      isReadyToNotify,
+      suggestedMessage: buildRestockAlertMessage(rawEntry, product || { name: rawEntry.product_name }),
+    }
+
+    enriched.push(item)
+
+    if (pid != null) {
+      if (!byProductId[pid]) {
+        byProductId[pid] = {
+          productId: pid,
+          allEntries: [],
+          waitingEntries: [],
+          readyEntries: [],
+          waitingCount: 0,
+          readyCount: 0,
+        }
+      }
+      byProductId[pid].allEntries.push(item)
+      if (status === 'waiting') {
+        byProductId[pid].waitingEntries.push(item)
+        byProductId[pid].waitingCount += 1
+      }
+      if (isReadyToNotify) {
+        byProductId[pid].readyEntries.push(item)
+        byProductId[pid].readyCount += 1
+      }
+    }
+  }
+
+  enriched.sort((a, b) => {
+    const rank = (x) => (x.isReadyToNotify ? 0 : x.status === 'waiting' ? 1 : x.status === 'notified' ? 2 : 3)
+    const rDiff = rank(a) - rank(b)
+    if (rDiff !== 0) return rDiff
+    return String(b.created_at || '').localeCompare(String(a.created_at || ''))
+  })
+
+  return {
+    items: enriched,
+    readyItems: enriched.filter((i) => i.isReadyToNotify),
+    byProductId,
+    summary: {
+      total: enriched.length,
+      totalWaiting,
+      readyToNotifyCount,
+      notifiedCount,
+      convertedCount,
+    },
+  }
 }
 
 // --- Module: Clôture de Caisse du Soir & Rapprochement ---

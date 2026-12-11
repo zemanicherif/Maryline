@@ -139,7 +139,7 @@ export default function OwnerSetupScreen({
                 type="text"
                 value={boutiqueSubtitle}
                 onChange={(e) => setBoutiqueSubtitle(e.target.value)}
-                placeholder="Ex. Plateau, Dakar"
+                placeholder="Ex. Ouaga 2000, Ouagadougou"
                 className="mt-1 w-full h-10 px-3.5 rounded-xl liquid-glass-input text-[13.5px] text-slate-950 outline-none"
               />
             </label>
@@ -180,7 +180,7 @@ export default function OwnerSetupScreen({
                 autoComplete="tel"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="Ex. +221 77 000 00 00"
+                placeholder="Ex. +226 70 00 00 00"
                 className="mt-1 w-full h-10 px-3.5 rounded-xl liquid-glass-input text-[13.5px] text-slate-950 outline-none"
               />
             </label>

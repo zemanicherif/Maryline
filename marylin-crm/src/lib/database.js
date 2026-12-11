@@ -7,8 +7,10 @@ import {
   buildTeamNotificationTargetIds,
   computeTeamUnreadState,
   evaluateOrderDiscountGuardrail,
+  evaluateRestockWaitlist,
   getDirectChannelId,
   isDirectChannelForMember,
+  normalizeProductSizeStocks,
   normalizeStyleProfile,
 } from './crm-metrics'
 import { emitTeamChatEvent } from './team-chat-bus'
@@ -40,6 +42,16 @@ const DEFAULT_DEMO_PRODUCT_COSTS = {
   5: 40000,
   6: 35000,
   7: 12000,
+}
+
+const DEFAULT_DEMO_PRODUCT_SIZE_STOCKS = {
+  1: { S: 2, M: 3, L: 3, XL: 1 },
+  2: { M: 2, L: 3, XL: 1 },
+  3: { S: 3, M: 4, L: 3, XL: 1 },
+  4: { '30': 1, '31': 1, '32': 1, '33': 1, '34': 1, '35': 0, '36': 0 },
+  5: { M: 2, L: 1, XL: 0 },
+  6: { '40': 1, '41': 1, '42': 0, '43': 0, '44': 0, '45': 0 },
+  7: { STANDARD: 2 },
 }
 
 const DEFAULT_DEMO_LEAD_PROFILES = {
@@ -119,22 +131,22 @@ function isoDaysOffset(days) {
 
 function createInitialStore() {
   const demoRows = [
-    ['Aminata Diallo', '+221 77 000 00 01', 'aminata.diallo@example.com', 'whatsapp', 'discussion', 45000, 1, 40, 'Robe en lin', 'M · bleu', 'Répondre sur les couleurs disponibles', 'Fatou', 'Dakar', 'Sénégal', 0, 5, 'Cliente fictive · préfère être contactée en fin de journée'],
+    ['Aminata Diallo', '+226 70 00 00 01', 'aminata.diallo@example.com', 'whatsapp', 'discussion', 45000, 1, 40, 'Robe en lin', 'M · bleu', 'Répondre sur les couleurs disponibles', 'Fatou', 'Ouagadougou', 'Burkina Faso', 0, 5, 'Cliente fictive · préfère être contactée en fin de journée'],
     ['Inès Koné', '+225 07 00 00 00 02', 'ines.kone@example.com', 'instagram_reels', 'a_contacter', 28000, 2, 20, 'Sac à main', 'Marron', 'Envoyer le catalogue des sacs', 'Aïcha', 'Abidjan', 'Côte d’Ivoire', 1, 9, 'Cliente fictive'],
-    ['Mariam Sarr', '+221 77 000 00 03', 'mariam.sarr@example.com', 'facebook_ads', 'commande_a_confirmer', 62000, 3, 60, 'Ensemble deux pièces', 'L · beige', 'Confirmer la taille et la livraison', 'Fatou', 'Dakar', 'Sénégal', 0, 4, 'Cliente fictive · livraison internationale à confirmer'],
-    ['Nadia Mensah', '+233 20 000 00 04', 'nadia.mensah@example.com', 'tiktok_reels', 'nouveau', 19000, 1, 10, 'Accessoires', 'Doré', 'Répondre à sa demande', 'Moussa', 'Accra', 'Ghana', 3, 18, 'Cliente fictive'],
+    ['Mariam Sarr', '+226 70 00 00 03', 'mariam.sarr@example.com', 'facebook_ads', 'commande_a_confirmer', 62000, 3, 60, 'Ensemble deux pièces', 'L · beige', 'Confirmer la taille et la livraison', 'Fatou', 'Ouagadougou', 'Burkina Faso', 0, 4, 'Cliente fictive · livraison à confirmer'],
+    ['Nadia Mensah', '+233 20 00 00 04', 'nadia.mensah@example.com', 'tiktok_reels', 'nouveau', 19000, 1, 10, 'Accessoires', 'Doré', 'Répondre à sa demande', 'Moussa', 'Accra', 'Ghana', 3, 18, 'Cliente fictive'],
     ['Clara Martin', '+33 6 00 00 00 05', 'clara.martin@example.com', 'whatsapp', 'commande_en_attente', 85000, 9, 80, 'Robe de soirée', 'S · noir', 'Vérifier la disponibilité avant la commande', 'Aïcha', 'Paris', 'France', -2, 35, 'Cliente fictive · exemples de données uniquement'],
-    ['Binta Fall', '+221 77 000 00 06', 'binta.fall@example.com', 'boutique', 'gagne', 35000, 5, 100, 'Chemise', 'M · blanc', 'Commande remise en boutique', 'Moussa', 'Dakar', 'Sénégal', 0, -5, 'Commande fictive · vente de démonstration'],
+    ['Binta Fall', '+226 70 00 00 06', 'binta.fall@example.com', 'boutique', 'gagne', 35000, 5, 100, 'Chemise', 'M · blanc', 'Commande remise en boutique', 'Moussa', 'Ouagadougou', 'Burkina Faso', 0, -5, 'Commande fictive · vente de démonstration'],
     ['Eva Traoré', '+225 07 00 00 00 07', 'eva.traore@example.com', 'instagram_reels', 'perdu', 22000, 16, 0, 'Sandales', '39 · camel', 'Taille indisponible', 'Fatou', 'Abidjan', 'Côte d’Ivoire', 0, -16, 'Prospect fictif · taille indisponible'],
-    ['Yasmin Ba', '+221 77 000 00 08', 'yasmin.ba@example.com', 'facebook_ads', 'discussion', 54000, 11, 40, 'Sac et portefeuille', 'Noir', 'Proposer les options de livraison', 'Aïcha', 'Thiès', 'Sénégal', -3, 12, 'Cliente fictive · à relancer'],
-    ['Khady Ndiaye', '+221 77 000 00 09', 'khady.ndiaye@example.com', 'boutique', 'gagne', 115000, 14, 100, 'Tailleur complet', 'M · écru', 'Client VIP · suivi nouvelle collection', 'MARYLINE', 'Dakar', 'Sénégal', 10, -10, 'Cliente fidèle de démonstration'],
+    ['Yasmin Ba', '+226 70 00 00 08', 'yasmin.ba@example.com', 'facebook_ads', 'discussion', 54000, 11, 40, 'Sac et portefeuille', 'Noir', 'Proposer les options de livraison', 'Aïcha', 'Bobo-Dioulasso', 'Burkina Faso', -3, 12, 'Cliente fictive · à relancer'],
+    ['Khady Ndiaye', '+226 70 00 00 09', 'khady.ndiaye@example.com', 'boutique', 'gagne', 115000, 14, 100, 'Tailleur complet', 'M · écru', 'Client VIP · suivi nouvelle collection', 'MARYLINE', 'Ouagadougou', 'Burkina Faso', 10, -10, 'Cliente fidèle de démonstration'],
     ['Sonia Kouassi', '+225 05 00 00 00 10', 'sonia.k@example.com', 'whatsapp', 'commande_a_confirmer', 72000, 4, 60, 'Caftan brodé', 'L · vert sauge', 'Valider adresse de livraison express', 'MARYLINE', 'Abidjan', 'Côte d’Ivoire', 2, 24, 'Cliente fictive · commande sur mesure'],
-    ['Sira Ndiaye', '+221 77 000 00 11', 'sira.ndiaye@example.com', 'boutique', 'commande_en_attente', 130000, 45, 80, 'Ensemble brodé VIP', 'M · ivoire', 'Finaliser retouche atelier', 'Fatou', 'Dakar', 'Sénégal', 2, 6, 'Commande sur-mesure initiée au trimestre précédent', 2],
-    ['Awa Gueye', '+221 77 000 00 12', 'awa.gueye@example.com', 'whatsapp', 'gagne', 78000, 52, 100, 'Robe satinée', 'M · émeraude', 'Vente finalisée', 'Fatou', 'Dakar', 'Sénégal', 0, -48, 'Commande fictive · trimestre en cours'],
-    ['Oumou Diop', '+221 77 000 00 13', 'oumou.diop@example.com', 'boutique', 'gagne', 95000, 68, 100, 'Ensemble tailleur', 'L · sable', 'Livré en showroom', 'MARYLINE', 'Dakar', 'Sénégal', 0, -64, 'Commande fictive · trimestre en cours'],
-    ['Rokhaya Mbaye', '+221 77 000 00 14', 'rokhaya.m@example.com', 'facebook_ads', 'perdu', 34000, 74, 0, 'Sac cuir', 'Camel', 'Budget reporté', 'Aïcha', 'Saint-Louis', 'Sénégal', 0, -70, 'Prospect fictif · trimestre en cours'],
+    ['Sira Ndiaye', '+226 70 00 00 11', 'sira.ndiaye@example.com', 'boutique', 'commande_en_attente', 130000, 45, 80, 'Ensemble brodé VIP', 'M · ivoire', 'Finaliser retouche atelier', 'Fatou', 'Ouagadougou', 'Burkina Faso', 2, 6, 'Commande sur-mesure initiée au trimestre précédent', 2],
+    ['Awa Gueye', '+226 70 00 00 12', 'awa.gueye@example.com', 'whatsapp', 'gagne', 78000, 52, 100, 'Robe satinée', 'M · émeraude', 'Vente finalisée', 'Fatou', 'Ouagadougou', 'Burkina Faso', 0, -48, 'Commande fictive · trimestre en cours'],
+    ['Oumou Diop', '+226 70 00 00 13', 'oumou.diop@example.com', 'boutique', 'gagne', 95000, 68, 100, 'Ensemble tailleur', 'L · sable', 'Livré en showroom', 'MARYLINE', 'Ouagadougou', 'Burkina Faso', 0, -64, 'Commande fictive · trimestre en cours'],
+    ['Rokhaya Mbaye', '+226 70 00 00 14', 'rokhaya.m@example.com', 'facebook_ads', 'perdu', 34000, 74, 0, 'Sac cuir', 'Camel', 'Budget reporté', 'Aïcha', 'Koudougou', 'Burkina Faso', 0, -70, 'Prospect fictif · trimestre en cours'],
     ['Salimata Cissé', '+225 07 00 00 00 15', 'salimata.c@example.com', 'instagram_reels', 'gagne', 142000, 148, 100, 'Caftan de gala', 'L · or', 'Vente finalisée', 'MARYLINE', 'Abidjan', 'Côte d’Ivoire', 0, -142, 'Commande fictive · bilan annuel'],
-    ['Dieynaba Sow', '+221 77 000 00 16', 'dieynaba.s@example.com', 'whatsapp', 'gagne', 68000, 218, 100, 'Chemise brodée', 'S · blanc', 'Vente finalisée', 'Moussa', 'Dakar', 'Sénégal', 0, -212, 'Commande fictive · bilan annuel']
+    ['Dieynaba Sow', '+226 70 00 00 16', 'dieynaba.s@example.com', 'whatsapp', 'gagne', 68000, 218, 100, 'Chemise brodée', 'S · blanc', 'Vente finalisée', 'Moussa', 'Ouagadougou', 'Burkina Faso', 0, -212, 'Commande fictive · bilan annuel']
   ]
 
   const crmLeads = demoRows.map(([nom, telephone, email, source, statut, montant, daysAgo, probabilite, produit, variante, prochaine_action, responsable, ville, pays, relanceOffset, closeOffset, notes, lastContactDaysAgo], index) => {
@@ -330,7 +342,7 @@ function createInitialStore() {
         unread_count: 0,
         updated_at: isoDaysOffset(-1.4),
         messages: [
-          { id: 1, sender: 'client', author: 'Mariam Sarr', text: 'Je souhaite commander l’ensemble beige en taille L avec livraison Dakar Plateau.', time: 'Il y a 2 j', created_at: isoDaysOffset(-2) },
+          { id: 1, sender: 'client', author: 'Mariam Sarr', text: 'Je souhaite commander l’ensemble beige en taille L avec livraison Ouaga 2000.', time: 'Il y a 2 j', created_at: isoDaysOffset(-2) },
           { id: 2, sender: 'team', author: 'Fatou', text: 'Noté Mariam, je vous confirme le créneau de livraison aujourd’hui.', time: 'Hier', created_at: isoDaysOffset(-1.4) },
         ],
       },
@@ -389,7 +401,7 @@ function createInitialStore() {
             author: 'Mariam Sarr',
             email: 'mariam.sarr@example.com',
             date: 'Aujourd’hui à 09:20',
-            body: 'Bonjour Maryline,\n\nMerci pour le tableau des mesures. La taille L correspond parfaitement à mes mensurations. Pouvez-vous bloquer la pièce pour un essayage ou une livraison vendredi matin à Dakar Plateau ?\n\nMerci,\nMariam',
+            body: 'Bonjour Maryline,\n\nMerci pour le tableau des mesures. La taille L correspond parfaitement à mes mensurations. Pouvez-vous bloquer la pièce pour un essayage ou une livraison vendredi matin à Ouaga 2000 ?\n\nMerci,\nMariam',
           },
         ],
       },
@@ -478,7 +490,7 @@ function createInitialStore() {
         from_name: 'MARYLINE',
         from_email: 'atelier@maryline.boutique',
         to_email: 'yasmin.ba@example.com',
-        subject: 'Relance — Options de livraison Thiès',
+        subject: 'Relance — Options de livraison Bobo-Dioulasso',
         preview: 'Bonjour Yasmin, nous pouvons organiser la livraison de votre sac et portefeuille dès demain…',
         date_label: 'Brouillon',
         created_at: isoDaysOffset(-0.9),
@@ -488,7 +500,7 @@ function createInitialStore() {
             author: 'MARYLINE',
             email: 'atelier@maryline.boutique',
             date: 'Brouillon',
-            body: 'Bonjour Yasmin,\n\nNous pouvons organiser la livraison de votre sac et portefeuille noir à Thiès dès demain après-midi. Dites-moi si ce créneau vous convient.\n\nMaryline',
+            body: 'Bonjour Yasmin,\n\nNous pouvons organiser la livraison de votre sac et portefeuille noir à Bobo-Dioulasso dès demain après-midi. Dites-moi si ce créneau vous convient.\n\nMaryline',
           },
         ],
       },
@@ -501,7 +513,7 @@ function createInitialStore() {
         lead_id: 1,
         lead_name: 'Aminata Diallo',
         type: 'Essayage showroom',
-        location: 'Showroom Plateau, Dakar',
+        location: 'Showroom Ouaga 2000, Ouagadougou',
         date: isoDaysOffset(0).slice(0, 10),
         start_time: '16:30',
         end_time: '17:15',
@@ -529,7 +541,7 @@ function createInitialStore() {
         lead_id: 9,
         lead_name: 'Khady Ndiaye',
         type: 'Essayage showroom',
-        location: 'Showroom Plateau, Dakar',
+        location: 'Showroom Ouaga 2000, Ouagadougou',
         date: isoDaysOffset(1).slice(0, 10),
         start_time: '16:00',
         end_time: '17:00',
@@ -557,7 +569,7 @@ function createInitialStore() {
         lead_id: 3,
         lead_name: 'Mariam Sarr',
         type: 'Essayage showroom',
-        location: 'Showroom Plateau, Dakar',
+        location: 'Showroom Ouaga 2000, Ouagadougou',
         date: isoDaysOffset(3).slice(0, 10),
         start_time: '14:30',
         end_time: '15:15',
@@ -652,8 +664,9 @@ function createInitialStore() {
         price: 38000,
         cost_price: DEFAULT_DEMO_PRODUCT_COSTS[1],
         stock: 9,
+        size_stocks: { ...DEFAULT_DEMO_PRODUCT_SIZE_STOCKS[1] },
         variants: 'S, M, L, XL · Écru, Bleu glacier, Beige sable',
-        description: 'Chemise homme légère en lin naturel respirant à col officier, coupe droite atelier Plateau.',
+        description: 'Chemise homme légère en lin naturel respirant à col officier, coupe droite atelier Ouaga 2000.',
         photos: [
           {
             id: 'chm1-1',
@@ -685,6 +698,7 @@ function createInitialStore() {
         price: 34000,
         cost_price: DEFAULT_DEMO_PRODUCT_COSTS[2],
         stock: 6,
+        size_stocks: { ...DEFAULT_DEMO_PRODUCT_SIZE_STOCKS[2] },
         variants: 'M, L, XL · Bleu glacier, Noir profond, Écru',
         description: 'Polo tricoté en coton peigné respirant avec col structuré sans boutons apparents.',
         photos: [
@@ -718,6 +732,7 @@ function createInitialStore() {
         price: 22000,
         cost_price: DEFAULT_DEMO_PRODUCT_COSTS[3],
         stock: 11,
+        size_stocks: { ...DEFAULT_DEMO_PRODUCT_SIZE_STOCKS[3] },
         variants: 'S, M, L, XL · Vert sauge, Blanc cassé, Noir profond',
         description: 'Jersey 240g en coton bio peigné avec col rond côtelé renforcé et coupe moderne.',
         photos: [
@@ -751,6 +766,7 @@ function createInitialStore() {
         price: 49000,
         cost_price: DEFAULT_DEMO_PRODUCT_COSTS[4],
         stock: 5,
+        size_stocks: { ...DEFAULT_DEMO_PRODUCT_SIZE_STOCKS[4] },
         variants: '30–36 · Bleu nuit, Noir profond, Beige sable',
         description: 'Denim japonais brut surpiqué ton sur ton et pantalon chino assorti sur commande.',
         photos: [
@@ -784,6 +800,7 @@ function createInitialStore() {
         price: 74000,
         cost_price: DEFAULT_DEMO_PRODUCT_COSTS[5],
         stock: 3,
+        size_stocks: { ...DEFAULT_DEMO_PRODUCT_SIZE_STOCKS[5] },
         variants: 'M, L, XL · Beige sable, Vert sauge, Écru',
         description: 'Chemise manches courtes boutonnée et pantalon à plis assortis en pur lin lavé.',
         photos: [
@@ -817,6 +834,7 @@ function createInitialStore() {
         price: 65000,
         cost_price: DEFAULT_DEMO_PRODUCT_COSTS[6],
         stock: 2,
+        size_stocks: { ...DEFAULT_DEMO_PRODUCT_SIZE_STOCKS[6] },
         variants: '40–45 · Marron cognac, Noir profond, Camel',
         description: 'Souliers cousus main en cuir pleine fleur doublé veau avec semelle souple.',
         photos: [
@@ -850,6 +868,7 @@ function createInitialStore() {
         price: 24000,
         cost_price: DEFAULT_DEMO_PRODUCT_COSTS[7],
         stock: 2,
+        size_stocks: { ...DEFAULT_DEMO_PRODUCT_SIZE_STOCKS[7] },
         variants: 'Standard · Marron cognac, Noir profond, Doré',
         description: 'Coffret ceinture réversible boucle brossée et porte-cartes cuir véritable.',
         photos: [
@@ -883,9 +902,9 @@ function createInitialStore() {
         order_number: 'CMD-2026-101',
         lead_id: 1,
         customer_name: 'Aminata Diallo',
-        customer_phone: '+221 77 000 00 01',
+        customer_phone: '+226 70 00 00 01',
         channel: 'whatsapp',
-        delivery_method: 'Showroom Plateau, Dakar',
+        delivery_method: 'Showroom Ouaga 2000, Ouagadougou',
         status: 'en_preparation',
         expected_date: isoDaysOffset(1).slice(0, 10),
         created_at: isoDaysOffset(-0.3),
@@ -917,9 +936,9 @@ function createInitialStore() {
         order_number: 'CMD-2026-103',
         lead_id: 3,
         customer_name: 'Mariam Sarr',
-        customer_phone: '+221 77 000 00 03',
+        customer_phone: '+226 70 00 00 03',
         channel: 'facebook_ads',
-        delivery_method: 'Showroom Plateau, Dakar',
+        delivery_method: 'Showroom Ouaga 2000, Ouagadougou',
         status: 'en_preparation',
         expected_date: isoDaysOffset(3).slice(0, 10),
         created_at: isoDaysOffset(-1.5),
@@ -952,9 +971,9 @@ function createInitialStore() {
         order_number: 'CMD-2026-105',
         lead_id: 9,
         customer_name: 'Khady Ndiaye',
-        customer_phone: '+221 77 000 00 09',
+        customer_phone: '+226 70 00 00 09',
         channel: 'boutique',
-        delivery_method: 'Showroom Plateau, Dakar',
+        delivery_method: 'Showroom Ouaga 2000, Ouagadougou',
         status: 'livree',
         stockDeducted: true,
         expected_date: isoDaysOffset(-4).slice(0, 10),
@@ -970,9 +989,9 @@ function createInitialStore() {
         order_number: 'CMD-2026-106',
         lead_id: 6,
         customer_name: 'Binta Fall',
-        customer_phone: '+221 77 000 00 06',
+        customer_phone: '+226 70 00 00 06',
         channel: 'boutique',
-        delivery_method: 'Vente comptoir Dakar',
+        delivery_method: 'Vente comptoir Ouagadougou',
         status: 'livree',
         stockDeducted: true,
         expected_date: isoDaysOffset(-5).slice(0, 10),
@@ -989,9 +1008,9 @@ function createInitialStore() {
         order_number: 'CMD-2026-107',
         lead_id: 9,
         customer_name: 'Khady Ndiaye',
-        customer_phone: '+221 77 000 00 09',
+        customer_phone: '+226 70 00 00 09',
         channel: 'boutique',
-        delivery_method: 'Showroom Plateau, Dakar',
+        delivery_method: 'Showroom Ouaga 2000, Ouagadougou',
         status: 'livree',
         stockDeducted: true,
         expected_date: isoDaysOffset(-18).slice(0, 10),
@@ -1007,9 +1026,9 @@ function createInitialStore() {
         order_number: 'CMD-2026-108',
         lead_id: 9,
         customer_name: 'Khady Ndiaye',
-        customer_phone: '+221 77 000 00 09',
+        customer_phone: '+226 70 00 00 09',
         channel: 'whatsapp',
-        delivery_method: 'Coursier Dakar Plateau',
+        delivery_method: 'Coursier Ouaga 2000',
         status: 'livree',
         stockDeducted: true,
         expected_date: isoDaysOffset(-32).slice(0, 10),
@@ -1025,9 +1044,9 @@ function createInitialStore() {
         order_number: 'CMD-2026-109',
         lead_id: 13,
         customer_name: 'Oumou Diop',
-        customer_phone: '+221 77 000 00 13',
+        customer_phone: '+226 70 00 00 13',
         channel: 'boutique',
-        delivery_method: 'Showroom Plateau, Dakar',
+        delivery_method: 'Showroom Ouaga 2000, Ouagadougou',
         status: 'livree',
         stockDeducted: true,
         expected_date: isoDaysOffset(-62).slice(0, 10),
@@ -1040,6 +1059,39 @@ function createInitialStore() {
       },
     ],
     nextOrderId: 10,
+    restockWaitlist: [
+      {
+        id: 1,
+        product_id: 6,
+        product_name: 'Mocassins cuir grainé cognac',
+        lead_id: 7,
+        customer_name: 'Eva Traoré',
+        customer_phone: '+225 07 00 00 00 07',
+        desired_size: '42',
+        desired_color: 'Marron cognac',
+        notes: 'Cherche absolument du 42 pour un cadeau à Ouagadougou.',
+        status: 'waiting',
+        created_at: isoDaysOffset(-2),
+        notified_at: null,
+        recorded_by: 'Fatou',
+      },
+      {
+        id: 2,
+        product_id: 5,
+        product_name: 'Ensemble deux pièces lin homme',
+        lead_id: 8,
+        customer_name: 'Yasmin Ba',
+        customer_phone: '+226 70 00 00 08',
+        desired_size: 'XL',
+        desired_color: 'Beige sable',
+        notes: 'Veut être prévenue dès le prochain réassort XL en boutique.',
+        status: 'waiting',
+        created_at: isoDaysOffset(-1),
+        notified_at: null,
+        recorded_by: 'Aïcha',
+      },
+    ],
+    nextRestockWaitlistId: 3,
     supportWhatsappNumber: '',
     settings: {
       initialized: true,
@@ -1052,7 +1104,7 @@ function createInitialStore() {
       followup_alert_days: 7,
       whatsapp_autoreply: true,
       inbox_sound: false,
-      email_signature: 'Maryline · Atelier & Showroom Plateau, Dakar',
+      email_signature: 'Maryline · Atelier & Showroom Ouaga 2000, Ouagadougou',
     },
     integrations: [
       {
@@ -1169,6 +1221,8 @@ function createBlankStore() {
     nextProductId: 1,
     orders: [],
     nextOrderId: 1,
+    restockWaitlist: [],
+    nextRestockWaitlistId: 1,
     supportWhatsappNumber: '',
     settings: {
       initialized: false,
@@ -1301,7 +1355,7 @@ function createInitialTeamChatState() {
       getDirectChannelId('moussa', 'maryline'),
       'moussa',
       'maryline',
-      'Bonjour Maryline, le coffret VIP de Khady Ndiaye est préparé et étiqueté au showroom Plateau.',
+      'Bonjour Maryline, le coffret VIP de Khady Ndiaye est préparé et étiqueté au showroom Ouaga 2000.',
       -0.4
     ),
   ]
@@ -1680,6 +1734,19 @@ async function getStore() {
       if (product.cost_price === undefined) {
         product.cost_price = DEFAULT_DEMO_PRODUCT_COSTS[product.id] ?? Math.round((Number(product.price) || 0) * 0.52)
       }
+      if (!product.size_stocks || typeof product.size_stocks !== 'object') {
+        const demoPreset = DEFAULT_DEMO_PRODUCT_SIZE_STOCKS[product.id]
+        const demoPresetSum = demoPreset
+          ? Object.values(demoPreset).reduce((s, n) => s + (Number(n) || 0), 0)
+          : -1
+        if (demoPreset && demoPresetSum === (Number(product.stock) || 0)) {
+          product.size_stocks = { ...demoPreset }
+        } else {
+          product.size_stocks = normalizeProductSizeStocks(null, product.variants, product.stock)
+        }
+      } else {
+        product.size_stocks = normalizeProductSizeStocks(product.size_stocks, product.variants, product.stock)
+      }
     }
   }
 
@@ -1692,9 +1759,116 @@ async function getStore() {
     }
   }
 
+  let storeMigrated = false
+  if (!Array.isArray(store.restockWaitlist)) {
+    if (store.settings?.demoMode) {
+      const seeded = createInitialStore()
+      store.restockWaitlist = seeded.restockWaitlist
+      store.nextRestockWaitlistId = seeded.nextRestockWaitlistId
+    } else {
+      store.restockWaitlist = []
+      store.nextRestockWaitlistId = 1
+    }
+    storeMigrated = true
+  }
+  if (!Number.isInteger(store.nextRestockWaitlistId) || store.nextRestockWaitlistId < 1) {
+    store.nextRestockWaitlistId = store.restockWaitlist.reduce((m, item) => Math.max(m, Number(item.id) || 0), 0) + 1
+  }
+
   if (!Array.isArray(store.cashClosings)) {
     store.cashClosings = []
     store.nextCashClosingId = 1
+  }
+
+  const replaceLegacyGeo = (text) => {
+    if (typeof text !== 'string' || !text) return text
+    return text
+      .replace(/Showroom Plateau,\s*Dakar/gi, 'Showroom Ouaga 2000, Ouagadougou')
+      .replace(/Atelier & Showroom Plateau,\s*Dakar/gi, 'Atelier & Showroom Ouaga 2000, Ouagadougou')
+      .replace(/Vente comptoir Dakar/gi, 'Vente comptoir Ouagadougou')
+      .replace(/Coursier Dakar Plateau/gi, 'Coursier Ouaga 2000')
+      .replace(/Dakar Plateau/gi, 'Ouaga 2000')
+      .replace(/showroom Plateau/gi, 'showroom Ouaga 2000')
+      .replace(/atelier Plateau/gi, 'atelier Ouaga 2000')
+      .replace(/\bDakar\b/g, 'Ouagadougou')
+      .replace(/\bSénégal\b/g, 'Burkina Faso')
+      .replace(/\bThiès\b/g, 'Bobo-Dioulasso')
+      .replace(/\bSaint-Louis\b/g, 'Koudougou')
+      .replace(/\+221 77 000 00 /g, '+226 70 00 00 ')
+      .replace(/\+221 77 (\d{3}) (\d{2}) (\d{2})/g, '+226 70 $1 $2 $3')
+  }
+
+  const migrateFields = (obj, keys) => {
+    if (!obj || typeof obj !== 'object') return
+    for (const k of keys) {
+      if (typeof obj[k] === 'string') {
+        const next = replaceLegacyGeo(obj[k])
+        if (next !== obj[k]) {
+          obj[k] = next
+          storeMigrated = true
+        }
+      } else if (Array.isArray(obj[k])) {
+        obj[k] = obj[k].map((item) => {
+          if (typeof item !== 'string') return item
+          const next = replaceLegacyGeo(item)
+          if (next !== item) storeMigrated = true
+          return next
+        })
+      }
+    }
+  }
+
+  for (const lead of store.crmLeads || []) {
+    if (lead?.demo === 1) {
+      migrateFields(lead, ['telephone', 'ville', 'pays', 'notes'])
+    }
+  }
+  for (const order of store.orders || []) {
+    migrateFields(order, ['customer_phone', 'delivery_method', 'notes'])
+  }
+  for (const meeting of store.meetings || []) {
+    migrateFields(meeting, ['location', 'notes'])
+  }
+  for (const product of store.products || []) {
+    migrateFields(product, ['description'])
+  }
+  for (const thread of store.messageThreads || []) {
+    for (const msg of thread?.messages || []) {
+      migrateFields(msg, ['text'])
+    }
+  }
+  for (const email of store.emails || []) {
+    migrateFields(email, ['subject', 'preview'])
+    for (const msg of email?.messages || []) {
+      migrateFields(msg, ['body'])
+    }
+  }
+  for (const msg of store.teamMessages || []) {
+    migrateFields(msg, ['text'])
+  }
+  for (const notif of store.teamNotifications || []) {
+    migrateFields(notif, ['preview', 'title'])
+  }
+  for (const worker of store.workers || []) {
+    migrateFields(worker, ['phone', 'location', 'title', 'role', 'bio', 'specialties'])
+  }
+  for (const note of store.notes || []) {
+    migrateFields(note, ['title', 'content'])
+  }
+  for (const task of store.tasks || []) {
+    migrateFields(task, ['title', 'description'])
+  }
+  for (const entry of store.restockWaitlist || []) {
+    migrateFields(entry, ['notes', 'customer_phone'])
+  }
+  migrateFields(store.settings, ['email_signature'])
+
+  if (storeMigrated && !config) {
+    try {
+      await saveStore(store)
+    } catch {
+      // Ignore save error during passive migration read
+    }
   }
 
   return store
@@ -2153,6 +2327,13 @@ export async function getWorkspaceCounts() {
   }
   const ownerWorker = store.workers.find((w) => w.space === 'proprietaire')
 
+  const waitlistEval = evaluateRestockWaitlist(
+    store.restockWaitlist || [],
+    store.products || [],
+    store.orders || [],
+    store.crmLeads || []
+  )
+
   return {
     inboxUnread: store.inboxItems.filter((item) => item.unread && !item.archived).length,
     teamUnread: (ownerWorker ? teamUnreadByMember[ownerWorker.id] : 0) || 0,
@@ -2166,6 +2347,8 @@ export async function getWorkspaceCounts() {
     leadCount: store.crmLeads.length,
     productsCount: store.products.length,
     lowStockCount: store.products.filter((p) => (Number(p.stock) || 0) <= 3).length,
+    restockReadyCount: waitlistEval.summary.readyToNotifyCount,
+    restockWaitingCount: waitlistEval.summary.totalWaiting,
     ordersActive: store.orders.filter((o) => o.status !== 'livree' && o.status !== 'annulee').length,
     openTickets: store.supportTickets.filter((t) => t.status !== 'resolu').length,
   }
@@ -2354,7 +2537,7 @@ export async function createMeeting(data) {
     lead_id: data.lead_id ? Number(data.lead_id) : null,
     lead_name: String(data.lead_name || '').trim(),
     type: data.type || 'Essayage showroom',
-    location: String(data.location || '').trim() || 'Showroom Plateau, Dakar',
+    location: String(data.location || '').trim() || 'Showroom Ouaga 2000, Ouagadougou',
     date: data.date || isoDaysOffset(0).slice(0, 10),
     start_time: data.start_time || '15:00',
     end_time: data.end_time || '15:45',
@@ -2491,7 +2674,7 @@ export async function createProduct(data, { allowCostEdit = true } = {}) {
   const name = String(data.name || '').trim()
   if (!name) throw new Error('Le nom du produit est requis')
   const price = Math.max(0, Number(data.price) || 0)
-  const stock = Math.max(0, Number(data.stock) || 0)
+  const rawStock = Math.max(0, Number(data.stock) || 0)
   const costPrice = allowCostEdit && data.cost_price !== undefined && data.cost_price !== '' && data.cost_price !== null
     ? Math.max(0, Number(data.cost_price) || 0)
     : null
@@ -2499,6 +2682,10 @@ export async function createProduct(data, { allowCostEdit = true } = {}) {
   const rawVariants = String(data.variants || '').trim() || 'S, M, L'
   const photos = normalizeProductPhotos(data.photos, rawVariants)
   const variants = photos.length > 0 ? syncColorsToVariants(rawVariants, photos) : rawVariants
+  const sizeStocks = normalizeProductSizeStocks(data.size_stocks, variants, rawStock)
+  const stock = data.size_stocks && typeof data.size_stocks === 'object'
+    ? Object.values(sizeStocks).reduce((sum, qty) => sum + (Number(qty) || 0), 0)
+    : rawStock
   const product = {
     id,
     sku: String(data.sku || '').trim() || `ML-ART-${String(id).padStart(2, '0')}`,
@@ -2507,6 +2694,7 @@ export async function createProduct(data, { allowCostEdit = true } = {}) {
     price,
     cost_price: costPrice,
     stock,
+    size_stocks: sizeStocks,
     variants,
     description: String(data.description || '').trim(),
     photos,
@@ -2535,15 +2723,41 @@ export async function updateProduct(id, updates, { allowCostEdit = true } = {}) 
       ? null
       : Math.max(0, Number(updates.cost_price) || 0)
   }
-  if (updates.stock !== undefined) product.stock = Math.max(0, Number(updates.stock) || 0)
   if (updates.variants !== undefined) product.variants = String(updates.variants)
-  if (updates.description !== undefined) product.description = String(updates.description)
   if (updates.photos !== undefined) {
     product.photos = normalizeProductPhotos(updates.photos, product.variants)
     if (product.photos.length > 0 && updates.syncColors !== false) {
       product.variants = syncColorsToVariants(product.variants, product.photos)
     }
   }
+  if (updates.size_stocks && typeof updates.size_stocks === 'object') {
+    const normalizedSizes = normalizeProductSizeStocks(updates.size_stocks, product.variants, updates.stock ?? product.stock)
+    product.size_stocks = normalizedSizes
+    product.stock = Object.values(normalizedSizes).reduce((sum, qty) => sum + (Number(qty) || 0), 0)
+  } else if (updates.stock !== undefined) {
+    const nextTotal = Math.max(0, Number(updates.stock) || 0)
+    const currentSizes = normalizeProductSizeStocks(product.size_stocks, product.variants, product.stock)
+    const sizeKeys = Object.keys(currentSizes)
+    let currentSum = sizeKeys.reduce((sum, k) => sum + (Number(currentSizes[k]) || 0), 0)
+    if (sizeKeys.length > 0 && currentSum !== nextTotal) {
+      while (currentSum < nextTotal) {
+        const minKey = sizeKeys.reduce((best, k) => (currentSizes[k] < currentSizes[best] ? k : best), sizeKeys[0])
+        currentSizes[minKey] += 1
+        currentSum += 1
+      }
+      while (currentSum > nextTotal) {
+        const maxKey = sizeKeys.reduce((best, k) => (currentSizes[k] > currentSizes[best] ? k : best), sizeKeys[0])
+        if (currentSizes[maxKey] <= 0) break
+        currentSizes[maxKey] -= 1
+        currentSum -= 1
+      }
+    }
+    product.size_stocks = currentSizes
+    product.stock = nextTotal
+  } else if (updates.variants !== undefined) {
+    product.size_stocks = normalizeProductSizeStocks(product.size_stocks, product.variants, product.stock)
+  }
+  if (updates.description !== undefined) product.description = String(updates.description)
   if (updates.active !== undefined) product.active = Boolean(updates.active)
   product.updated_at = new Date().toISOString()
   await saveStore(store)
@@ -2618,7 +2832,7 @@ export async function createOrder(data, { allowBelowCost = false, canSeeExactMar
     customer_name: customerName,
     customer_phone: String(data.customer_phone || '').trim(),
     channel: data.channel || 'whatsapp',
-    delivery_method: String(data.delivery_method || '').trim() || 'Showroom Plateau, Dakar',
+    delivery_method: String(data.delivery_method || '').trim() || 'Showroom Ouaga 2000, Ouagadougou',
     status,
     stockDeducted: shouldDeductPhysicalNow,
     discount_cfa: guardrail.discountCfa || 0,
@@ -3419,3 +3633,109 @@ export async function createCashClosing(payload = {}, member = null) {
   await saveStore(store)
   return closing
 }
+
+// --- Module 5: Liste d'Attente Réassort (Back-in-Stock Alerts) ---
+export async function getRestockWaitlist() {
+  const store = await getStore()
+  return (store.restockWaitlist || [])
+    .slice()
+    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+}
+
+export async function createRestockWaitlistEntry(data = {}, member = null) {
+  const store = await getStore()
+  if (!Array.isArray(store.restockWaitlist)) {
+    store.restockWaitlist = []
+    store.nextRestockWaitlistId = 1
+  }
+
+  const productId = data.product_id ? Number(data.product_id) : null
+  const product = productId ? store.products.find((p) => p.id === productId) : null
+  if (!product && !String(data.product_name || '').trim()) {
+    throw new Error('Veuillez sélectionner un article pour la liste d’attente.')
+  }
+
+  let lead = data.lead_id ? store.crmLeads.find((l) => l.id === Number(data.lead_id)) : null
+  const customerName = String(data.customer_name || lead?.nom || '').trim()
+  const customerPhone = String(data.customer_phone || lead?.telephone || '').trim()
+
+  if (!customerName && !customerPhone) {
+    throw new Error('Renseignez le nom ou le téléphone WhatsApp de la cliente.')
+  }
+
+  const desiredSize = String(data.desired_size || '').trim().toUpperCase()
+  const desiredColor = String(data.desired_color || '').trim()
+  const notes = String(data.notes || '').trim()
+  const now = new Date().toISOString()
+
+  if (!lead && data.create_lead && customerPhone) {
+    const newLeadId = await createLead({
+      nom: customerName || 'Cliente réassort',
+      telephone: customerPhone,
+      source: 'boutique',
+      statut: 'a_contacter',
+      montant_potentiel: product ? Number(product.price) || 0 : 0,
+      produit: product?.name || String(data.product_name || '').trim(),
+      variante: [desiredSize, desiredColor].filter(Boolean).join(' · '),
+      ville: 'Ouagadougou',
+      pays: 'Burkina Faso',
+      responsable: member?.shortName || member?.name || 'MARYLINE',
+      prochaine_action: `Prévenir dès réassort (${desiredSize || 'Standard'})`,
+      notes: notes || 'Ajoutée depuis la liste d’attente réassort.',
+    })
+    lead = store.crmLeads.find((l) => l.id === Number(newLeadId)) || null
+  }
+
+  const id = store.nextRestockWaitlistId++
+  const entry = {
+    id,
+    product_id: product ? product.id : productId,
+    product_name: product?.name || String(data.product_name || '').trim(),
+    lead_id: lead ? lead.id : (data.lead_id ? Number(data.lead_id) : null),
+    customer_name: customerName || 'Cliente boutique',
+    customer_phone: customerPhone,
+    desired_size: desiredSize,
+    desired_color: desiredColor,
+    notes,
+    status: 'waiting',
+    created_at: now,
+    notified_at: null,
+    recorded_by: member?.shortName || member?.name || String(data.recorded_by || 'MARYLINE'),
+  }
+
+  store.restockWaitlist.unshift(entry)
+  await saveStore(store)
+  return entry
+}
+
+export async function updateRestockWaitlistEntry(id, updates = {}) {
+  const store = await getStore()
+  if (!Array.isArray(store.restockWaitlist)) return null
+  const entry = store.restockWaitlist.find((item) => item.id === Number(id))
+  if (!entry) return null
+
+  if (updates.status !== undefined && ['waiting', 'notified', 'converted'].includes(updates.status)) {
+    entry.status = updates.status
+    if (updates.status === 'notified') {
+      entry.notified_at = new Date().toISOString()
+    } else if (updates.status === 'waiting') {
+      entry.notified_at = null
+    }
+  }
+  if (updates.desired_size !== undefined) entry.desired_size = String(updates.desired_size).trim().toUpperCase()
+  if (updates.desired_color !== undefined) entry.desired_color = String(updates.desired_color).trim()
+  if (updates.notes !== undefined) entry.notes = String(updates.notes).trim()
+  if (updates.customer_name !== undefined) entry.customer_name = String(updates.customer_name).trim() || entry.customer_name
+  if (updates.customer_phone !== undefined) entry.customer_phone = String(updates.customer_phone).trim()
+
+  await saveStore(store)
+  return entry
+}
+
+export async function deleteRestockWaitlistEntry(id) {
+  const store = await getStore()
+  if (!Array.isArray(store.restockWaitlist)) return
+  store.restockWaitlist = store.restockWaitlist.filter((item) => item.id !== Number(id))
+  await saveStore(store)
+}
+

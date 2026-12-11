@@ -5,6 +5,7 @@ import ProductPhotoCarousel from '../components/ProductPhotoCarousel'
 import ProductPhotoManager from '../components/ProductPhotoManager'
 import WhatsappFollowUpModal from '../components/WhatsappFollowUpModal'
 import {
+  BellIcon,
   ChevronIcon,
   CloseIcon,
   CustomersIcon,
@@ -25,12 +26,14 @@ import {
   computeProductMargin,
   computeProductSizeStockDetails,
   computeProductStockBreakdown,
+  evaluateRestockWaitlist,
   filterProducts,
   formatCfa,
   formatCompactCfa,
   getAvatarGradient,
   getInitials,
   matchCustomersForProduct,
+  parseProductVariantSizes,
 } from '../lib/crm-metrics'
 import {
   getNextCarouselIndex,
@@ -47,6 +50,7 @@ export default function ProductsPage() {
   const [products, setProducts] = useState([])
   const [orders, setOrders] = useState([])
   const [leads, setLeads] = useState([])
+  const [waitlist, setWaitlist] = useState([])
   const [counts, setCounts] = useState(null)
   const [serverCanViewMargins, setServerCanViewMargins] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -63,12 +67,25 @@ export default function ProductsPage() {
     cost_price: '',
     stock: '5',
     variants: '',
+    size_stocks: {},
     description: '',
     photos: [],
   })
   const [saving, setSaving] = useState(false)
   const [lightbox, setLightbox] = useState(null)
   const [matchModal, setMatchModal] = useState(null) // { product, matches, isNewArrival }
+  const [waitlistModal, setWaitlistModal] = useState(null) // { product: product | null }
+  const [waitlistForm, setWaitlistForm] = useState({
+    product_id: '',
+    lead_id: '',
+    customer_name: '',
+    customer_phone: '',
+    desired_size: '',
+    desired_color: '',
+    notes: '',
+    create_lead: true,
+  })
+  const [savingWaitlist, setSavingWaitlist] = useState(false)
   const [whatsappTarget, setWhatsappTarget] = useState(null) // { lead, initialMessage }
   const [leadEditorOpen, setLeadEditorOpen] = useState(false)
   const [notice, setNotice] = useState('')
@@ -77,10 +94,11 @@ export default function ProductsPage() {
 
   const loadData = useCallback(async () => {
     try {
-      const [pRes, oRes, lRes] = await Promise.all([
+      const [pRes, oRes, lRes, wRes] = await Promise.all([
         authFetch('/api/products'),
         authFetch('/api/orders'),
         authFetch('/api/leads'),
+        authFetch('/api/restock-waitlist'),
       ])
       if (pRes.ok) {
         const data = await pRes.json()
@@ -90,6 +108,7 @@ export default function ProductsPage() {
       }
       if (oRes.ok) setOrders((await oRes.json()).orders || [])
       if (lRes.ok) setLeads((await lRes.json()).leads || [])
+      if (wRes.ok) setWaitlist((await wRes.json()).waitlist || [])
     } finally {
       setLoading(false)
     }
@@ -101,12 +120,17 @@ export default function ProductsPage() {
 
   function flash(msg) {
     setNotice(msg)
-    window.setTimeout(() => setNotice(''), 3200)
+    window.setTimeout(() => setNotice(''), 3800)
   }
 
   const stockBreakdown = useMemo(
     () => computeProductStockBreakdown(products, orders, leads),
     [products, orders, leads]
+  )
+
+  const waitlistEval = useMemo(
+    () => evaluateRestockWaitlist(waitlist, products, orders, leads),
+    [waitlist, products, orders, leads]
   )
 
   const visibleProducts = useMemo(() => {
@@ -117,9 +141,13 @@ export default function ProductsPage() {
       const avail = sb ? sb.availableStock : Number(p.stock) || 0
       if (stockFilter === 'in_stock') return avail > 0
       if (stockFilter === 'low') return avail <= 3
+      if (stockFilter === 'waitlist') {
+        const w = waitlistEval.byProductId[p.id]
+        return Boolean(w && (w.readyCount > 0 || w.waitingCount > 0))
+      }
       return true
     })
-  }, [products, category, stockFilter, search, stockBreakdown])
+  }, [products, category, stockFilter, search, stockBreakdown, waitlistEval])
 
   const summary = useMemo(() => computeCatalogSummary(products, orders), [products, orders])
 
@@ -173,10 +201,12 @@ export default function ProductsPage() {
   }, [lightbox?.product?.id, lightbox?.autoPlay, lightboxSlides.length])
 
   useEffect(() => {
-    if (!modalOpen && !lightbox && !matchModal) return undefined
+    if (!modalOpen && !lightbox && !matchModal && !waitlistModal) return undefined
     function handleKeyDown(e) {
       if (e.key === 'Escape') {
-        if (matchModal) setMatchModal(null)
+        if (whatsappTarget) return
+        if (waitlistModal) setWaitlistModal(null)
+        else if (matchModal) setMatchModal(null)
         else if (lightbox) setLightbox(null)
         else if (modalOpen) setModalOpen(false)
       } else if (lightbox && lightboxSlides.length > 1) {
@@ -197,7 +227,7 @@ export default function ProductsPage() {
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [modalOpen, lightbox, matchModal, lightboxSlides.length])
+  }, [modalOpen, lightbox, matchModal, waitlistModal, whatsappTarget, lightboxSlides.length])
 
   function openNewModal() {
     setEditing(null)
@@ -246,6 +276,25 @@ export default function ProductsPage() {
     }
   }
 
+  function openWaitlistModal(product = null, preferredSize = '') {
+    const targetProduct = product || products[0] || null
+    const parsedSizes = targetProduct ? parseProductVariantSizes(targetProduct.variants) : []
+    const zeroSize = targetProduct
+      ? computeProductSizeStockDetails(targetProduct).find((s) => s.stock === 0)?.size || ''
+      : ''
+    setWaitlistForm({
+      product_id: targetProduct ? String(targetProduct.id) : '',
+      lead_id: '',
+      customer_name: '',
+      customer_phone: '',
+      desired_size: preferredSize || zeroSize || parsedSizes[0] || '',
+      desired_color: '',
+      notes: '',
+      create_lead: true,
+    })
+    setWaitlistModal({ product })
+  }
+
   async function handleSaveProduct(e) {
     e.preventDefault()
     if (!form.name.trim() || saving) return
@@ -258,6 +307,7 @@ export default function ProductsPage() {
         category: form.category,
         price: Number(form.price) || 0,
         stock: Number(form.stock) || 0,
+        size_stocks: form.size_stocks,
         variants: form.variants,
         description: form.description,
         photos: form.photos,
@@ -270,7 +320,8 @@ export default function ProductsPage() {
       })
       if (res.ok) {
         const data = await res.json()
-        setProducts(data.products || [])
+        const nextProducts = data.products || []
+        setProducts(nextProducts)
         setCounts(data.counts || null)
         setServerCanViewMargins(Boolean(data.canViewMargins))
         setModalOpen(false)
@@ -282,8 +333,17 @@ export default function ProductsPage() {
           } else {
             flash('Produit ajouté au catalogue.')
           }
+        } else if (editing && data.product) {
+          const updatedEval = evaluateRestockWaitlist(waitlist, nextProducts, orders, leads)
+          const readyForProduct = updatedEval.byProductId[data.product.id]?.readyEntries || []
+          if (readyForProduct.length > 0) {
+            openWaitlistModal(data.product)
+            flash(`Réassort détecté · ${readyForProduct.length} cliente(s) en attente à prévenir sur WhatsApp !`)
+          } else {
+            flash('Produit, tailles et photos mis à jour.')
+          }
         } else {
-          flash(editing ? 'Produit et photos mis à jour.' : 'Produit ajouté au catalogue.')
+          flash('Produit ajouté au catalogue.')
         }
       } else {
         flash('Impossible d’enregistrer le produit. Vérifiez la taille des images.')
@@ -302,8 +362,115 @@ export default function ProductsPage() {
     })
     if (res.ok) {
       const data = await res.json()
-      setProducts(data.products || [])
+      const nextProducts = data.products || []
+      setProducts(nextProducts)
       setCounts(data.counts || null)
+      if (delta > 0) {
+        const updatedEval = evaluateRestockWaitlist(waitlist, nextProducts, orders, leads)
+        const readyForProduct = updatedEval.byProductId[product.id]?.readyEntries || []
+        if (readyForProduct.length > 0) {
+          flash(`Stock mis à jour · ${readyForProduct.length} cliente(s) en attente à prévenir !`)
+        }
+      }
+    }
+  }
+
+  async function handleCreateWaitlistEntry(e) {
+    e.preventDefault()
+    if (savingWaitlist) return
+    const targetProductId = waitlistModal?.product?.id || waitlistForm.product_id
+    if (!targetProductId) {
+      flash('Sélectionnez un produit pour enregistrer la demande.')
+      return
+    }
+    if (!waitlistForm.customer_name.trim() && !waitlistForm.customer_phone.trim()) {
+      flash('Renseignez le nom ou le numéro WhatsApp de la cliente.')
+      return
+    }
+    setSavingWaitlist(true)
+    try {
+      const res = await authFetch('/api/restock-waitlist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          product_id: Number(targetProductId),
+          lead_id: waitlistForm.lead_id ? Number(waitlistForm.lead_id) : null,
+          customer_name: waitlistForm.customer_name,
+          customer_phone: waitlistForm.customer_phone,
+          desired_size: waitlistForm.desired_size,
+          desired_color: waitlistForm.desired_color,
+          notes: waitlistForm.notes,
+          create_lead: waitlistForm.create_lead,
+        }),
+      })
+      if (res.ok) {
+        const data = await res.json()
+        setWaitlist(data.waitlist || [])
+        if (data.counts) setCounts(data.counts)
+        setWaitlistForm((prev) => ({
+          ...prev,
+          lead_id: '',
+          customer_name: '',
+          customer_phone: '',
+          desired_color: '',
+          notes: '',
+        }))
+        if (waitlistForm.create_lead) {
+          const lRes = await authFetch('/api/leads')
+          if (lRes.ok) setLeads((await lRes.json()).leads || [])
+        }
+        flash('Cliente ajoutée à la liste d’attente réassort.')
+      } else {
+        const err = await res.json().catch(() => ({}))
+        flash(err.error || 'Impossible d’enregistrer la demande de réassort.')
+      }
+    } finally {
+      setSavingWaitlist(false)
+    }
+  }
+
+  async function handleUpdateWaitlistStatus(entryId, nextStatus) {
+    const res = await authFetch('/api/restock-waitlist', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: entryId, status: nextStatus }),
+    })
+    if (res.ok) {
+      const data = await res.json()
+      setWaitlist(data.waitlist || [])
+      if (data.counts) setCounts(data.counts)
+    }
+  }
+
+  async function handleDeleteWaitlistEntry(entryId) {
+    const res = await authFetch('/api/restock-waitlist', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: entryId }),
+    })
+    if (res.ok) {
+      const data = await res.json()
+      setWaitlist(data.waitlist || [])
+      if (data.counts) setCounts(data.counts)
+      flash('Demande retirée de la liste d’attente.')
+    }
+  }
+
+  function handleNotifyWaitlistWhatsapp(entry) {
+    setWhatsappTarget({
+      lead: {
+        id: entry.lead_id,
+        nom: entry.customer_name,
+        telephone: entry.customer_phone,
+        produit: entry.product_name,
+        variante: [entry.desired_size, entry.desired_color].filter(Boolean).join(' · '),
+        montant_potentiel: Number(entry.product?.price) || 0,
+        statut: 'a_contacter',
+      },
+      initialMessage: entry.suggestedMessage,
+    })
+    if (entry.status === 'waiting') {
+      handleUpdateWaitlistStatus(entry.id, 'notified')
     }
   }
 
@@ -356,14 +523,33 @@ export default function ProductsPage() {
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={openNewModal}
-          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-slate-800 hover:bg-white whitespace-nowrap shrink-0 accordee-transition"
-        >
-          <PlusIcon className="w-3.5 h-3.5" />
-          <span>Nouvel arrivage / produit</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => openWaitlistModal(null)}
+            className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-medium whitespace-nowrap shrink-0 accordee-transition ${
+              waitlistEval.summary.readyToNotifyCount > 0
+                ? 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm'
+                : 'liquid-glass-pill text-slate-800 hover:bg-white'
+            }`}
+          >
+            <BellIcon className="w-3.5 h-3.5" />
+            <span>
+              {waitlistEval.summary.readyToNotifyCount > 0
+                ? `Réassort prêt (${waitlistEval.summary.readyToNotifyCount})`
+                : `Liste d’attente (${waitlistEval.summary.totalWaiting})`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openNewModal}
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-slate-800 hover:bg-white whitespace-nowrap shrink-0 accordee-transition"
+          >
+            <PlusIcon className="w-3.5 h-3.5" />
+            <span>Nouvel arrivage / produit</span>
+          </button>
+        </div>
       </div>
 
       {/* KPI Strip + Search Bar */}
@@ -390,6 +576,36 @@ export default function ProductsPage() {
           </div>
         </div>
 
+        {/* Back-in-Stock Ready Notification Banner */}
+        {waitlistEval.summary.readyToNotifyCount > 0 && (
+          <div className="p-4 rounded-2xl bg-emerald-50/90 border border-emerald-200/90 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <BellIcon className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[13px] font-semibold text-emerald-950">
+                  Réassort prêt · {waitlistEval.summary.readyToNotifyCount} cliente{waitlistEval.summary.readyToNotifyCount > 1 ? 's' : ''} à prévenir sur WhatsApp
+                </div>
+                <p className="text-[12px] text-emerald-800 mt-0.5 truncate">
+                  {waitlistEval.readyItems
+                    .slice(0, 2)
+                    .map((item) => `${item.customer_name} (${item.product_name}${item.desired_size ? ` · ${item.desired_size}` : ''})`)
+                    .join(' · ')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => openWaitlistModal(null)}
+              className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-semibold whitespace-nowrap shrink-0 accordee-transition"
+            >
+              <WhatsappIcon className="w-3.5 h-3.5" />
+              <span>Voir &amp; prévenir</span>
+            </button>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-3">
           <label className="flex items-center gap-2 h-9 px-3 rounded-xl liquid-glass-input w-full sm:w-72">
             <SearchIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -410,6 +626,7 @@ export default function ProductsPage() {
             <option value="all">Tous les stocks</option>
             <option value="in_stock">Disponibles immédiatement</option>
             <option value="low">Disponible faible (≤ 3)</option>
+            <option value="waitlist">Avec liste d’attente réassort</option>
           </select>
         </div>
 
@@ -448,6 +665,10 @@ export default function ProductsPage() {
 
               const margin = showMargins ? computeProductMargin(product) : { hasCost: false }
               const matches = matchesByProductId[product.id] || []
+              const prodWaitlist = waitlistEval.byProductId[product.id] || {
+                waitingCount: 0,
+                readyCount: 0,
+              }
 
               return (
                 <article
@@ -487,14 +708,26 @@ export default function ProductsPage() {
                           Variantes : <span className="text-slate-700 font-medium">{product.variants || 'Standard'}</span>
                         </div>
                         <div className="flex flex-wrap gap-1.5 pt-0.5">
-                          {computeProductSizeStockDetails(product).map((s) => (
-                            <span
-                              key={s.size}
-                              className="text-[11px] font-mono-num px-2 py-0.5 rounded-md bg-white/70 border border-slate-200/85 text-slate-800"
-                            >
-                              <strong>{s.size}</strong> : {s.stock} dispo
-                            </span>
-                          ))}
+                          {computeProductSizeStockDetails(product).map((s) =>
+                            s.stock === 0 ? (
+                              <button
+                                key={s.size}
+                                type="button"
+                                onClick={() => openWaitlistModal(product, s.size)}
+                                title={`Mettre une cliente en liste d’attente pour la taille ${s.size}`}
+                                className="text-[11px] font-mono-num px-2 py-0.5 rounded-md bg-rose-50/90 border border-rose-200 text-rose-700 hover:bg-rose-100 accordee-transition"
+                              >
+                                <strong>{s.size}</strong> : 0 · +Attente
+                              </button>
+                            ) : (
+                              <span
+                                key={s.size}
+                                className="text-[11px] font-mono-num px-2 py-0.5 rounded-md bg-white/70 border border-slate-200/85 text-slate-800"
+                              >
+                                <strong>{s.size}</strong> : {s.stock} dispo
+                              </span>
+                            )
+                          )}
                         </div>
                       </div>
 
@@ -514,69 +747,92 @@ export default function ProductsPage() {
                   </div>
 
                   <div className="pt-3 border-t border-emerald-950/[0.07] space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className={`text-[12px] font-semibold font-mono-num whitespace-nowrap ${stockColor}`}>
-                            {stockLabel}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => adjustStock(product, -1)}
-                            aria-label={`Diminuer stock ${product.name}`}
-                            className="w-7 h-7 sm:w-6 sm:h-6 rounded-md liquid-glass-pill text-[12px] font-semibold text-slate-700 hover:bg-white shrink-0"
-                          >
-                            -
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => adjustStock(product, 1)}
-                            aria-label={`Augmenter stock ${product.name}`}
-                            className="w-7 h-7 sm:w-6 sm:h-6 rounded-md liquid-glass-pill text-[12px] font-semibold text-slate-700 hover:bg-white shrink-0"
-                          >
-                            +
-                          </button>
-                        </div>
-                        <div className="text-[11px] font-mono-num text-slate-500 mt-0.5">
-                          {sb.reservedStock} réservé{sb.reservedStock > 1 ? 's' : ''} · {sb.physicalStock} physique{sb.physicalStock > 1 ? 's' : ''}
-                        </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className={`text-[12px] font-semibold font-mono-num whitespace-nowrap ${stockColor}`}>
+                          {stockLabel}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => adjustStock(product, -1)}
+                          aria-label={`Diminuer stock ${product.name}`}
+                          className="w-7 h-7 sm:w-6 sm:h-6 rounded-md liquid-glass-pill text-[12px] font-semibold text-slate-700 hover:bg-white shrink-0"
+                        >
+                          -
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => adjustStock(product, 1)}
+                          aria-label={`Augmenter stock ${product.name}`}
+                          className="w-7 h-7 sm:w-6 sm:h-6 rounded-md liquid-glass-pill text-[12px] font-semibold text-slate-700 hover:bg-white shrink-0"
+                        >
+                          +
+                        </button>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setMatchModal({ product, matches, isNewArrival: false })
-                        }
-                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-800 hover:bg-white whitespace-nowrap shrink-0"
-                      >
-                        <CustomersIcon className="w-3.5 h-3.5 text-emerald-700" />
-                        <span>Clients ({matches.length})</span>
-                      </button>
+                      <div className="text-[11px] font-mono-num text-slate-500 whitespace-nowrap">
+                        {sb.reservedStock} réservé{sb.reservedStock > 1 ? 's' : ''} · {sb.physicalStock} physique{sb.physicalStock > 1 ? 's' : ''}
+                      </div>
                     </div>
 
-                    <div className="flex items-center justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => router.push(`/orders?new=1&productId=${product.id}`)}
-                        className="h-8 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-800 hover:bg-white whitespace-nowrap shrink-0"
-                      >
-                        Commander
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(product, false)}
-                        className="h-8 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-700 hover:bg-white whitespace-nowrap shrink-0"
-                      >
-                        Éditer
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteProduct(product)}
-                        aria-label={`Supprimer ${product.name}`}
-                        className="w-8 h-8 rounded-lg liquid-glass-pill text-slate-400 hover:text-red-600 flex items-center justify-center shrink-0"
-                      >
-                        <TrashIcon className="w-3.5 h-3.5" />
-                      </button>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openWaitlistModal(product)}
+                          className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-[11.5px] font-medium whitespace-nowrap shrink-0 accordee-transition ${
+                            prodWaitlist.readyCount > 0
+                              ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                              : prodWaitlist.waitingCount > 0
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                                : 'liquid-glass-pill text-slate-700 hover:bg-white'
+                          }`}
+                        >
+                          <BellIcon className="w-3.5 h-3.5" />
+                          <span>
+                            {prodWaitlist.readyCount > 0
+                              ? `À prévenir (${prodWaitlist.readyCount})`
+                              : prodWaitlist.waitingCount > 0
+                                ? `Attente (${prodWaitlist.waitingCount})`
+                                : 'Réassort'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMatchModal({ product, matches, isNewArrival: false })
+                          }
+                          className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-800 hover:bg-white whitespace-nowrap shrink-0"
+                        >
+                          <CustomersIcon className="w-3.5 h-3.5 text-emerald-700" />
+                          <span>Clients ({matches.length})</span>
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => router.push(`/orders?new=1&productId=${product.id}`)}
+                          className="h-8 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-800 hover:bg-white whitespace-nowrap shrink-0"
+                        >
+                          Commander
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(product, false)}
+                          className="h-8 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-700 hover:bg-white whitespace-nowrap shrink-0"
+                        >
+                          Éditer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProduct(product)}
+                          aria-label={`Supprimer ${product.name}`}
+                          className="w-8 h-8 rounded-lg liquid-glass-pill text-slate-400 hover:text-red-600 flex items-center justify-center shrink-0"
+                        >
+                          <TrashIcon className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </article>
@@ -701,17 +957,15 @@ export default function ProductsPage() {
             )}
 
             <label className="block space-y-1">
-              <span className="text-[12px] font-medium text-slate-700">Tailles & coloris (synchronisés avec les photos)</span>
+              <span className="text-[12px] font-medium text-slate-700">Tailles &amp; coloris (synchronisés avec les photos)</span>
               <input
                 value={form.variants}
                 onChange={(e) => {
                   const newVariants = e.target.value
-                  const parsedSizes = newVariants.split('·')[0].split(/[,/]+/).map((s) => s.trim().toUpperCase()).filter(Boolean)
-                  const nextSizeStocks = { ...(form.size_stocks || {}) }
+                  const parsedSizes = parseProductVariantSizes(newVariants)
+                  const nextSizeStocks = {}
                   for (const s of parsedSizes) {
-                    if (nextSizeStocks[s] === undefined) {
-                      nextSizeStocks[s] = 1
-                    }
+                    nextSizeStocks[s] = form.size_stocks?.[s] !== undefined ? Number(form.size_stocks[s]) : 1
                   }
                   const total = parsedSizes.reduce((acc, sz) => acc + (Number(nextSizeStocks[sz]) || 0), 0)
                   setForm({
@@ -735,35 +989,31 @@ export default function ProductsPage() {
                   </span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {form.variants
-                    .split('·')[0]
-                    .split(/[,/]+/)
-                    .map((s) => s.trim().toUpperCase())
-                    .filter(Boolean)
-                    .map((sizeName) => {
-                      const qty = form.size_stocks?.[sizeName] ?? 1
-                      return (
-                        <div
-                          key={sizeName}
-                          className="flex items-center justify-between gap-1.5 p-2 rounded-lg bg-white/85 border border-slate-200/80"
-                        >
-                          <span className="text-[12px] font-mono-num font-bold text-slate-900">{sizeName}</span>
-                          <input
-                            type="number"
-                            min="0"
-                            value={qty}
-                            onChange={(e) => {
-                              const val = Math.max(0, Number(e.target.value) || 0)
-                              const nextStocks = { ...(form.size_stocks || {}), [sizeName]: val }
-                              const parsedSizes = form.variants.split('·')[0].split(/[,/]+/).map((s) => s.trim().toUpperCase()).filter(Boolean)
-                              const total = parsedSizes.reduce((acc, sz) => acc + (Number(nextStocks[sz]) || 0), 0)
-                              setForm({ ...form, size_stocks: nextStocks, stock: String(total) })
-                            }}
-                            className="w-16 h-7 px-2 rounded-md liquid-glass-input text-[12px] font-mono-num text-center outline-none"
-                          />
-                        </div>
-                      )
-                    })}
+                  {parseProductVariantSizes(form.variants).map((sizeName) => {
+                    const qty = form.size_stocks?.[sizeName] ?? 0
+                    return (
+                      <div
+                        key={sizeName}
+                        className="flex items-center justify-between gap-1.5 p-2 rounded-lg bg-white/85 border border-slate-200/80"
+                      >
+                        <span className="text-[12px] font-mono-num font-bold text-slate-900">{sizeName}</span>
+                        <input
+                          type="number"
+                          min="0"
+                          aria-label={`Stock taille ${sizeName}`}
+                          value={qty}
+                          onChange={(e) => {
+                            const val = Math.max(0, Number(e.target.value) || 0)
+                            const parsedSizes = parseProductVariantSizes(form.variants)
+                            const nextStocks = { ...(form.size_stocks || {}), [sizeName]: val }
+                            const total = parsedSizes.reduce((acc, sz) => acc + (Number(nextStocks[sz]) || 0), 0)
+                            setForm({ ...form, size_stocks: nextStocks, stock: String(total) })
+                          }}
+                          className="w-16 h-7 px-2 rounded-md liquid-glass-input text-[12px] font-mono-num text-center outline-none"
+                        />
+                      </div>
+                    )
+                  })}
                 </div>
               </div>
             )}
@@ -1095,6 +1345,351 @@ export default function ProductsPage() {
           </div>
         </div>
       )}
+
+      {/* Restock Waitlist Modal (Global or Per Product) */}
+      {waitlistModal && (() => {
+        const modalProduct = waitlistModal.product
+        const scopedEntries = modalProduct
+          ? waitlistEval.items.filter((i) => Number(i.product_id) === Number(modalProduct.id))
+          : waitlistEval.items
+        const selectedFormProduct =
+          modalProduct ||
+          products.find((p) => Number(p.id) === Number(waitlistForm.product_id)) ||
+          null
+        const formSizes = selectedFormProduct ? parseProductVariantSizes(selectedFormProduct.variants) : []
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/25 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+            aria-label={
+              modalProduct
+                ? `Liste d’attente réassort · ${modalProduct.name}`
+                : 'Liste d’attente réassort boutique'
+            }
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setWaitlistModal(null)
+            }}
+          >
+            <div className="w-full max-w-2xl max-h-[90vh] overflow-hidden liquid-glass-modal rounded-2xl flex flex-col">
+              <div className="px-5 py-4 border-b border-white/75 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-semibold text-emerald-800">
+                    Alertes Réassort · Showroom Ouagadougou
+                  </div>
+                  <h2 className="text-[16px] font-semibold text-slate-900 truncate mt-0.5">
+                    {modalProduct ? modalProduct.name : 'Liste d’attente réassort'}
+                  </h2>
+                  <p className="text-[12px] text-slate-600 mt-0.5">
+                    Notez les clientes intéressées par une taille épuisée et prévenez-les sur WhatsApp dès le retour en stock.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWaitlistModal(null)}
+                  aria-label="Fermer la liste d’attente réassort"
+                  className="w-8 h-8 rounded-lg liquid-glass-pill text-slate-600 hover:text-slate-900 flex items-center justify-center shrink-0"
+                >
+                  <CloseIcon className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-5 space-y-5 accordee-scroll">
+                {/* Waiting List Entries */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[13px] font-semibold text-slate-900">
+                      Clientes en liste d’attente ({scopedEntries.length})
+                    </h3>
+                    {scopedEntries.some((i) => i.isReadyToNotify) && (
+                      <span className="text-[11.5px] font-semibold text-emerald-700">
+                        {scopedEntries.filter((i) => i.isReadyToNotify).length} prête(s) à prévenir
+                      </span>
+                    )}
+                  </div>
+
+                  {scopedEntries.length === 0 ? (
+                    <div className="py-6 px-4 rounded-xl bg-white/55 border border-white/90 text-center space-y-1">
+                      <p className="text-[13px] text-slate-600">
+                        Aucune cliente enregistrée sur cette liste d’attente pour le moment.
+                      </p>
+                      <p className="text-[11.5px] text-slate-500">
+                        Utilisez le formulaire ci-dessous pour ne plus perdre une vente quand une taille manque.
+                      </p>
+                    </div>
+                  ) : (
+                    scopedEntries.map((entry) => {
+                      const statusMeta = entry.isReadyToNotify
+                        ? {
+                            label: `En stock${entry.sizeAvailable !== null ? ` (${entry.sizeAvailable} dispo)` : ''} · À prévenir`,
+                            cls: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+                          }
+                        : entry.status === 'notified'
+                          ? { label: 'Prévenue sur WhatsApp', cls: 'bg-slate-100 text-slate-700 border-slate-200' }
+                          : entry.status === 'converted'
+                            ? { label: 'Commande confirmée', cls: 'bg-blue-100 text-blue-800 border-blue-200' }
+                            : { label: 'En attente de réassort', cls: 'bg-amber-50 text-amber-800 border-amber-200' }
+
+                      return (
+                        <div
+                          key={entry.id}
+                          className={`p-3.5 rounded-xl border space-y-2.5 ${
+                            entry.isReadyToNotify
+                              ? 'bg-emerald-50/75 border-emerald-200'
+                              : 'bg-white/65 border-white/90'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[13.5px] font-semibold text-slate-900">
+                                  {entry.customer_name}
+                                </span>
+                                <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${statusMeta.cls}`}>
+                                  {statusMeta.label}
+                                </span>
+                              </div>
+                              <div className="text-[12px] text-slate-600 mt-0.5 font-mono-num">
+                                {entry.customer_phone || 'Sans numéro'}
+                                {!modalProduct && ` · ${entry.product_name}`}
+                                {entry.desired_size && ` · Taille ${entry.desired_size}`}
+                                {entry.desired_color && ` · ${entry.desired_color}`}
+                              </div>
+                              {entry.notes && (
+                                <p className="text-[11.5px] text-slate-600 mt-1">{entry.notes}</p>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleNotifyWaitlistWhatsapp(entry)}
+                                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap accordee-transition ${
+                                  entry.isReadyToNotify
+                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                    : 'liquid-glass-pill text-slate-800 hover:bg-white'
+                                }`}
+                              >
+                                <WhatsappIcon className="w-3.5 h-3.5" />
+                                <span>Prévenir sur WhatsApp</span>
+                              </button>
+
+                              {entry.status === 'notified' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateWaitlistStatus(entry.id, 'converted')}
+                                  className="h-8 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-blue-700 hover:bg-white whitespace-nowrap"
+                                >
+                                  Commandée
+                                </button>
+                              )}
+                              {entry.status !== 'waiting' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateWaitlistStatus(entry.id, 'waiting')}
+                                  className="h-8 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-600 hover:bg-white whitespace-nowrap"
+                                >
+                                  Réouvrir
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteWaitlistEntry(entry.id)}
+                                aria-label={`Retirer ${entry.customer_name} de la liste d’attente`}
+                                className="w-8 h-8 rounded-lg liquid-glass-pill text-slate-400 hover:text-red-600 flex items-center justify-center"
+                              >
+                                <TrashIcon className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+
+                {/* Add Customer to Waitlist Form */}
+                <form
+                  onSubmit={handleCreateWaitlistEntry}
+                  className="p-4 rounded-xl bg-white/75 border border-white/95 space-y-3"
+                >
+                  <h3 className="text-[13px] font-semibold text-slate-900">
+                    Ajouter une cliente à prévenir au réassort
+                  </h3>
+
+                  {!modalProduct && (
+                    <label className="block space-y-1">
+                      <span className="text-[11.5px] font-medium text-slate-700">Article demandé *</span>
+                      <select
+                        required
+                        value={waitlistForm.product_id}
+                        onChange={(e) => {
+                          const prod = products.find((p) => Number(p.id) === Number(e.target.value))
+                          const sizes = prod ? parseProductVariantSizes(prod.variants) : []
+                          setWaitlistForm((prev) => ({
+                            ...prev,
+                            product_id: e.target.value,
+                            desired_size: sizes[0] || '',
+                          }))
+                        }}
+                        className="w-full h-9 px-2.5 rounded-lg liquid-glass-input text-[12.5px] outline-none"
+                      >
+                        <option value="">Choisir un article…</option>
+                        {products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({formatCfa(p.price)})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+
+                  {leads.length > 0 && (
+                    <label className="block space-y-1">
+                      <span className="text-[11.5px] font-medium text-slate-700">
+                        Cliente existante (optionnel)
+                      </span>
+                      <select
+                        value={waitlistForm.lead_id}
+                        onChange={(e) => {
+                          const lead = leads.find((l) => Number(l.id) === Number(e.target.value))
+                          setWaitlistForm((prev) => ({
+                            ...prev,
+                            lead_id: e.target.value,
+                            customer_name: lead ? lead.nom || '' : prev.customer_name,
+                            customer_phone: lead ? lead.telephone || '' : prev.customer_phone,
+                          }))
+                        }}
+                        className="w-full h-9 px-2.5 rounded-lg liquid-glass-input text-[12.5px] outline-none"
+                      >
+                        <option value="">Nouvelle cliente / saisie libre…</option>
+                        {leads.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.nom || l.telephone} {l.telephone ? `(${l.telephone})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="block space-y-1">
+                      <span className="text-[11.5px] font-medium text-slate-700">Nom de la cliente *</span>
+                      <input
+                        required
+                        value={waitlistForm.customer_name}
+                        onChange={(e) =>
+                          setWaitlistForm((prev) => ({ ...prev, customer_name: e.target.value }))
+                        }
+                        placeholder="Ex. Salimata Ouédraogo"
+                        className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[12.5px] outline-none"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[11.5px] font-medium text-slate-700">Téléphone WhatsApp *</span>
+                      <input
+                        required
+                        value={waitlistForm.customer_phone}
+                        onChange={(e) =>
+                          setWaitlistForm((prev) => ({ ...prev, customer_phone: e.target.value }))
+                        }
+                        placeholder="+226 70 12 34 56"
+                        className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[12.5px] font-mono-num outline-none"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="block space-y-1">
+                        <span className="text-[11.5px] font-medium text-slate-700">Taille souhaitée</span>
+                        <input
+                          value={waitlistForm.desired_size}
+                          onChange={(e) =>
+                            setWaitlistForm((prev) => ({ ...prev, desired_size: e.target.value }))
+                          }
+                          placeholder="Ex. M, XL, 42"
+                          className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[12.5px] font-mono-num uppercase outline-none"
+                        />
+                      </label>
+                      {formSizes.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {formSizes.map((sz) => (
+                            <button
+                              key={sz}
+                              type="button"
+                              onClick={() =>
+                                setWaitlistForm((prev) => ({ ...prev, desired_size: sz }))
+                              }
+                              className={`px-2 py-0.5 rounded text-[11px] font-mono-num border accordee-transition ${
+                                waitlistForm.desired_size.toUpperCase() === sz
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              {sz}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <label className="block space-y-1">
+                      <span className="text-[11.5px] font-medium text-slate-700">Coloris souhaité</span>
+                      <input
+                        value={waitlistForm.desired_color}
+                        onChange={(e) =>
+                          setWaitlistForm((prev) => ({ ...prev, desired_color: e.target.value }))
+                        }
+                        placeholder="Ex. Beige sable, Cognac"
+                        className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[12.5px] outline-none"
+                      />
+                    </label>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11.5px] font-medium text-slate-700">Note vendeur</span>
+                    <input
+                      value={waitlistForm.notes}
+                      onChange={(e) =>
+                        setWaitlistForm((prev) => ({ ...prev, notes: e.target.value }))
+                      }
+                      placeholder="Ex. Passe en boutique vendredi après 16h"
+                      className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[12.5px] outline-none"
+                    />
+                  </label>
+
+                  {!waitlistForm.lead_id && (
+                    <label className="flex items-center gap-2 text-[12px] text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(waitlistForm.create_lead)}
+                        onChange={(e) =>
+                          setWaitlistForm((prev) => ({ ...prev, create_lead: e.target.checked }))
+                        }
+                        className="rounded border-slate-300 text-emerald-600"
+                      />
+                      <span>Enregistrer aussi cette cliente dans les prospects (Ouagadougou)</span>
+                    </label>
+                  )}
+
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="submit"
+                      disabled={savingWaitlist}
+                      className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg liquid-glass-btn-primary text-white text-[12.5px] font-semibold disabled:opacity-60"
+                    >
+                      <BellIcon className="w-3.5 h-3.5" />
+                      <span>{savingWaitlist ? 'Enregistrement…' : 'Ajouter à la liste d’attente'}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
 
       {whatsappTarget && (
         <WhatsappFollowUpModal

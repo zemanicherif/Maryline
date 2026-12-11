@@ -9,6 +9,18 @@ import {
   getStageMeta,
 } from '../lib/crm-metrics'
 
+function resolveDefaultAngle(lead) {
+  return lead?.ghostGroup ? (lead.isInStock ? 'stock' : 'reprise') : 'reprise'
+}
+
+function resolveInitialMessage(lead, initialMessage, angle) {
+  if (!lead) return ''
+  if (initialMessage) return String(initialMessage)
+  return lead.ghostGroup
+    ? buildGhostFollowUpMessage(lead, angle)
+    : buildWhatsappFollowUpMessage(lead)
+}
+
 export default function WhatsappFollowUpModal({
   lead,
   initialMessage = '',
@@ -17,26 +29,32 @@ export default function WhatsappFollowUpModal({
   onMarkFollowedUp,
 }) {
   const isGhost = Boolean(lead?.ghostGroup)
-  const [angle, setAngle] = useState('reprise')
-  const [message, setMessage] = useState('')
+  const [angle, setAngle] = useState(() => resolveDefaultAngle(lead))
+  const [message, setMessage] = useState(() =>
+    resolveInitialMessage(lead, initialMessage, resolveDefaultAngle(lead))
+  )
   const [copied, setCopied] = useState(false)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     if (!lead) return
-    const defaultAngle = lead.ghostGroup
-      ? (lead.isInStock ? 'stock' : 'reprise')
-      : 'reprise'
+    const defaultAngle = resolveDefaultAngle(lead)
     setAngle(defaultAngle)
-    setMessage(
-      initialMessage
-        ? String(initialMessage)
-        : lead.ghostGroup
-          ? buildGhostFollowUpMessage(lead, defaultAngle)
-          : buildWhatsappFollowUpMessage(lead)
-    )
+    setMessage(resolveInitialMessage(lead, initialMessage, defaultAngle))
     setCopied(false)
   }, [lead, initialMessage])
+
+  useEffect(() => {
+    if (!lead) return
+    function onKeyDown(e) {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onClose?.()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [lead, onClose])
 
   if (!lead) return null
 

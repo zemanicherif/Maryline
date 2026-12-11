@@ -1261,5 +1261,96 @@ test('computeCashClosingReconciliation calculates denominations, cash net, discr
   assert.ok(report.includes('Wave'))
 })
 
+test('Module 5: explicit per-size stocks and Restock Waitlist back-in-stock detection & Ouagadougou alerts', async () => {
+  const {
+    parseProductVariantSizes,
+    normalizeProductSizeStocks,
+    computeProductSizeStockDetails,
+    buildRestockAlertMessage,
+    evaluateRestockWaitlist,
+  } = await import('./crm-metrics.js')
+
+  // Range parsing (e.g. 40–45)
+  assert.deepEqual(parseProductVariantSizes('40–45 · Cognac'), ['40', '41', '42', '43', '44', '45'])
+
+  // Explicit size_stocks honors zeroed sizes instead of dividing evenly
+  const explicit = normalizeProductSizeStocks({ M: 2, L: 1, XL: 0 }, 'M, L, XL · Beige sable', 3)
+  assert.deepEqual(explicit, { M: 2, L: 1, XL: 0 })
+
+  const productWaitlist = [
+    {
+      id: 6,
+      name: 'Mocassins cuir grainé cognac',
+      price: 65000,
+      stock: 2,
+      variants: '40–45 · Cognac',
+      size_stocks: { '40': 1, '41': 1, '42': 0, '43': 0, '44': 0, '45': 0 },
+      active: true,
+    },
+    {
+      id: 5,
+      name: 'Ensemble deux pièces lin homme',
+      price: 74000,
+      stock: 4,
+      variants: 'M, L, XL · Beige sable',
+      size_stocks: { M: 2, L: 1, XL: 1 },
+      active: true,
+    },
+  ]
+
+  const details6 = computeProductSizeStockDetails(productWaitlist[0])
+  assert.equal(details6.find((d) => d.size === '42')?.stock, 0)
+  assert.equal(details6.find((d) => d.size === '40')?.stock, 1)
+
+  const waitlist = [
+    {
+      id: 1,
+      product_id: 6,
+      product_name: 'Mocassins cuir grainé cognac',
+      customer_name: 'Eva Traoré',
+      customer_phone: '+226 70 11 22 33',
+      desired_size: '42',
+      status: 'waiting',
+      created_at: '2026-12-09T10:00:00.000Z',
+    },
+    {
+      id: 2,
+      product_id: 5,
+      product_name: 'Ensemble deux pièces lin homme',
+      customer_name: 'Yasmin Ba',
+      customer_phone: '+226 70 00 00 08',
+      desired_size: 'XL',
+      desired_color: 'Beige sable',
+      status: 'waiting',
+      created_at: '2026-12-10T10:00:00.000Z',
+    },
+    {
+      id: 3,
+      product_id: 5,
+      product_name: 'Ensemble deux pièces lin homme',
+      customer_name: 'Aminata Diallo',
+      customer_phone: '+226 70 00 00 01',
+      desired_size: 'M',
+      status: 'notified',
+      created_at: '2026-12-08T10:00:00.000Z',
+    },
+  ]
+
+  const evaluated = evaluateRestockWaitlist(waitlist, productWaitlist, [], [])
+  assert.equal(evaluated.summary.total, 3)
+  assert.equal(evaluated.summary.totalWaiting, 2)
+  assert.equal(evaluated.summary.readyToNotifyCount, 1) // Only Yasmin Ba (XL restocked = 1)
+  assert.equal(evaluated.summary.notifiedCount, 1)
+  assert.equal(evaluated.readyItems[0].customer_name, 'Yasmin Ba')
+  assert.equal(evaluated.byProductId[6].waitingCount, 1)
+  assert.equal(evaluated.byProductId[6].readyCount, 0)
+  assert.equal(evaluated.byProductId[5].readyCount, 1)
+
+  const msg = buildRestockAlertMessage(waitlist[1], productWaitlist[1])
+  assert.ok(msg.includes('Yasmin Ba'))
+  assert.ok(msg.includes('Ouagadougou'))
+  assert.ok(msg.includes('XL'))
+})
+
 
 

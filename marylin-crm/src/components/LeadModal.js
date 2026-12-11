@@ -195,7 +195,7 @@ export function LeadEditorModal({ open, lead, onClose, onSaved }) {
               <input
                 value={form.telephone}
                 onChange={(e) => setForm({ ...form, telephone: e.target.value })}
-                placeholder="+221 77…"
+                placeholder="+226 70…"
                 className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] text-slate-900 focus:border-white outline-none"
               />
             </label>
@@ -324,7 +324,7 @@ export function LeadEditorModal({ open, lead, onClose, onSaved }) {
               <input
                 value={form.ville}
                 onChange={(e) => setForm({ ...form, ville: e.target.value })}
-                placeholder="Dakar, Abidjan…"
+                placeholder="Ouagadougou, Abidjan…"
                 className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] text-slate-900 focus:border-white outline-none"
               />
             </label>
@@ -333,7 +333,7 @@ export function LeadEditorModal({ open, lead, onClose, onSaved }) {
               <input
                 value={form.pays}
                 onChange={(e) => setForm({ ...form, pays: e.target.value })}
-                placeholder="Sénégal, Côte d’Ivoire…"
+                placeholder="Burkina Faso, Côte d’Ivoire…"
                 className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] text-slate-900 focus:border-white outline-none"
               />
             </label>

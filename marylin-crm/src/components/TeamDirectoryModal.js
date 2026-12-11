@@ -273,7 +273,7 @@ export default function TeamDirectoryModal({
                     type="tel"
                     value={form.phone}
                     onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                    placeholder="+221 77 ..."
+                    placeholder="+226 70 ..."
                     className="mt-1 w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] text-slate-900 outline-none"
                   />
                 </label>
