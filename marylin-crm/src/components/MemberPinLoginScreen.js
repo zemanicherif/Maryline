@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { LockIcon, MarylineHeroMark, ArrowRightIcon } from './Icons'
+import { LockIcon, MarylineHeroMark } from './Icons'
+import VelourBolsterButton from './VelourBolsterButton'
 
 export default function MemberPinLoginScreen({
   boutiqueName = 'MARYLINE',
@@ -146,14 +147,14 @@ export default function MemberPinLoginScreen({
             )}
           </div>
 
-          <button
+          <VelourBolsterButton
             type="submit"
             disabled={submitting || loading || !firstName.trim() || pin.length !== 4}
-            className="w-full h-11 px-5 rounded-xl liquid-glass-btn-primary text-white text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-45 accordee-transition"
-          >
-            <span>{submitting ? 'Vérification…' : 'Déverrouiller mon espace'}</span>
-            <ArrowRightIcon className="w-4 h-4" />
-          </button>
+            label={submitting ? 'Vérification…' : 'Déverrouiller mon espace'}
+            showArrow={!submitting}
+            fabric="#4B8A10"
+            textColor="#D9FFD4"
+          />
         </form>
       </div>
     </div>
