@@ -1352,5 +1352,135 @@ test('Module 5: explicit per-size stocks and Restock Waitlist back-in-stock dete
   assert.ok(msg.includes('XL'))
 })
 
+test('Feature #4: Tournée Coursiers COD computation, filtering, WhatsApp dispatch, and Caisse closing bridge', async () => {
+  const {
+    computeCourierDispatchSummary,
+    computeExpectedPaymentBreakdown,
+    computeOrderRemainingToCollect,
+    filterCourierTourOrders,
+    filterOrdersForClosingDate,
+    buildCourierWhatsAppDispatch,
+    buildClientCourierNotification,
+    inferOrderDeliveryZone,
+    inferOrderCourier,
+  } = await import('./crm-metrics.js')
+
+  const todayIso = '2026-12-11'
+  const tourOrders = [
+    {
+      id: 1,
+      order_number: 'CMD-2026-101',
+      customer_name: 'Aminata Diallo',
+      customer_phone: '+226 70 00 00 01',
+      delivery_method: 'Coursier Ouaga 2000',
+      delivery_zone: 'Ouaga 2000',
+      courier_name: 'Moussa (Coursier)',
+      payment_status: 'cod',
+      payment_method: 'especes',
+      amount_paid: 0,
+      status: 'expediee',
+      expected_date: '2026-12-11',
+      created_at: '2026-12-10T10:00:00Z',
+      items: [{ product_name: 'Chemise en lin', qty: 1 }],
+      total: 45000,
+    },
+    {
+      id: 2,
+      order_number: 'CMD-2026-102',
+      customer_name: 'Sonia Kouassi',
+      customer_phone: '+225 05 00 00 00 10',
+      delivery_method: 'Coursier Abidjan Cocody',
+      delivery_zone: 'Abidjan Express',
+      courier_name: 'DHL Express',
+      tracking_ref: 'DHL-88412',
+      payment_status: 'partial',
+      payment_method: 'wave',
+      amount_paid: 30000,
+      status: 'en_preparation',
+      expected_date: '2026-12-12',
+      created_at: '2026-12-11T08:00:00Z',
+      items: [{ product_name: 'Caftan brodé', qty: 1 }],
+      total: 72000,
+    },
+    {
+      id: 3,
+      order_number: 'CMD-2026-103',
+      customer_name: 'Clara Martin',
+      delivery_method: 'DHL Express Paris',
+      status: 'expediee',
+      created_at: '2026-12-09T10:00:00Z',
+      items: [{ product_name: 'Robe satin', qty: 1 }],
+      total: 85000,
+    },
+    {
+      id: 4,
+      order_number: 'CMD-2026-104',
+      customer_name: 'Mariam Sarr',
+      delivery_zone: 'Zone du Bois',
+      courier_name: 'Boubacar (Coursier)',
+      payment_status: 'paid',
+      payment_method: 'orange_money',
+      amount_paid: 62000,
+      status: 'livree',
+      collected_at: '2026-12-11T15:30:00Z',
+      created_at: '2026-12-09T10:00:00Z',
+      items: [{ product_name: 'Ensemble lin', qty: 1 }],
+      total: 62000,
+    },
+    {
+      id: 5,
+      order_number: 'CMD-2026-105',
+      customer_name: 'Client Annulé',
+      status: 'annulee',
+      payment_status: 'cod',
+      total: 50000,
+    },
+  ]
+
+  assert.equal(computeOrderRemainingToCollect(tourOrders[0]), 45000)
+  assert.equal(computeOrderRemainingToCollect(tourOrders[1]), 42000) // 72k - 30k partial
+  assert.equal(computeOrderRemainingToCollect(tourOrders[2]), 0) // DHL defaults to paid
+  assert.equal(computeOrderRemainingToCollect(tourOrders[3]), 0) // livree -> 0 remaining
+
+  assert.equal(inferOrderDeliveryZone(tourOrders[2]), 'DHL Express Paris')
+  assert.equal(inferOrderCourier(tourOrders[2]), 'DHL Express')
+
+  const summary = computeCourierDispatchSummary(tourOrders, todayIso)
+  assert.equal(summary.pendingDeliveriesCount, 3)
+  assert.equal(summary.inTransitCount, 2)
+  assert.equal(summary.codOrdersCount, 2)
+  assert.equal(summary.codToCollectCfa, 87000) // 45k + 42k
+  assert.equal(summary.deliveredTodayCount, 1)
+  assert.equal(summary.collectedTodayCfa, 62000)
+  assert.equal(summary.collectedTodayByMethod.orange_money, 62000)
+  assert.equal(summary.dhlCount, 2) // Abidjan + DHL Paris
+
+  const codOnly = filterCourierTourOrders(tourOrders, { filter: 'cod', todayIso })
+  assert.equal(codOnly.length, 2)
+  assert.equal(codOnly[0].order_number, 'CMD-2026-101')
+
+  const dhlOnly = filterCourierTourOrders(tourOrders, { filter: 'dhl', todayIso })
+  assert.equal(dhlOnly.length, 2)
+
+  // Cash register reconciliation picks up order #4 collected TODAY even though created Dec 9
+  const closingOrders = filterOrdersForClosingDate(tourOrders, todayIso)
+  assert.equal(closingOrders.length, 1)
+  assert.equal(closingOrders[0].order_number, 'CMD-2026-104')
+  const breakdown = computeExpectedPaymentBreakdown(closingOrders)
+  assert.equal(breakdown.orange_money, 62000)
+  assert.equal(breakdown.total, 62000)
+
+  const dispatchText = buildCourierWhatsAppDispatch(tourOrders, 'Moussa (Coursier)', '11/12/2026')
+  assert.ok(dispatchText.includes('CMD-2026-101'))
+  assert.ok(dispatchText.includes('Ouaga 2000'))
+  assert.ok(dispatchText.includes('87'))
+
+  const clientMsg = buildClientCourierNotification(tourOrders[0])
+  assert.ok(clientMsg.includes('Aminata'))
+  assert.ok(clientMsg.includes('Ouaga 2000'))
+  assert.ok(clientMsg.includes('45'))
+})
+
+
 
 

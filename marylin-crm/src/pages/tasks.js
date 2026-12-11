@@ -1149,7 +1149,7 @@ export default function TasksPage() {
       {notice && (
         <div
           role="status"
-          className="fixed right-5 bottom-5 z-40 px-4 py-2.5 rounded-lg bg-[#111827] text-white text-[12.5px] shadow-lg"
+          className="fixed right-5 bottom-20 md:bottom-5 z-40 px-4 py-2.5 rounded-lg bg-[#111827] text-white text-[12.5px] shadow-lg max-w-[calc(100vw-2.5rem)]"
         >
           {notice}
         </div>

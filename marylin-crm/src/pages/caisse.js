@@ -32,6 +32,7 @@ export default function CaissePage() {
   // Data from API
   const [todayOrders, setTodayOrders] = useState([])
   const [crmExpectedTotal, setCrmExpectedTotal] = useState(0)
+  const [expectedBreakdown, setExpectedBreakdown] = useState(null)
   const [closings, setClosings] = useState([])
 
   // Cash count state
@@ -63,6 +64,7 @@ export default function CaissePage() {
         const data = await res.json()
         setTodayOrders(Array.isArray(data.todayOrders) ? data.todayOrders : [])
         setCrmExpectedTotal(Number(data.crmExpectedTotal) || 0)
+        setExpectedBreakdown(data.expectedBreakdown || null)
         setClosings(Array.isArray(data.closings) ? data.closings : [])
       }
     } catch (err) {
@@ -249,13 +251,13 @@ export default function CaissePage() {
           </div>
 
           <div className="flex items-center gap-2.5">
-            <div className="flex items-center gap-1 p-1 rounded-xl bg-white/60 border border-white/80">
+            <div className="flex items-center gap-1 p-1 rounded-xl liquid-glass-pill">
               <button
                 type="button"
                 onClick={() => setActiveTab('express')}
-                className={`px-3 py-1 rounded-lg text-[12px] font-medium transition-all ${
+                className={`px-3 py-1 rounded-lg text-[12px] font-medium accordee-transition ${
                   activeTab === 'express'
-                    ? 'bg-slate-900 text-white shadow-sm'
+                    ? 'liquid-glass-nav-active text-slate-950 font-semibold'
                     : 'text-slate-600 hover:text-slate-950'
                 }`}
               >
@@ -264,9 +266,9 @@ export default function CaissePage() {
               <button
                 type="button"
                 onClick={() => setActiveTab('history')}
-                className={`px-3 py-1 rounded-lg text-[12px] font-medium transition-all ${
+                className={`px-3 py-1 rounded-lg text-[12px] font-medium accordee-transition ${
                   activeTab === 'history'
-                    ? 'bg-slate-900 text-white shadow-sm'
+                    ? 'liquid-glass-nav-active text-slate-950 font-semibold'
                     : 'text-slate-600 hover:text-slate-950'
                 }`}
               >
@@ -298,12 +300,17 @@ export default function CaissePage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="p-4 rounded-2xl liquid-glass-card space-y-1">
               <span className="text-[11.5px] text-slate-500 font-medium">CA Théorique CRM</span>
-              <div className="text-[20px] font-mono-num font-bold text-slate-900">
+              <div className="text-[20px] font-mono-num font-bold text-slate-900" data-testid="caisse-expected-total">
                 {formatCfa(crmExpectedTotal)}
               </div>
-              <div className="text-[11px] text-slate-500">
-                {todayOrders.length} commande{todayOrders.length > 1 ? 's' : ''} validée{todayOrders.length > 1 ? 's' : ''} ce jour
+              <div className="text-[11px] text-slate-500" data-testid="caisse-orders-count">
+                {todayOrders.length} commande{todayOrders.length > 1 ? 's' : ''} encaissée{todayOrders.length > 1 ? 's' : ''} ce jour
               </div>
+              {expectedBreakdown && crmExpectedTotal > 0 && (
+                <div className="text-[10.5px] font-mono-num text-emerald-800 pt-0.5 truncate">
+                  Esp. {formatCompactCfa(expectedBreakdown.especes)} · Wave {formatCompactCfa(expectedBreakdown.wave)} · OM {formatCompactCfa(expectedBreakdown.orange_money)}
+                </div>
+              )}
             </div>
 
             <div className="p-4 rounded-2xl liquid-glass-card space-y-1">

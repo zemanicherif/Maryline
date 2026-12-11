@@ -2059,11 +2059,34 @@ export function computeCashClosingReconciliation({
 }
 
 export function filterOrdersForClosingDate(orders = [], targetDateIso = new Date().toISOString().slice(0, 10)) {
+  const cleanTarget = String(targetDateIso || '').slice(0, 10)
   return (Array.isArray(orders) ? orders : []).filter((order) => {
-    if (!order) return false
-    const d = String(order.date || order.createdAt || '').slice(0, 10)
-    return d === targetDateIso && order.status !== 'annulee'
+    if (!order || order.status === 'annulee') return false
+    const collectedDay = order.collected_at ? String(order.collected_at).slice(0, 10) : ''
+    if (collectedDay) {
+      return collectedDay === cleanTarget
+    }
+    const orderDay = String(order.date || order.createdAt || order.created_at || '').slice(0, 10)
+    if (orderDay !== cleanTarget) return false
+    const payStatus = getOrderPaymentStatus(order)
+    return payStatus === 'paid' || order.status === 'livree'
   })
+}
+
+export function computeExpectedPaymentBreakdown(orders = []) {
+  const totals = { especes: 0, wave: 0, orange_money: 0, carte: 0, total: 0 }
+  for (const order of Array.isArray(orders) ? orders : []) {
+    if (!order || order.status === 'annulee') continue
+    const paid = getOrderCollectedAmount(order)
+    const method = normalizePaymentMethod(order.payment_method)
+    if (totals[method] !== undefined) {
+      totals[method] += paid
+    } else {
+      totals.especes += paid
+    }
+    totals.total += paid
+  }
+  return totals
 }
 
 export function buildCashClosingWhatsAppReport({
@@ -2105,5 +2128,267 @@ ${notes ? `\n📝 Note du vendeur : ${notes}` : ''}
 
 Rapport certifié et validé par ${agentName}.`
 }
+
+// --- Module 4 (Feature #4): Tournée Coursiers & Paiement à la livraison (Ouagadougou + DHL) ---
+export const PAYMENT_METHODS = [
+  { value: 'especes', label: 'Espèces', shortLabel: 'Espèces' },
+  { value: 'wave', label: 'Wave', shortLabel: 'Wave' },
+  { value: 'orange_money', label: 'Orange Money', shortLabel: 'OM' },
+  { value: 'carte', label: 'Carte / Virement', shortLabel: 'Carte' },
+]
+
+export const PAYMENT_STATUSES = [
+  { value: 'cod', label: 'À encaisser à la livraison', shortLabel: 'À encaisser' },
+  { value: 'partial', label: 'Acompte versé', shortLabel: 'Acompte' },
+  { value: 'paid', label: 'Payée & encaissée', shortLabel: 'Encaissé' },
+]
+
+export const OUAGA_DELIVERY_ZONES = [
+  'Showroom Ouaga 2000',
+  'Ouaga 2000',
+  'Zone du Bois',
+  'Patte d’Oie',
+  'Gounghin',
+  'Tampouy',
+  'Karpala',
+  'Centre-ville / Paspanga',
+  'Abidjan Express',
+  'DHL Express Paris',
+]
+
+export const COURIER_PRESETS = [
+  'Moussa (Coursier)',
+  'Boubacar (Coursier)',
+  'Retrait Showroom',
+  'DHL Express',
+]
+
+export function normalizePaymentMethod(method) {
+  const clean = String(method || '').trim().toLowerCase()
+  if (clean === 'wave') return 'wave'
+  if (clean === 'orange_money' || clean === 'om' || clean === 'orange money') return 'orange_money'
+  if (clean === 'carte' || clean === 'virement' || clean === 'tpe') return 'carte'
+  return 'especes'
+}
+
+export function getPaymentMethodMeta(method) {
+  const normalized = normalizePaymentMethod(method)
+  return PAYMENT_METHODS.find((m) => m.value === normalized) || PAYMENT_METHODS[0]
+}
+
+export function getOrderPaymentStatus(order) {
+  if (!order) return 'cod'
+  if (order.status === 'livree') return 'paid'
+  const raw = String(order.payment_status || '').trim().toLowerCase()
+  if (raw === 'paid' || raw === 'partial' || raw === 'cod') return raw
+  const delivery = String(order.delivery_method || '').toLowerCase()
+  if (delivery.includes('dhl')) return 'paid'
+  return 'cod'
+}
+
+export function getPaymentStatusMeta(paymentStatus) {
+  return PAYMENT_STATUSES.find((s) => s.value === paymentStatus) || PAYMENT_STATUSES[0]
+}
+
+export function getOrderCollectedAmount(order) {
+  if (!order || order.status === 'annulee') return 0
+  const total = Math.max(0, Number(order.total) || 0)
+  const payStatus = getOrderPaymentStatus(order)
+  if (payStatus === 'paid') return total
+  const explicitPaid = Number(order.amount_paid)
+  if (!Number.isNaN(explicitPaid) && explicitPaid > 0) {
+    return Math.min(total, Math.max(0, explicitPaid))
+  }
+  return 0
+}
+
+export function computeOrderRemainingToCollect(order) {
+  if (!order || order.status === 'annulee' || order.status === 'livree') return 0
+  const total = Math.max(0, Number(order.total) || 0)
+  const paid = getOrderCollectedAmount(order)
+  return Math.max(0, total - paid)
+}
+
+export function inferOrderDeliveryZone(order) {
+  if (!order) return 'Ouaga 2000'
+  if (order.delivery_zone) return String(order.delivery_zone).trim()
+  const method = String(order.delivery_method || '').trim()
+  const lower = method.toLowerCase()
+  if (lower.includes('dhl') || lower.includes('paris')) return 'DHL Express Paris'
+  if (lower.includes('abidjan') || lower.includes('cocody')) return 'Abidjan Express'
+  if (lower.includes('showroom') || lower.includes('comptoir')) return 'Showroom Ouaga 2000'
+  if (lower.includes('zone du bois')) return 'Zone du Bois'
+  if (lower.includes('patte')) return 'Patte d’Oie'
+  if (lower.includes('gounghin')) return 'Gounghin'
+  if (lower.includes('tampouy')) return 'Tampouy'
+  if (lower.includes('karpala')) return 'Karpala'
+  if (lower.includes('ouaga 2000')) return 'Ouaga 2000'
+  return method || 'Ouaga 2000'
+}
+
+export function inferOrderCourier(order) {
+  if (!order) return 'Moussa (Coursier)'
+  if (order.courier_name) return String(order.courier_name).trim()
+  const method = String(order.delivery_method || '').toLowerCase()
+  if (method.includes('dhl')) return 'DHL Express'
+  if (method.includes('showroom') || method.includes('comptoir')) return 'Retrait Showroom'
+  return 'Moussa (Coursier)'
+}
+
+export function isDhlOrExportOrder(order) {
+  if (!order) return false
+  const haystack = `${order.delivery_method || ''} ${order.delivery_zone || ''} ${order.courier_name || ''}`.toLowerCase()
+  return haystack.includes('dhl') || haystack.includes('paris') || haystack.includes('abidjan') || haystack.includes('export')
+}
+
+export function computeCourierDispatchSummary(orders = [], todayIso = new Date().toISOString().slice(0, 10)) {
+  const cleanToday = String(todayIso || '').slice(0, 10)
+  let pendingDeliveriesCount = 0
+  let inTransitCount = 0
+  let codOrdersCount = 0
+  let codToCollectCfa = 0
+  let alreadyPaidInTransitCfa = 0
+  let deliveredTodayCount = 0
+  let collectedTodayCfa = 0
+  let dhlCount = 0
+  const collectedTodayByMethod = { especes: 0, wave: 0, orange_money: 0, carte: 0 }
+
+  for (const order of Array.isArray(orders) ? orders : []) {
+    if (!order || order.status === 'annulee') continue
+    const remaining = computeOrderRemainingToCollect(order)
+    const paid = getOrderCollectedAmount(order)
+    const method = normalizePaymentMethod(order.payment_method)
+
+    if (order.status !== 'livree') {
+      pendingDeliveriesCount += 1
+      if (order.status === 'expediee') inTransitCount += 1
+      if (remaining > 0) {
+        codOrdersCount += 1
+        codToCollectCfa += remaining
+      }
+      if (paid > 0) {
+        alreadyPaidInTransitCfa += paid
+      }
+      if (isDhlOrExportOrder(order)) {
+        dhlCount += 1
+      }
+    } else {
+      const collectedDay = String(order.collected_at || order.delivered_at || order.created_at || '').slice(0, 10)
+      if (collectedDay === cleanToday) {
+        deliveredTodayCount += 1
+        collectedTodayCfa += paid
+        collectedTodayByMethod[method] = (collectedTodayByMethod[method] || 0) + paid
+      }
+    }
+  }
+
+  return {
+    pendingDeliveriesCount,
+    inTransitCount,
+    codOrdersCount,
+    codToCollectCfa,
+    alreadyPaidInTransitCfa,
+    deliveredTodayCount,
+    collectedTodayCfa,
+    collectedTodayByMethod,
+    dhlCount,
+  }
+}
+
+export function filterCourierTourOrders(
+  orders = [],
+  { filter = 'pending', zone = 'all', search = '', todayIso = new Date().toISOString().slice(0, 10) } = {}
+) {
+  const q = search.trim().toLocaleLowerCase('fr')
+  const cleanToday = String(todayIso || '').slice(0, 10)
+
+  const filtered = (Array.isArray(orders) ? orders : []).filter((order) => {
+    if (!order || order.status === 'annulee') return false
+
+    if (filter === 'pending' && order.status === 'livree') return false
+    if (filter === 'cod' && (order.status === 'livree' || computeOrderRemainingToCollect(order) <= 0)) return false
+    if (filter === 'dhl' && (order.status === 'livree' || !isDhlOrExportOrder(order))) return false
+    if (filter === 'delivered' && order.status !== 'livree') return false
+
+    const resolvedZone = inferOrderDeliveryZone(order)
+    if (zone !== 'all' && resolvedZone !== zone) return false
+
+    if (q) {
+      const resolvedCourier = inferOrderCourier(order)
+      const itemsText = (order.items || []).map((i) => i.product_name).join(' ')
+      const matched = [
+        order.order_number,
+        order.customer_name,
+        order.customer_phone,
+        order.delivery_method,
+        resolvedZone,
+        resolvedCourier,
+        order.tracking_ref,
+        itemsText,
+      ].some((v) => v && String(v).toLocaleLowerCase('fr').includes(q))
+      if (!matched) return false
+    }
+    return true
+  })
+
+  return filtered.sort((a, b) => {
+    if (filter === 'delivered') {
+      const da = String(a.collected_at || a.delivered_at || a.created_at || '')
+      const db = String(b.collected_at || b.delivered_at || b.created_at || '')
+      return db.localeCompare(da)
+    }
+    const priorityScore = (o) => {
+      const isToday = String(o.expected_date || '').slice(0, 10) === cleanToday
+      if (o.status === 'expediee') return 0
+      if (isToday) return 1
+      if (o.status === 'en_preparation') return 2
+      return 3
+    }
+    const diff = priorityScore(a) - priorityScore(b)
+    if (diff !== 0) return diff
+    return String(a.expected_date || '').localeCompare(String(b.expected_date || ''))
+  })
+}
+
+export function buildCourierWhatsAppDispatch(
+  tourOrders = [],
+  courierLabel = 'Tournée Ouagadougou',
+  dateFormatted = new Date().toLocaleDateString('fr-FR')
+) {
+  const activeOrders = (Array.isArray(tourOrders) ? tourOrders : []).filter(
+    (o) => o && o.status !== 'annulee' && o.status !== 'livree'
+  )
+  const totalCod = activeOrders.reduce((sum, o) => sum + computeOrderRemainingToCollect(o), 0)
+  const lines = activeOrders.map((o, idx) => {
+    const zone = inferOrderDeliveryZone(o)
+    const remaining = computeOrderRemainingToCollect(o)
+    const items = (o.items || []).map((i) => `${i.qty}× ${i.product_name}`).join(', ')
+    const payLine =
+      remaining > 0
+        ? `💵 À ENCAISSER : ${formatCfa(remaining)}`
+        : `✅ DÉJÀ PAYÉ (${getPaymentMethodMeta(o.payment_method).label})`
+    return `${idx + 1}. ${o.order_number} · ${o.customer_name} (${o.customer_phone || 'Tél NC'})\n   📍 ${zone}${o.tracking_ref ? ` · Réf ${o.tracking_ref}` : ''}\n   🛍️ ${items}\n   ${payLine}`
+  })
+
+  return `FEUILLE DE TOURNÉE · MARYLINE OUAGADOUGOU\n📅 ${dateFormatted} · 🛵 ${courierLabel}\n📦 ${activeOrders.length} colis à livrer · 💵 Total COD à encaisser : ${formatCfa(totalCod)}\n\n${
+    lines.length > 0 ? lines.join('\n\n') : 'Aucun colis en attente sur cette tournée.'
+  }`
+}
+
+export function buildClientCourierNotification(order) {
+  if (!order) return ''
+  const firstName = String(order.customer_name || 'Cliente').trim().split(/\s+/)[0]
+  const zone = inferOrderDeliveryZone(order)
+  const courier = inferOrderCourier(order)
+  const remaining = computeOrderRemainingToCollect(order)
+  const trackingPart = order.tracking_ref ? ` (Suivi : ${order.tracking_ref})` : ''
+  const payPart =
+    remaining > 0
+      ? `Le montant à régler à la livraison est de ${formatCfa(remaining)} (Espèces, Wave ou Orange Money).`
+      : `Votre commande est déjà réglée.`
+
+  return `Bonjour ${firstName} ✨ Votre commande MARYLINE ${order.order_number} est prête pour la livraison vers ${zone} via ${courier}${trackingPart}. ${payPart} Merci pour votre confiance !`
+}
+
 
 

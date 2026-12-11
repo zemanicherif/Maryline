@@ -482,3 +482,25 @@ export function MoonIcon({ className = 'w-4 h-4' }) {
     </svg>
   )
 }
+
+export function TruckIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M2.5 5.5h9.5v8H2.5z" />
+      <path d="M12 8h3.2l2.3 2.7v2.8H12V8Z" />
+      <circle cx="6" cy="14.5" r="1.6" />
+      <circle cx="14.5" cy="14.5" r="1.6" />
+    </svg>
+  )
+}
+
+export function WalletIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <rect x="2.5" y="5" width="15" height="10.5" rx="2.2" />
+      <path d="M2.5 8.2h15" />
+      <path d="M13 11.5h2.2" />
+    </svg>
+  )
+}
+

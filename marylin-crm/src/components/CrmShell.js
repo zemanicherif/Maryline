@@ -182,6 +182,37 @@ export default function CrmShell({
     { href: '/leads', label: 'Prospects', key: 'leads', permKey: 'leads' },
   ].filter((item) => canAccess(item.permKey))
 
+  const mobileThumbLinks = [
+    { href: '/products', label: 'Catalogue', icon: ProductsIcon, key: 'products', permKey: 'products' },
+    {
+      href: '/orders',
+      label: 'Commandes',
+      icon: OrdersIcon,
+      key: 'orders',
+      permKey: 'orders',
+      badge: ordersActive > 0 ? ordersActive : null,
+      badgeTone: 'emerald',
+    },
+    { href: '/caisse', label: 'Caisse', icon: CurrencyCfaIcon, key: 'caisse', permKey: 'caisse' },
+    {
+      href: '/tasks',
+      label: 'Relances',
+      icon: TasksIcon,
+      key: 'tasks',
+      permKey: 'tasks',
+      badge: resolvedOverdue > 0 ? resolvedOverdue : null,
+      badgeTone: 'amber',
+    },
+  ].filter((item) => canAccess(item.permKey))
+
+  const mobileThumbGridClass =
+    {
+      1: 'grid-cols-1',
+      2: 'grid-cols-2',
+      3: 'grid-cols-3',
+      4: 'grid-cols-4',
+    }[mobileThumbLinks.length] || 'grid-cols-4'
+
   const matchingLeads = useMemo(() => {
     const q = cmdQuery.trim().toLocaleLowerCase('fr')
     if (!q) return leads.slice(0, 5)
@@ -746,7 +777,7 @@ export default function CrmShell({
             </div>
           </header>
 
-          <main className="flex-1 min-w-0 flex flex-col">
+          <main className={`flex-1 min-w-0 flex flex-col ${mobileThumbLinks.length > 0 ? 'pb-[68px] md:pb-0' : ''}`}>
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -758,6 +789,53 @@ export default function CrmShell({
           </main>
         </div>
       </div>
+
+      {/* Design #2: Mobile Thumb Action Bar for Store-Floor Sellers */}
+      {mobileThumbLinks.length > 0 && (
+        <nav
+          aria-label="Navigation rapide vendeur"
+          data-testid="mobile-thumb-bar"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 liquid-glass-bottom-bar pb-[env(safe-area-inset-bottom)]"
+        >
+          <div className={`h-14 px-2 grid ${mobileThumbGridClass} gap-1 items-center max-w-md mx-auto`}>
+            {mobileThumbLinks.map((item) => {
+              const Icon = item.icon
+              const isActive = active === item.key
+              return (
+                <Link
+                  key={item.key}
+                  href={item.href}
+                  aria-current={isActive ? 'page' : undefined}
+                  data-testid={`mobile-thumb-${item.key}`}
+                  className={`relative min-h-[44px] min-w-[44px] h-11 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 accordee-transition active:scale-95 ${
+                    isActive
+                      ? 'liquid-glass-nav-active text-slate-950 font-semibold'
+                      : 'text-slate-600 hover:text-slate-950'
+                  }`}
+                >
+                  <span className="relative flex items-center justify-center">
+                    <Icon className={`w-4 h-4 ${isActive ? 'text-emerald-700' : 'text-slate-600'}`} />
+                    {item.badge !== null && item.badge !== undefined && (
+                      <span
+                        className={`absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full text-[9.5px] font-mono-num font-bold flex items-center justify-center leading-none ${
+                          item.badgeTone === 'amber'
+                            ? 'bg-amber-500 text-white'
+                            : 'bg-emerald-600 text-white'
+                        }`}
+                      >
+                        {item.badge > 99 ? '99+' : item.badge}
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-[10.5px] leading-none truncate max-w-full">
+                    {item.label}
+                  </span>
+                </Link>
+              )
+            })}
+          </div>
+        </nav>
+      )}
 
       {/* Real-time In-Site Team Notification Toast */}
       {teamSession?.liveToast && (

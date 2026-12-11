@@ -9,7 +9,10 @@ import {
   evaluateOrderDiscountGuardrail,
   evaluateRestockWaitlist,
   getDirectChannelId,
+  inferOrderCourier,
+  inferOrderDeliveryZone,
   isDirectChannelForMember,
+  normalizePaymentMethod,
   normalizeProductSizeStocks,
   normalizeStyleProfile,
 } from './crm-metrics'
@@ -52,6 +55,18 @@ const DEFAULT_DEMO_PRODUCT_SIZE_STOCKS = {
   5: { M: 2, L: 1, XL: 0 },
   6: { '40': 1, '41': 1, '42': 0, '43': 0, '44': 0, '45': 0 },
   7: { STANDARD: 2 },
+}
+
+const DEFAULT_DEMO_ORDER_DISPATCH = {
+  1: { delivery_zone: 'Ouaga 2000', courier_name: 'Moussa (Coursier)', payment_status: 'cod', payment_method: 'especes', amount_paid: 0 },
+  2: { delivery_zone: 'Abidjan Express', courier_name: 'DHL Express', tracking_ref: 'DHL-BF-204', payment_status: 'partial', payment_method: 'wave', amount_paid: 30000 },
+  3: { delivery_zone: 'Zone du Bois', courier_name: 'Boubacar (Coursier)', payment_status: 'cod', payment_method: 'orange_money', amount_paid: 0 },
+  4: { delivery_zone: 'DHL Express Paris', courier_name: 'DHL Express', tracking_ref: 'DHL-77419-PAR', payment_status: 'paid', payment_method: 'carte', amount_paid: 85000 },
+  5: { delivery_zone: 'Showroom Ouaga 2000', courier_name: 'Retrait Showroom', payment_status: 'paid', payment_method: 'wave', amount_paid: 115000 },
+  6: { delivery_zone: 'Showroom Ouaga 2000', courier_name: 'Retrait Showroom', payment_status: 'paid', payment_method: 'especes', amount_paid: 47000 },
+  7: { delivery_zone: 'Showroom Ouaga 2000', courier_name: 'Retrait Showroom', payment_status: 'paid', payment_method: 'orange_money', amount_paid: 72000 },
+  8: { delivery_zone: 'Ouaga 2000', courier_name: 'Moussa (Coursier)', payment_status: 'paid', payment_method: 'especes', amount_paid: 74000 },
+  9: { delivery_zone: 'Showroom Ouaga 2000', courier_name: 'Retrait Showroom', payment_status: 'paid', payment_method: 'wave', amount_paid: 74000 },
 }
 
 const DEFAULT_DEMO_LEAD_PROFILES = {
@@ -1770,6 +1785,31 @@ async function getStore() {
       if ((order.status === 'expediee' || order.status === 'livree') && order.stockDeducted === undefined) {
         order.stockDeducted = true
       }
+      const dispatchPreset = DEFAULT_DEMO_ORDER_DISPATCH[order.id]
+      if (order.delivery_zone === undefined) {
+        order.delivery_zone = dispatchPreset?.delivery_zone || inferOrderDeliveryZone(order)
+      }
+      if (order.courier_name === undefined) {
+        order.courier_name = dispatchPreset?.courier_name || inferOrderCourier(order)
+      }
+      if (order.tracking_ref === undefined && dispatchPreset?.tracking_ref) {
+        order.tracking_ref = dispatchPreset.tracking_ref
+      }
+      if (order.payment_status === undefined) {
+        order.payment_status = order.status === 'livree' ? 'paid' : (dispatchPreset?.payment_status || 'cod')
+      }
+      if (order.payment_method === undefined) {
+        order.payment_method = dispatchPreset?.payment_method || 'especes'
+      }
+      if (order.amount_paid === undefined) {
+        if (order.status === 'livree' || order.payment_status === 'paid') {
+          order.amount_paid = Math.max(0, Number(order.total) || 0)
+        } else if (dispatchPreset?.amount_paid !== undefined) {
+          order.amount_paid = dispatchPreset.amount_paid
+        } else {
+          order.amount_paid = 0
+        }
+      }
     }
   }
 
@@ -2839,6 +2879,20 @@ export async function createOrder(data, { allowBelowCost = false, canSeeExactMar
   const total = items.reduce((sum, it) => sum + it.qty * it.unit_price, 0)
   const id = store.nextOrderId++
   const now = new Date().toISOString()
+  const rawPaymentStatus = ['paid', 'partial', 'cod'].includes(data.payment_status)
+    ? data.payment_status
+    : (status === 'livree' ? 'paid' : 'cod')
+  const paymentMethod = normalizePaymentMethod(data.payment_method)
+  const amountPaid =
+    rawPaymentStatus === 'paid' || status === 'livree'
+      ? total
+      : rawPaymentStatus === 'partial'
+        ? Math.min(total, Math.max(0, Number(data.amount_paid) || 0))
+        : 0
+  const deliveryMethod = String(data.delivery_method || '').trim() || 'Showroom Ouaga 2000, Ouagadougou'
+  const deliveryZone = String(data.delivery_zone || '').trim() || inferOrderDeliveryZone({ delivery_method: deliveryMethod })
+  const courierName = String(data.courier_name || '').trim() || inferOrderCourier({ delivery_method: deliveryMethod })
+
   const order = {
     id,
     order_number: `CMD-2026-${100 + id}`,
@@ -2846,7 +2900,16 @@ export async function createOrder(data, { allowBelowCost = false, canSeeExactMar
     customer_name: customerName,
     customer_phone: String(data.customer_phone || '').trim(),
     channel: data.channel || 'whatsapp',
-    delivery_method: String(data.delivery_method || '').trim() || 'Showroom Ouaga 2000, Ouagadougou',
+    delivery_method: deliveryMethod,
+    delivery_zone: deliveryZone,
+    courier_name: courierName,
+    tracking_ref: String(data.tracking_ref || '').trim(),
+    payment_status: status === 'livree' ? 'paid' : rawPaymentStatus,
+    payment_method: paymentMethod,
+    amount_paid: amountPaid,
+    collected_at: rawPaymentStatus === 'paid' || status === 'livree' ? now : null,
+    delivered_at: status === 'livree' ? now : null,
+    collected_by: rawPaymentStatus === 'paid' || status === 'livree' ? String(data.collected_by || '').trim() : '',
     status,
     stockDeducted: shouldDeductPhysicalNow,
     discount_cfa: guardrail.discountCfa || 0,
@@ -2862,12 +2925,15 @@ export async function createOrder(data, { allowBelowCost = false, canSeeExactMar
   return order
 }
 
-export async function updateOrder(id, updates) {
+export async function updateOrder(id, updates = {}) {
   const store = await getStore()
   const order = store.orders.find((o) => o.id === Number(id))
   if (!order) return null
 
-  const nextStatus = updates.status
+  const now = new Date().toISOString()
+  const isDeliverAndCollect = updates.action === 'deliver_and_collect'
+  const nextStatus = isDeliverAndCollect ? 'livree' : updates.status
+
   if (nextStatus !== undefined) {
     const movesToShipped = nextStatus === 'expediee' || nextStatus === 'livree'
     const movesToCancelled = nextStatus === 'annulee'
@@ -2878,7 +2944,7 @@ export async function updateOrder(id, updates) {
         const prod = store.products.find((p) => p.id === Number(item.product_id))
         if (prod) {
           prod.stock = Math.max(0, (Number(prod.stock) || 0) - (Number(item.qty) || 1))
-          prod.updated_at = new Date().toISOString()
+          prod.updated_at = now
         }
       }
       order.stockDeducted = true
@@ -2888,16 +2954,57 @@ export async function updateOrder(id, updates) {
         const prod = store.products.find((p) => p.id === Number(item.product_id))
         if (prod) {
           prod.stock = Math.max(0, (Number(prod.stock) || 0) + (Number(item.qty) || 1))
-          prod.updated_at = new Date().toISOString()
+          prod.updated_at = now
         }
       }
       order.stockDeducted = false
     }
   }
 
-  for (const key of ['status', 'delivery_method', 'expected_date', 'notes', 'customer_phone']) {
+  for (const key of ['delivery_method', 'delivery_zone', 'courier_name', 'tracking_ref', 'expected_date', 'notes', 'customer_phone']) {
     if (updates[key] !== undefined) order[key] = updates[key]
   }
+  if (nextStatus !== undefined) {
+    order.status = nextStatus
+    if (nextStatus === 'livree' && !order.delivered_at) {
+      order.delivered_at = now
+    }
+  }
+
+  if (isDeliverAndCollect) {
+    const method = normalizePaymentMethod(updates.payment_method || order.payment_method)
+    order.payment_status = 'paid'
+    order.payment_method = method
+    order.amount_paid = Math.max(0, Number(order.total) || 0)
+    order.collected_at = now
+    order.delivered_at = now
+    if (updates.collected_by) order.collected_by = String(updates.collected_by).trim()
+  } else {
+    if (updates.payment_method !== undefined) {
+      order.payment_method = normalizePaymentMethod(updates.payment_method)
+    }
+    if (updates.payment_status !== undefined && ['cod', 'partial', 'paid'].includes(updates.payment_status)) {
+      order.payment_status = updates.payment_status
+      if (updates.payment_status === 'paid') {
+        order.amount_paid = Math.max(0, Number(order.total) || 0)
+        order.collected_at = order.collected_at || now
+        if (updates.collected_by) order.collected_by = String(updates.collected_by).trim()
+      } else if (updates.payment_status === 'cod') {
+        order.amount_paid = 0
+        order.collected_at = null
+      }
+    }
+    if (updates.amount_paid !== undefined && order.payment_status !== 'paid') {
+      order.amount_paid = Math.min(Math.max(0, Number(order.total) || 0), Math.max(0, Number(updates.amount_paid) || 0))
+    }
+    if (nextStatus === 'livree' && order.payment_status !== 'paid') {
+      order.payment_status = 'paid'
+      order.amount_paid = Math.max(0, Number(order.total) || 0)
+      order.collected_at = order.collected_at || now
+      if (updates.collected_by) order.collected_by = String(updates.collected_by).trim()
+    }
+  }
+
   await saveStore(store)
   return order
 }

@@ -5,7 +5,10 @@ import {
   getWorkerPublicById,
 } from '../../lib/database'
 import { getSessionMemberIdFromRequest } from '../../lib/server-auth'
-import { filterOrdersForClosingDate } from '../../lib/crm-metrics'
+import {
+  computeExpectedPaymentBreakdown,
+  filterOrdersForClosingDate,
+} from '../../lib/crm-metrics'
 
 export default async function handler(req, res) {
   const memberId = getSessionMemberIdFromRequest(req)
@@ -19,13 +22,15 @@ export default async function handler(req, res) {
       const allOrders = await getOrders()
       const targetDate = String(req.query.date || new Date().toISOString().slice(0, 10))
       const todayOrders = filterOrdersForClosingDate(allOrders, targetDate)
-      const crmExpectedTotal = todayOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0)
+      const expectedBreakdown = computeExpectedPaymentBreakdown(todayOrders)
+      const crmExpectedTotal = expectedBreakdown.total
       const closings = await getCashClosings()
 
       return res.status(200).json({
         closings,
         todayOrders,
         crmExpectedTotal,
+        expectedBreakdown,
         targetDate,
       })
     } catch (err) {

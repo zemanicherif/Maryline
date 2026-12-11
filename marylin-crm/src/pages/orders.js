@@ -1,27 +1,42 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/router'
 import CrmShell from '../components/CrmShell'
 import {
   ArrowRightIcon,
   CheckIcon,
   CloseIcon,
+  CopyIcon,
+  MapPinIcon,
   OrdersIcon,
   PlusIcon,
   SearchIcon,
   TrashIcon,
+  TruckIcon,
+  WalletIcon,
+  WhatsappIcon,
 } from '../components/Icons'
 import { LeadEditorModal } from '../components/LeadModal'
 import { canViewMargins } from '../lib/auth-session'
 import { authFetch } from '../lib/client-auth'
 import { TableRowsSkeleton } from '../components/LiquidSkeleton'
 import {
+  COURIER_PRESETS,
   ORDER_FLOW_STEPS,
   ORDER_STATUSES,
+  OUAGA_DELIVERY_ZONES,
+  PAYMENT_METHODS,
+  PAYMENT_STATUSES,
+  buildClientCourierNotification,
+  buildCourierWhatsAppDispatch,
   computeCatalogSummary,
+  computeCourierDispatchSummary,
   computeCustomerLoyalty,
+  computeOrderRemainingToCollect,
   computeOrderTotal,
   computeProductStockBreakdown,
   evaluateOrderDiscountGuardrail,
+  filterCourierTourOrders,
   filterOrders,
   formatCfa,
   formatCompactCfa,
@@ -29,9 +44,17 @@ import {
   getAvatarGradient,
   getInitials,
   getNextOrderStatus,
+  getOrderCollectedAmount,
+  getOrderPaymentStatus,
   getOrderStatusMeta,
   getOrderStepProgress,
+  getPaymentMethodMeta,
+  getPaymentStatusMeta,
   getSourceMeta,
+  inferOrderCourier,
+  inferOrderDeliveryZone,
+  isDhlOrExportOrder,
+  normalizePaymentMethod,
   sortOrders,
 } from '../lib/crm-metrics'
 import { useTeamSession } from '../lib/team-session-context'
@@ -46,9 +69,22 @@ const INITIAL_ORDER_FORM = {
   unit_price: '',
   discount_reason: '',
   confirmBelowCost: false,
-  delivery_method: 'Showroom Ouaga 2000, Ouagadougou',
+  delivery_zone: 'Ouaga 2000',
+  courier_name: 'Moussa (Coursier)',
+  delivery_method: 'Coursier Ouaga 2000, Ouagadougou',
+  tracking_ref: '',
+  payment_status: 'cod',
+  payment_method: 'especes',
+  amount_paid: '',
   expected_date: '',
   notes: '',
+}
+
+function formatWhatsAppPhone(rawPhone) {
+  const digits = String(rawPhone || '').replace(/\D/g, '')
+  if (!digits) return ''
+  if (digits.length === 8) return `226${digits}`
+  return digits
 }
 
 export default function OrdersPage() {
@@ -62,12 +98,20 @@ export default function OrdersPage() {
   const [counts, setCounts] = useState(null)
   const [serverCanViewMargins, setServerCanViewMargins] = useState(false)
   const [loading, setLoading] = useState(true)
+
+  const [viewMode, setViewMode] = useState('all') // 'all' | 'courier'
   const [statusFilter, setStatusFilter] = useState('all')
+  const [courierFilter, setCourierFilter] = useState('pending') // 'pending' | 'cod' | 'dhl' | 'delivered'
+  const [zoneFilter, setZoneFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [sortBy, setSortBy] = useState('expected_date')
   const [sortDir, setSortDir] = useState('asc')
+
   const [drawerOrderId, setDrawerOrderId] = useState(null)
   const [updatingOrderId, setUpdatingOrderId] = useState(null)
+  const [collectMethodByOrder, setCollectMethodByOrder] = useState({})
+  const [dispatchModalOpen, setDispatchModalOpen] = useState(false)
+
   const [createOpen, setCreateOpen] = useState(false)
   const [createError, setCreateError] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -76,6 +120,7 @@ export default function OrdersPage() {
   const [form, setForm] = useState(INITIAL_ORDER_FORM)
 
   const showMargins = Boolean(serverCanViewMargins && canViewMargins(teamSession?.activeMember))
+  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), [])
 
   const loadData = useCallback(async () => {
     try {
@@ -99,6 +144,9 @@ export default function OrdersPage() {
 
   useEffect(() => {
     if (!router.isReady) return
+    if (router.query.view === 'courier') {
+      setViewMode('courier')
+    }
     if (router.query.new === '1') {
       setCreateOpen(true)
       setCreateError('')
@@ -115,13 +163,47 @@ export default function OrdersPage() {
 
   function flash(msg) {
     setNotice(msg)
-    window.setTimeout(() => setNotice(''), 2800)
+    window.setTimeout(() => setNotice(''), 3200)
   }
 
   const visibleOrders = useMemo(() => {
     const filtered = filterOrders(orders, { status: statusFilter, search })
     return sortOrders(filtered, sortBy, sortDir)
   }, [orders, statusFilter, search, sortBy, sortDir])
+
+  const courierSummary = useMemo(
+    () => computeCourierDispatchSummary(orders, todayIso),
+    [orders, todayIso]
+  )
+
+  const availableZones = useMemo(() => {
+    const zoneSet = new Set(OUAGA_DELIVERY_ZONES)
+    for (const o of orders) {
+      const z = inferOrderDeliveryZone(o)
+      if (z) zoneSet.add(z)
+    }
+    return Array.from(zoneSet)
+  }, [orders])
+
+  const courierOrders = useMemo(
+    () =>
+      filterCourierTourOrders(orders, {
+        filter: courierFilter,
+        zone: zoneFilter,
+        search,
+        todayIso,
+      }),
+    [orders, courierFilter, zoneFilter, search, todayIso]
+  )
+
+  const dispatchWhatsAppText = useMemo(() => {
+    const zoneTitle = zoneFilter === 'all' ? 'Tournée Ouagadougou & Expéditions' : `Zone : ${zoneFilter}`
+    return buildCourierWhatsAppDispatch(
+      courierOrders,
+      zoneTitle,
+      new Date().toLocaleDateString('fr-FR')
+    )
+  }, [courierOrders, zoneFilter])
 
   const drawerOrder = useMemo(
     () => orders.find((o) => o.id === drawerOrderId) || null,
@@ -184,24 +266,52 @@ export default function OrdersPage() {
     }
   }
 
-  async function handleStatusChange(orderId, nextStatus) {
+  async function patchOrder(orderId, payload, successMessage) {
     setUpdatingOrderId(orderId)
     try {
       const res = await authFetch('/api/orders', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: orderId, status: nextStatus }),
+        body: JSON.stringify({ id: orderId, ...payload }),
       })
       if (res.ok) {
         const data = await res.json()
         setOrders(data.orders || [])
         if (data.products) setProducts(data.products)
         setCounts(data.counts || null)
-        flash(`Statut mis à jour : ${getOrderStatusMeta(nextStatus).label}.`)
+        if (successMessage) flash(successMessage)
+        return data.order || null
       }
     } finally {
       setUpdatingOrderId(null)
     }
+    return null
+  }
+
+  async function handleStatusChange(orderId, nextStatus) {
+    await patchOrder(
+      orderId,
+      { status: nextStatus },
+      `Statut mis à jour : ${getOrderStatusMeta(nextStatus).label}.`
+    )
+  }
+
+  async function handleDeliverAndCollect(order) {
+    const selectedMethod = normalizePaymentMethod(
+      collectMethodByOrder[order.id] || order.payment_method || 'especes'
+    )
+    const remaining = computeOrderRemainingToCollect(order)
+    const methodLabel = getPaymentMethodMeta(selectedMethod).label
+    await patchOrder(
+      order.id,
+      {
+        action: 'deliver_and_collect',
+        payment_method: selectedMethod,
+      },
+      remaining > 0
+        ? `${order.order_number} livrée & encaissée (${formatCfa(order.total)} · ${methodLabel}) · Synchronisée avec la Caisse.`
+        : `${order.order_number} confirmée livrée · Synchronisée avec la Caisse.`
+    )
   }
 
   async function handleCreateOrder(e) {
@@ -210,6 +320,13 @@ export default function OrdersPage() {
     setCreateError('')
     setSubmitting(true)
     try {
+      const composedDeliveryMethod =
+        form.delivery_zone === 'Showroom Ouaga 2000'
+          ? 'Showroom Ouaga 2000, Ouagadougou'
+          : form.delivery_zone.includes('DHL')
+            ? form.delivery_zone
+            : `Coursier ${form.delivery_zone}, Ouagadougou`
+
       const res = await authFetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -217,7 +334,13 @@ export default function OrdersPage() {
           lead_id: form.lead_id || null,
           customer_name: form.customer_name,
           customer_phone: form.customer_phone,
-          delivery_method: form.delivery_method,
+          delivery_zone: form.delivery_zone,
+          courier_name: form.courier_name,
+          delivery_method: form.delivery_method.trim() || composedDeliveryMethod,
+          tracking_ref: form.tracking_ref.trim(),
+          payment_status: form.payment_status,
+          payment_method: form.payment_method,
+          amount_paid: form.payment_status === 'partial' ? Number(form.amount_paid) || 0 : undefined,
           expected_date: form.expected_date || undefined,
           notes: form.notes,
           discount_reason: form.discount_reason.trim(),
@@ -286,335 +409,711 @@ export default function OrdersPage() {
     }))
   }
 
+  function openWhatsAppMessage(text, phone = '') {
+    const cleanPhone = formatWhatsAppPhone(phone)
+    const encoded = encodeURIComponent(text)
+    const url = cleanPhone ? `https://wa.me/${cleanPhone}?text=${encoded}` : `https://wa.me/?text=${encoded}`
+    if (typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener,noreferrer')
+    }
+  }
+
   return (
     <CrmShell
       active="orders"
-      breadcrumb="Suivi des commandes"
+      breadcrumb={viewMode === 'courier' ? 'Tournée coursiers & Expéditions' : 'Suivi des commandes'}
       workspaceCounts={counts}
       leads={leads}
       onNewLead={() => setLeadEditorOpen(true)}
     >
-      {/* Top Status Filter Bar */}
-      <div className="px-4 md:px-6 min-h-[48px] py-2 liquid-glass-bar flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 overflow-x-auto" role="tablist" aria-label="Filtrer les commandes par statut">
-          {[
-            { key: 'all', label: 'Toutes', count: orders.length },
-            ...ORDER_STATUSES.map((s) => ({
-              key: s.value,
-              label: s.label,
-              count: orders.filter((o) => o.status === s.value).length,
-            })),
-          ].map((item) => (
+      {/* Top Mode & Filter Bar */}
+      <div className="px-4 md:px-6 min-h-[48px] py-2 liquid-glass-bar flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          {/* Primary Workspace Mode Switcher */}
+          <div
+            className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/55 border border-white/80 shrink-0"
+            role="tablist"
+            aria-label="Mode d’affichage des commandes"
+          >
             <button
-              key={item.key}
               type="button"
               role="tab"
-              aria-selected={statusFilter === item.key}
-              onClick={() => setStatusFilter(item.key)}
-              className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 accordee-transition ${
-                statusFilter === item.key ? 'liquid-glass-nav-active text-slate-950' : 'text-slate-700 hover:bg-white/45'
+              aria-selected={viewMode === 'all'}
+              data-testid="orders-view-all"
+              onClick={() => setViewMode('all')}
+              className={`inline-flex items-center gap-1.5 px-2.5 h-7 rounded-lg text-[12px] font-medium whitespace-nowrap accordee-transition ${
+                viewMode === 'all' ? 'liquid-glass-nav-active text-slate-950 font-semibold' : 'text-slate-700 hover:text-slate-950'
               }`}
             >
-              <span>{item.label}</span>
-              <span className="font-mono-num text-[11px] text-slate-500">{item.count}</span>
+              <OrdersIcon className="w-3.5 h-3.5" />
+              <span>Toutes les commandes</span>
             </button>
-          ))}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'courier'}
+              data-testid="orders-view-courier"
+              onClick={() => setViewMode('courier')}
+              className={`inline-flex items-center gap-1.5 px-2.5 h-7 rounded-lg text-[12px] font-medium whitespace-nowrap accordee-transition ${
+                viewMode === 'courier' ? 'liquid-glass-nav-active text-slate-950 font-semibold' : 'text-slate-700 hover:text-slate-950'
+              }`}
+            >
+              <TruckIcon className="w-3.5 h-3.5" />
+              <span>Tournée coursiers</span>
+              <span className="font-mono-num text-[11px] text-emerald-800 font-semibold">
+                {courierSummary.pendingDeliveriesCount}
+              </span>
+            </button>
+          </div>
+
+          {/* Contextual Sub-filters */}
+          {viewMode === 'all' && (
+            <div className="flex items-center gap-1 overflow-x-auto max-w-full" role="tablist" aria-label="Filtrer les commandes par statut">
+              {[
+                { key: 'all', label: 'Toutes', count: orders.length },
+                ...ORDER_STATUSES.map((s) => ({
+                  key: s.value,
+                  label: s.label,
+                  count: orders.filter((o) => o.status === s.value).length,
+                })),
+              ].map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={statusFilter === item.key}
+                  onClick={() => setStatusFilter(item.key)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 h-7 rounded-lg text-[12px] font-medium whitespace-nowrap shrink-0 accordee-transition ${
+                    statusFilter === item.key ? 'liquid-glass-nav-active text-slate-950' : 'text-slate-700 hover:bg-white/45'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  <span className="font-mono-num text-[11px] text-slate-500">{item.count}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setCreateError('')
-            setCreateOpen(true)
-          }}
-          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-slate-800 hover:bg-white whitespace-nowrap shrink-0 accordee-transition"
-        >
-          <PlusIcon className="w-3.5 h-3.5" />
-          <span>Nouvelle commande</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {viewMode === 'courier' && (
+            <button
+              type="button"
+              data-testid="courier-whatsapp-sheet-btn"
+              onClick={() => setDispatchModalOpen(true)}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-medium whitespace-nowrap shrink-0 shadow-sm accordee-transition"
+            >
+              <WhatsappIcon className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Feuille tournée</span>
+              <span className="sm:hidden">Tournée</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setCreateError('')
+              setCreateOpen(true)
+            }}
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-slate-800 hover:bg-white whitespace-nowrap shrink-0 accordee-transition"
+          >
+            <PlusIcon className="w-3.5 h-3.5" />
+            <span>Nouvelle commande</span>
+          </button>
+        </div>
       </div>
 
       {/* Main Orders Workspace */}
       <div className="p-4 md:p-6 space-y-5 flex-1 overflow-y-auto accordee-scroll">
-        {/* Compact Tabular KPI Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="p-4 rounded-2xl liquid-glass-card">
-            <div className="text-[12px] text-slate-600">Commandes en cours</div>
-            <div className="mt-1 text-[22px] font-semibold text-slate-900 font-mono-num">{summary.activeOrders}</div>
-          </div>
-          <div className="p-4 rounded-2xl liquid-glass-card">
-            <div className="text-[12px] text-slate-600">Retouches atelier</div>
-            <div className="mt-1 text-[22px] font-semibold text-amber-700 font-mono-num">{retoucheCount}</div>
-          </div>
-          <div className="p-4 rounded-2xl liquid-glass-card">
-            <div className="text-[12px] text-slate-600">Commandes livrées</div>
-            <div className="mt-1 text-[22px] font-semibold text-emerald-700 font-mono-num">{deliveredCount}</div>
-          </div>
-          <div className="p-4 rounded-2xl liquid-glass-card">
-            <div className="text-[12px] text-slate-600">Volume actif</div>
-            <div className="mt-1 text-[22px] font-semibold text-slate-900 font-mono-num">{formatCompactCfa(summary.ordersVolume)}</div>
-          </div>
-        </div>
+        {viewMode === 'courier' ? (
+          <>
+            {/* Courier Dispatch KPI Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-4 rounded-2xl liquid-glass-card">
+                <div className="text-[12px] text-slate-600">Colis à livrer</div>
+                <div className="mt-1 text-[22px] font-semibold text-slate-900 font-mono-num" data-testid="courier-kpi-pending">
+                  {courierSummary.pendingDeliveriesCount}
+                </div>
+                <div className="text-[11px] text-slate-500 font-mono-num">
+                  Dont {courierSummary.inTransitCount} en route
+                </div>
+              </div>
 
-        {/* Main Styled Table Container using liquid-glass-shell */}
-        <section
-          aria-label="Tableau de suivi des commandes clients"
-          className="liquid-glass-shell rounded-[20px] overflow-hidden"
-        >
-          {/* Table Search & Summary Toolbar */}
-          <div className="px-4 py-3 border-b border-white/75 bg-white/25 backdrop-blur-xl flex flex-wrap items-center justify-between gap-3">
-            <label className="flex items-center gap-2 h-9 px-3 rounded-xl liquid-glass-input w-full sm:w-80">
-              <SearchIcon className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Rechercher N°, cliente, article, livraison…"
-                className="w-full text-[12.5px] text-slate-900 placeholder:text-slate-500 outline-none bg-transparent"
-              />
-            </label>
-            <div className="flex items-center gap-4 text-[12px] text-slate-800 font-mono-num">
-              <span>{visibleOrders.length} commande{visibleOrders.length > 1 ? 's' : ''}</span>
-              <span className="text-slate-400" aria-hidden="true">·</span>
-              <span>CA livré : <strong className="text-emerald-800">{formatCompactCfa(summary.deliveredRevenue)}</strong></span>
+              <div className="p-4 rounded-2xl liquid-glass-card">
+                <div className="text-[12px] text-slate-600">À encaisser à la livraison</div>
+                <div className="mt-1 text-[22px] font-semibold text-amber-700 font-mono-num" data-testid="courier-kpi-cod">
+                  {formatCompactCfa(courierSummary.codToCollectCfa)}
+                </div>
+                <div className="text-[11px] text-slate-500 font-mono-num">
+                  {courierSummary.codOrdersCount} colis COD
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl liquid-glass-card">
+                <div className="text-[12px] text-slate-600">Encaissés aujourd’hui</div>
+                <div className="mt-1 text-[22px] font-semibold text-emerald-700 font-mono-num" data-testid="courier-kpi-collected">
+                  {formatCompactCfa(courierSummary.collectedTodayCfa)}
+                </div>
+                <div className="mt-0.5 flex items-center justify-between text-[11px] text-slate-500">
+                  <span className="font-mono-num">{courierSummary.deliveredTodayCount} livrée{courierSummary.deliveredTodayCount > 1 ? 's' : ''}</span>
+                  <Link href="/caisse" className="text-emerald-800 font-medium hover:underline">
+                    Voir Caisse →
+                  </Link>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl liquid-glass-card">
+                <div className="text-[12px] text-slate-600">DHL & Extérieur</div>
+                <div className="mt-1 text-[22px] font-semibold text-slate-900 font-mono-num">
+                  {courierSummary.dhlCount}
+                </div>
+                <div className="text-[11px] text-slate-500">Abidjan · Paris Express</div>
+              </div>
             </div>
-          </div>
 
-          {/* Styled Orders Data Table */}
-          <div className="overflow-x-auto bg-white/15 backdrop-blur-lg">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-white/75 bg-white/30 text-[11px] font-semibold uppercase tracking-wider text-slate-700 whitespace-nowrap">
-                  <th className="py-2.5 pl-4 pr-2.5">
+            {/* Courier Tour Shell */}
+            <section
+              aria-label="Tournée coursiers et paiements à la livraison"
+              className="liquid-glass-shell rounded-[20px] overflow-hidden"
+            >
+              {/* Toolbar */}
+              <div className="px-4 py-3 border-b border-white/75 bg-white/25 backdrop-blur-xl flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filtrer la tournée">
+                  {[
+                    { key: 'pending', label: 'À livrer', count: courierSummary.pendingDeliveriesCount },
+                    { key: 'cod', label: 'À encaisser (COD)', count: courierSummary.codOrdersCount },
+                    { key: 'dhl', label: 'DHL / Export', count: courierSummary.dhlCount },
+                    { key: 'delivered', label: 'Livrées & encaissées', count: deliveredCount },
+                  ].map((tab) => (
                     <button
+                      key={tab.key}
                       type="button"
-                      onClick={() => handleSort('order_number')}
-                      className="inline-flex items-center gap-1 hover:text-slate-950"
+                      role="tab"
+                      aria-selected={courierFilter === tab.key}
+                      data-testid={`courier-filter-${tab.key}`}
+                      onClick={() => setCourierFilter(tab.key)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-[12px] font-medium whitespace-nowrap accordee-transition ${
+                        courierFilter === tab.key
+                          ? 'liquid-glass-nav-active text-slate-950 font-semibold'
+                          : 'text-slate-700 hover:bg-white/50'
+                      }`}
                     >
-                      <span>N° Commande</span>
-                      {sortBy === 'order_number' && <span>{sortDir === 'asc' ? '↑' : '↓'}</span>}
+                      <span>{tab.label}</span>
+                      <span className="font-mono-num text-[11px] text-slate-500">{tab.count}</span>
                     </button>
-                  </th>
-                  <th className="py-2.5 px-2.5">
-                    <button
-                      type="button"
-                      onClick={() => handleSort('customer_name')}
-                      className="inline-flex items-center gap-1 hover:text-slate-950"
-                    >
-                      <span>Cliente</span>
-                      {sortBy === 'customer_name' && <span>{sortDir === 'asc' ? '↑' : '↓'}</span>}
-                    </button>
-                  </th>
-                  <th className="py-2.5 px-2.5">Articles</th>
-                  <th className="py-2.5 px-2.5">
-                    <button
-                      type="button"
-                      onClick={() => handleSort('expected_date')}
-                      className="inline-flex items-center gap-1 hover:text-slate-950"
-                    >
-                      <span>Livraison & Échéance</span>
-                      {sortBy === 'expected_date' && <span>{sortDir === 'asc' ? '↑' : '↓'}</span>}
-                    </button>
-                  </th>
-                  <th className="py-2.5 px-2.5 text-right">
-                    <button
-                      type="button"
-                      onClick={() => handleSort('total')}
-                      className="inline-flex items-center gap-1 hover:text-slate-950 ml-auto"
-                    >
-                      <span>Montant</span>
-                      {sortBy === 'total' && <span>{sortDir === 'asc' ? '↑' : '↓'}</span>}
-                    </button>
-                  </th>
-                  <th className="py-2.5 px-2.5">
-                    <button
-                      type="button"
-                      onClick={() => handleSort('status')}
-                      className="inline-flex items-center gap-1 hover:text-slate-950"
-                    >
-                      <span>Statut dynamique</span>
-                      {sortBy === 'status' && <span>{sortDir === 'asc' ? '↑' : '↓'}</span>}
-                    </button>
-                  </th>
-                  <th className="py-2.5 pl-2.5 pr-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-900/[0.06] text-[12.5px]">
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                  <select
+                    aria-label="Filtrer par quartier ou zone"
+                    value={zoneFilter}
+                    onChange={(e) => setZoneFilter(e.target.value)}
+                    className="h-9 px-2.5 rounded-xl liquid-glass-input text-[12px] text-slate-800 outline-none"
+                  >
+                    <option value="all">Toutes les zones (Ouaga + DHL)</option>
+                    {availableZones.map((zone) => (
+                      <option key={zone} value={zone}>{zone}</option>
+                    ))}
+                  </select>
+
+                  <label className="flex items-center gap-2 h-9 px-3 rounded-xl liquid-glass-input flex-1 sm:w-60">
+                    <SearchIcon className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Cliente, N°, coursier, quartier…"
+                      className="w-full text-[12px] text-slate-900 placeholder:text-slate-500 outline-none bg-transparent"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Dispatch Cards Grid */}
+              <div className="p-4 bg-white/15 backdrop-blur-lg">
                 {loading ? (
-                  <TableRowsSkeleton rows={4} colSpan={7} />
-                ) : visibleOrders.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-4 py-12 text-center">
-                      <div className="space-y-2.5">
-                        <OrdersIcon className="w-7 h-7 text-slate-400 mx-auto" />
-                        <p className="text-[13px] text-slate-600">
-                          Aucune commande ne correspond à ce filtre.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCreateError('')
-                            setCreateOpen(true)
-                          }}
-                          className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg liquid-glass-btn-primary text-white text-[12px] font-medium"
-                        >
-                          <PlusIcon className="w-3.5 h-3.5" />
-                          <span>Enregistrer une commande</span>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
+                  <div className="py-10 text-center text-[13px] text-slate-500">Chargement de la tournée…</div>
+                ) : courierOrders.length === 0 ? (
+                  <div className="py-12 text-center space-y-2.5">
+                    <TruckIcon className="w-8 h-8 text-slate-400 mx-auto" />
+                    <p className="text-[13px] text-slate-600">
+                      Aucun colis dans cette sélection pour le moment.
+                    </p>
+                  </div>
                 ) : (
-                  visibleOrders.map((order) => {
-                    const statusMeta = getOrderStatusMeta(order.status)
-                    const progress = getOrderStepProgress(order.status)
-                    const nextStatus = getNextOrderStatus(order.status)
-                    const nextMeta = nextStatus ? getOrderStatusMeta(nextStatus) : null
-                    const isUpdating = updatingOrderId === order.id
-                    const isDrawerSelected = drawerOrderId === order.id
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    {courierOrders.map((order) => {
+                      const statusMeta = getOrderStatusMeta(order.status)
+                      const zone = inferOrderDeliveryZone(order)
+                      const courier = inferOrderCourier(order)
+                      const remaining = computeOrderRemainingToCollect(order)
+                      const paidAmount = getOrderCollectedAmount(order)
+                      const payStatus = getOrderPaymentStatus(order)
+                      const selectedCollectMethod = normalizePaymentMethod(
+                        collectMethodByOrder[order.id] || order.payment_method || 'especes'
+                      )
+                      const isDelivered = order.status === 'livree'
+                      const isUpdating = updatingOrderId === order.id
+                      const dhlExport = isDhlOrExportOrder(order)
 
-                    return (
-                      <tr
-                        key={order.id}
-                        className={`accordee-transition ${
-                          isDrawerSelected ? 'bg-white/60' : 'hover:bg-white/40'
-                        }`}
-                      >
-                        <td className="py-3 pl-4 pr-2.5 align-middle whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => setDrawerOrderId(order.id)}
-                            className="text-left group"
-                          >
-                            <div className="font-mono-num font-semibold text-slate-900 group-hover:text-emerald-800 whitespace-nowrap">
-                              {order.order_number}
-                            </div>
-                            <div className="text-[11px] text-slate-500">
-                              {getSourceMeta(order.channel).label}
-                            </div>
-                          </button>
-                        </td>
+                      return (
+                        <article
+                          key={order.id}
+                          data-testid={`courier-card-${order.order_number}`}
+                          className="p-4 rounded-2xl liquid-glass-card flex flex-col justify-between gap-3.5"
+                        >
+                          {/* Header: Order # + Status + Payment State + Full-width Zone */}
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div className="flex items-center gap-2 flex-wrap min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setDrawerOrderId(order.id)}
+                                  className="font-mono-num text-[13.5px] font-bold text-slate-900 hover:text-emerald-800"
+                                >
+                                  {order.order_number}
+                                </button>
+                                <span className={`px-2 py-0.5 rounded-md text-[11px] font-medium border ${statusMeta.bg}`}>
+                                  {statusMeta.label}
+                                </span>
+                                {dhlExport && order.tracking_ref && (
+                                  <span className="font-mono-num text-[11px] text-slate-600">
+                                    #{order.tracking_ref}
+                                  </span>
+                                )}
+                              </div>
 
-                        <td className="py-3 px-2.5 align-middle">
-                          <button
-                            type="button"
-                            onClick={() => setDrawerOrderId(order.id)}
-                            className="flex items-center gap-2 text-left min-w-0"
-                          >
-                            <span
-                              className="w-7 h-7 rounded-lg flex items-center justify-center text-[10.5px] font-semibold text-slate-900 shrink-0"
-                              style={{ background: getAvatarGradient(order.customer_name) }}
-                            >
-                              {getInitials(order.customer_name)}
-                            </span>
-                            <div className="min-w-0">
-                              <div className="font-medium text-slate-900 truncate max-w-[130px]">{order.customer_name}</div>
-                              <div className="text-[11px] text-slate-500 font-mono-num whitespace-nowrap">
-                                {order.customer_phone || 'Sans numéro'}
+                              {/* Single Semantic Payment Indicator */}
+                              <div className="shrink-0">
+                                {isDelivered || remaining === 0 ? (
+                                  <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200/80 text-emerald-800 text-[11px] font-semibold">
+                                    <CheckIcon className="w-3 h-3" />
+                                    <span>Encaissé · {getPaymentMethodMeta(order.payment_method).shortLabel}</span>
+                                  </div>
+                                ) : (
+                                  <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200/90 text-amber-900 text-[11px] font-semibold font-mono-num">
+                                    <WalletIcon className="w-3 h-3" />
+                                    <span>À encaisser : {formatCfa(remaining)}</span>
+                                  </div>
+                                )}
                               </div>
                             </div>
-                          </button>
-                        </td>
 
-                        <td className="py-3 px-2.5 align-middle max-w-[160px]">
-                          <div className="text-slate-900 truncate">
-                            {(order.items || []).map((i) => `${i.qty}× ${i.product_name}`).join(', ')}
-                          </div>
-                          <div className="text-[11px] text-slate-500 truncate">
-                            {(order.items || []).map((i) => i.variant).filter(Boolean).join(' · ') || 'Standard'}
-                          </div>
-                        </td>
-
-                        <td className="py-3 px-2.5 align-middle max-w-[145px]">
-                          <div className="text-slate-800 truncate">{order.delivery_method}</div>
-                          <div className="text-[11px] font-mono-num text-slate-500 whitespace-nowrap">
-                            Prévue {formatShortDate(order.expected_date)}
-                          </div>
-                        </td>
-
-                        <td className="py-3 px-2.5 align-middle text-right font-mono-num whitespace-nowrap">
-                          <div className="font-semibold text-slate-900">{formatCfa(order.total)}</div>
-                          {Number(order.discount_cfa) > 0 && (
-                            <div className="text-[10.5px] text-emerald-700">
-                              Remise -{formatCompactCfa(order.discount_cfa)}
+                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-slate-700">
+                              <MapPinIcon className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                              <span className="font-medium">{zone}</span>
+                              <span className="text-slate-400" aria-hidden="true">·</span>
+                              <span className="text-slate-500 font-mono-num whitespace-nowrap">
+                                Échéance {formatShortDate(order.expected_date)}
+                              </span>
                             </div>
-                          )}
-                        </td>
+                          </div>
 
-                        <td className="py-3 px-2.5 align-middle">
-                          <div className="flex items-center gap-1.5">
-                            <div className="space-y-1">
-                              <select
-                                aria-label={`Statut de la commande ${order.order_number}`}
-                                disabled={isUpdating}
-                                value={order.status}
-                                onChange={(e) => handleStatusChange(order.id, e.target.value)}
-                                className={`h-7 w-[126px] px-2 rounded-lg text-[11.5px] font-medium border outline-none accordee-transition ${statusMeta.bg}`}
+                          {/* Client & Items Block */}
+                          <div className="p-3 rounded-xl bg-white/55 border border-white/85 flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className="w-8 h-8 rounded-lg flex items-center justify-center text-[11px] font-semibold text-slate-900 shrink-0"
+                                style={{ background: getAvatarGradient(order.customer_name) }}
                               >
-                                {ORDER_STATUSES.map((st) => (
-                                  <option key={st.value} value={st.value}>
-                                    {st.label}
-                                  </option>
+                                {getInitials(order.customer_name)}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-[13px] font-semibold text-slate-900 truncate">
+                                  {order.customer_name}
+                                </div>
+                                <div className="text-[11.5px] font-mono-num text-slate-600 truncate">
+                                  {order.customer_phone || 'Téléphone non renseigné'}
+                                </div>
+                                <div className="text-[11.5px] text-slate-600 truncate mt-0.5">
+                                  {(order.items || []).map((i) => `${i.qty}× ${i.product_name}`).join(', ')}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0 font-mono-num">
+                              <div className="text-[13.5px] font-bold text-slate-900">{formatCfa(order.total)}</div>
+                              {payStatus === 'partial' && paidAmount > 0 && !isDelivered && (
+                                <div className="text-[10.5px] text-emerald-700">
+                                  Acompte {formatCompactCfa(paidAmount)}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Courier Assignment & 1-Tap Collection Controls */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <select
+                                aria-label={`Coursier pour ${order.order_number}`}
+                                disabled={isUpdating || isDelivered}
+                                value={courier}
+                                onChange={(e) =>
+                                  patchOrder(
+                                    order.id,
+                                    { courier_name: e.target.value },
+                                    `Coursier mis à jour : ${e.target.value}.`
+                                  )
+                                }
+                                className="h-8 px-2 rounded-lg liquid-glass-input text-[11.5px] font-medium text-slate-800 outline-none max-w-[165px]"
+                              >
+                                {Array.from(new Set([...COURIER_PRESETS, courier])).map((c) => (
+                                  <option key={c} value={c}>{c}</option>
                                 ))}
                               </select>
-                              <div className="flex items-center gap-1" aria-label={`Progression ${progress.stepIndex} sur ${progress.totalSteps}`}>
-                                {ORDER_FLOW_STEPS.map((stepKey, idx) => {
-                                  const activeStep = !progress.isCancelled && idx < progress.stepIndex
-                                  return (
-                                    <span
-                                      key={stepKey}
-                                      className="h-1 w-[27px] rounded-full accordee-transition"
-                                      style={{
-                                        backgroundColor: activeStep ? statusMeta.color : 'rgba(148, 163, 184, 0.3)',
-                                      }}
-                                    />
-                                  )
-                                })}
-                              </div>
-                            </div>
 
-                            {nextMeta && (
                               <button
                                 type="button"
-                                disabled={isUpdating}
-                                onClick={() => handleStatusChange(order.id, nextStatus)}
-                                title={`Passer à : ${nextMeta.label}`}
-                                aria-label={`Passer ${order.order_number} à ${nextMeta.label}`}
-                                className="inline-flex items-center gap-1 h-7 px-2 rounded-lg liquid-glass-pill text-[11px] font-medium text-slate-700 hover:text-slate-950 hover:bg-white whitespace-nowrap shrink-0 accordee-transition"
+                                onClick={() => openWhatsAppMessage(buildClientCourierNotification(order), order.customer_phone)}
+                                title="Prévenir la cliente sur WhatsApp"
+                                aria-label={`Prévenir ${order.customer_name} sur WhatsApp`}
+                                className="h-8 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-emerald-800 hover:bg-white inline-flex items-center gap-1 shrink-0"
                               >
-                                <span>Avancer</span>
-                                <ArrowRightIcon className="w-3 h-3" />
+                                <WhatsappIcon className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">Cliente</span>
                               </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setDrawerOrderId(order.id)}
+                                className="h-8 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-700 hover:bg-white shrink-0"
+                              >
+                                Détails
+                              </button>
+                            </div>
+
+                            {!isDelivered ? (
+                              <div className="flex items-center gap-1.5 ml-auto">
+                                {remaining > 0 && (
+                                  <select
+                                    aria-label={`Moyen d'encaissement pour ${order.order_number}`}
+                                    disabled={isUpdating}
+                                    value={selectedCollectMethod}
+                                    onChange={(e) =>
+                                      setCollectMethodByOrder((prev) => ({
+                                        ...prev,
+                                        [order.id]: e.target.value,
+                                      }))
+                                    }
+                                    className="h-8 px-2 rounded-lg liquid-glass-input text-[11.5px] font-medium text-slate-800 outline-none"
+                                  >
+                                    {PAYMENT_METHODS.map((pm) => (
+                                      <option key={pm.value} value={pm.value}>{pm.shortLabel}</option>
+                                    ))}
+                                  </select>
+                                )}
+
+                                <button
+                                  type="button"
+                                  disabled={isUpdating}
+                                  data-testid={`deliver-collect-btn-${order.order_number}`}
+                                  onClick={() => handleDeliverAndCollect(order)}
+                                  className="h-8 px-3 rounded-lg liquid-glass-btn-primary text-white text-[11.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                                >
+                                  <CheckIcon className="w-3.5 h-3.5" />
+                                  <span>{remaining > 0 ? 'Livré & encaissé' : 'Confirmer livraison'}</span>
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-500 font-mono-num ml-auto">
+                                {order.collected_at ? `Encaissée le ${formatShortDate(order.collected_at)}` : 'Livrée & soldée'}
+                              </span>
                             )}
                           </div>
-                        </td>
+                        </article>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            </section>
+          </>
+        ) : (
+          <>
+            {/* Compact Tabular KPI Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-4 rounded-2xl liquid-glass-card">
+                <div className="text-[12px] text-slate-600">Commandes en cours</div>
+                <div className="mt-1 text-[22px] font-semibold text-slate-900 font-mono-num">{summary.activeOrders}</div>
+              </div>
+              <div className="p-4 rounded-2xl liquid-glass-card">
+                <div className="text-[12px] text-slate-600">Retouches atelier</div>
+                <div className="mt-1 text-[22px] font-semibold text-amber-700 font-mono-num">{retoucheCount}</div>
+              </div>
+              <div className="p-4 rounded-2xl liquid-glass-card">
+                <div className="text-[12px] text-slate-600">À encaisser (coursiers)</div>
+                <div className="mt-1 text-[22px] font-semibold text-emerald-700 font-mono-num">
+                  {formatCompactCfa(courierSummary.codToCollectCfa)}
+                </div>
+              </div>
+              <div className="p-4 rounded-2xl liquid-glass-card">
+                <div className="text-[12px] text-slate-600">Volume actif</div>
+                <div className="mt-1 text-[22px] font-semibold text-slate-900 font-mono-num">{formatCompactCfa(summary.ordersVolume)}</div>
+              </div>
+            </div>
 
-                        <td className="py-3 pl-2.5 pr-4 align-middle text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1">
+            {/* Main Styled Table Container using liquid-glass-shell */}
+            <section
+              aria-label="Tableau de suivi des commandes clients"
+              className="liquid-glass-shell rounded-[20px] overflow-hidden"
+            >
+              {/* Table Search & Summary Toolbar */}
+              <div className="px-4 py-3 border-b border-white/75 bg-white/25 backdrop-blur-xl flex flex-wrap items-center justify-between gap-3">
+                <label className="flex items-center gap-2 h-9 px-3 rounded-xl liquid-glass-input w-full sm:w-80">
+                  <SearchIcon className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Rechercher N°, cliente, article, livraison…"
+                    className="w-full text-[12.5px] text-slate-900 placeholder:text-slate-500 outline-none bg-transparent"
+                  />
+                </label>
+                <div className="flex items-center gap-4 text-[12px] text-slate-800 font-mono-num">
+                  <span>{visibleOrders.length} commande{visibleOrders.length > 1 ? 's' : ''}</span>
+                  <span className="text-slate-400" aria-hidden="true">·</span>
+                  <span>CA livré : <strong className="text-emerald-800">{formatCompactCfa(summary.deliveredRevenue)}</strong></span>
+                </div>
+              </div>
+
+              {/* Styled Orders Data Table */}
+              <div className="overflow-x-auto bg-white/15 backdrop-blur-lg">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-white/75 bg-white/30 text-[11px] font-semibold uppercase tracking-wider text-slate-700 whitespace-nowrap">
+                      <th className="py-2.5 pl-4 pr-2.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('order_number')}
+                          className="inline-flex items-center gap-1 hover:text-slate-950"
+                        >
+                          <span>N° Commande</span>
+                          {sortBy === 'order_number' && <span>{sortDir === 'asc' ? '↑' : '↓'}</span>}
+                        </button>
+                      </th>
+                      <th className="py-2.5 px-2.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('customer_name')}
+                          className="inline-flex items-center gap-1 hover:text-slate-950"
+                        >
+                          <span>Cliente</span>
+                          {sortBy === 'customer_name' && <span>{sortDir === 'asc' ? '↑' : '↓'}</span>}
+                        </button>
+                      </th>
+                      <th className="py-2.5 px-2.5">Articles</th>
+                      <th className="py-2.5 px-2.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('expected_date')}
+                          className="inline-flex items-center gap-1 hover:text-slate-950"
+                        >
+                          <span>Livraison & Échéance</span>
+                          {sortBy === 'expected_date' && <span>{sortDir === 'asc' ? '↑' : '↓'}</span>}
+                        </button>
+                      </th>
+                      <th className="py-2.5 px-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('total')}
+                          className="inline-flex items-center gap-1 hover:text-slate-950 ml-auto"
+                        >
+                          <span>Montant</span>
+                          {sortBy === 'total' && <span>{sortDir === 'asc' ? '↑' : '↓'}</span>}
+                        </button>
+                      </th>
+                      <th className="py-2.5 px-2.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSort('status')}
+                          className="inline-flex items-center gap-1 hover:text-slate-950"
+                        >
+                          <span>Statut dynamique</span>
+                          {sortBy === 'status' && <span>{sortDir === 'asc' ? '↑' : '↓'}</span>}
+                        </button>
+                      </th>
+                      <th className="py-2.5 pl-2.5 pr-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-900/[0.06] text-[12.5px]">
+                    {loading ? (
+                      <TableRowsSkeleton rows={4} colSpan={7} />
+                    ) : visibleOrders.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-12 text-center">
+                          <div className="space-y-2.5">
+                            <OrdersIcon className="w-7 h-7 text-slate-400 mx-auto" />
+                            <p className="text-[13px] text-slate-600">
+                              Aucune commande ne correspond à ce filtre.
+                            </p>
                             <button
                               type="button"
-                              onClick={() => setDrawerOrderId(order.id)}
-                              className="h-7 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-800 hover:bg-white whitespace-nowrap"
+                              onClick={() => {
+                                setCreateError('')
+                                setCreateOpen(true)
+                              }}
+                              className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg liquid-glass-btn-primary text-white text-[12px] font-medium"
                             >
-                              Détails
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteOrder(order.id)}
-                              aria-label={`Supprimer commande ${order.order_number}`}
-                              className="w-7 h-7 rounded-lg liquid-glass-pill text-slate-500 hover:text-red-600 flex items-center justify-center shrink-0"
-                            >
-                              <TrashIcon className="w-3.5 h-3.5" />
+                              <PlusIcon className="w-3.5 h-3.5" />
+                              <span>Enregistrer une commande</span>
                             </button>
                           </div>
                         </td>
                       </tr>
-                    )
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                    ) : (
+                      visibleOrders.map((order) => {
+                        const statusMeta = getOrderStatusMeta(order.status)
+                        const progress = getOrderStepProgress(order.status)
+                        const nextStatus = getNextOrderStatus(order.status)
+                        const nextMeta = nextStatus ? getOrderStatusMeta(nextStatus) : null
+                        const isUpdating = updatingOrderId === order.id
+                        const isDrawerSelected = drawerOrderId === order.id
+                        const remaining = computeOrderRemainingToCollect(order)
+
+                        return (
+                          <tr
+                            key={order.id}
+                            className={`accordee-transition ${
+                              isDrawerSelected ? 'bg-white/60' : 'hover:bg-white/40'
+                            }`}
+                          >
+                            <td className="py-3 pl-4 pr-2.5 align-middle whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setDrawerOrderId(order.id)}
+                                className="text-left group"
+                              >
+                                <div className="font-mono-num font-semibold text-slate-900 group-hover:text-emerald-800 whitespace-nowrap">
+                                  {order.order_number}
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                  {getSourceMeta(order.channel).label}
+                                </div>
+                              </button>
+                            </td>
+
+                            <td className="py-3 px-2.5 align-middle">
+                              <button
+                                type="button"
+                                onClick={() => setDrawerOrderId(order.id)}
+                                className="flex items-center gap-2 text-left min-w-0"
+                              >
+                                <span
+                                  className="w-7 h-7 rounded-lg flex items-center justify-center text-[10.5px] font-semibold text-slate-900 shrink-0"
+                                  style={{ background: getAvatarGradient(order.customer_name) }}
+                                >
+                                  {getInitials(order.customer_name)}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="font-medium text-slate-900 truncate max-w-[130px]">{order.customer_name}</div>
+                                  <div className="text-[11px] text-slate-500 font-mono-num whitespace-nowrap">
+                                    {order.customer_phone || 'Sans numéro'}
+                                  </div>
+                                </div>
+                              </button>
+                            </td>
+
+                            <td className="py-3 px-2.5 align-middle max-w-[160px]">
+                              <div className="text-slate-900 truncate">
+                                {(order.items || []).map((i) => `${i.qty}× ${i.product_name}`).join(', ')}
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {(order.items || []).map((i) => i.variant).filter(Boolean).join(' · ') || 'Standard'}
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-2.5 align-middle max-w-[165px]">
+                              <div className="text-slate-800 truncate">{inferOrderDeliveryZone(order)}</div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {inferOrderCourier(order)} · {formatShortDate(order.expected_date)}
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-2.5 align-middle text-right font-mono-num whitespace-nowrap">
+                              <div className="font-semibold text-slate-900">{formatCfa(order.total)}</div>
+                              {order.status !== 'annulee' && (
+                                <div className={`text-[10.5px] ${remaining > 0 ? 'text-amber-700 font-medium' : 'text-emerald-700'}`}>
+                                  {remaining > 0
+                                    ? `COD ${formatCompactCfa(remaining)}`
+                                    : `Encaissé · ${getPaymentMethodMeta(order.payment_method).shortLabel}`}
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-2.5 align-middle">
+                              <div className="flex items-center gap-1.5">
+                                <div className="space-y-1">
+                                  <select
+                                    aria-label={`Statut de la commande ${order.order_number}`}
+                                    disabled={isUpdating}
+                                    value={order.status}
+                                    onChange={(e) => handleStatusChange(order.id, e.target.value)}
+                                    className={`h-7 w-[126px] px-2 rounded-lg text-[11.5px] font-medium border outline-none accordee-transition ${statusMeta.bg}`}
+                                  >
+                                    {ORDER_STATUSES.map((st) => (
+                                      <option key={st.value} value={st.value}>
+                                        {st.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <div className="flex items-center gap-1" aria-label={`Progression ${progress.stepIndex} sur ${progress.totalSteps}`}>
+                                    {ORDER_FLOW_STEPS.map((stepKey, idx) => {
+                                      const activeStep = !progress.isCancelled && idx < progress.stepIndex
+                                      return (
+                                        <span
+                                          key={stepKey}
+                                          className="h-1 w-[27px] rounded-full accordee-transition"
+                                          style={{
+                                            backgroundColor: activeStep ? statusMeta.color : 'rgba(148, 163, 184, 0.3)',
+                                          }}
+                                        />
+                                      )
+                                    })}
+                                  </div>
+                                </div>
+
+                                {nextMeta && (
+                                  <button
+                                    type="button"
+                                    disabled={isUpdating}
+                                    onClick={() => handleStatusChange(order.id, nextStatus)}
+                                    title={`Passer à : ${nextMeta.label}`}
+                                    aria-label={`Passer ${order.order_number} à ${nextMeta.label}`}
+                                    className="inline-flex items-center gap-1 h-7 px-2 rounded-lg liquid-glass-pill text-[11px] font-medium text-slate-700 hover:text-slate-950 hover:bg-white whitespace-nowrap shrink-0 accordee-transition"
+                                  >
+                                    <span>Avancer</span>
+                                    <ArrowRightIcon className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+
+                            <td className="py-3 pl-2.5 pr-4 align-middle text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setDrawerOrderId(order.id)}
+                                  className="h-7 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-800 hover:bg-white whitespace-nowrap"
+                                >
+                                  Détails
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteOrder(order.id)}
+                                  aria-label={`Supprimer commande ${order.order_number}`}
+                                  className="w-7 h-7 rounded-lg liquid-glass-pill text-slate-500 hover:text-red-600 flex items-center justify-center shrink-0"
+                                >
+                                  <TrashIcon className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </>
+        )}
       </div>
 
       {/* Interactive Order Detail Drawer */}
@@ -673,6 +1172,107 @@ export default function OrdersPage() {
               </div>
             </div>
 
+            {/* Livraison, Coursier & Paiement COD */}
+            <div className="p-4 rounded-2xl liquid-glass-card space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-semibold text-slate-800">Livraison, coursier & encaissement</span>
+                <span className="text-[11px] font-mono-num font-semibold text-amber-800">
+                  {computeOrderRemainingToCollect(drawerOrder) > 0
+                    ? `À encaisser : ${formatCfa(computeOrderRemainingToCollect(drawerOrder))}`
+                    : `Encaissé (${getPaymentMethodMeta(drawerOrder.payment_method).shortLabel})`}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-600">Zone / Quartier</span>
+                  <select
+                    value={inferOrderDeliveryZone(drawerOrder)}
+                    onChange={(e) =>
+                      patchOrder(drawerOrder.id, { delivery_zone: e.target.value }, `Zone mise à jour : ${e.target.value}.`)
+                    }
+                    className="w-full h-8 px-2 rounded-lg liquid-glass-input text-[12px] outline-none"
+                  >
+                    {Array.from(new Set([...OUAGA_DELIVERY_ZONES, inferOrderDeliveryZone(drawerOrder)])).map((z) => (
+                      <option key={z} value={z}>{z}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-600">Coursier / Transport</span>
+                  <select
+                    value={inferOrderCourier(drawerOrder)}
+                    onChange={(e) =>
+                      patchOrder(drawerOrder.id, { courier_name: e.target.value }, `Coursier assigné : ${e.target.value}.`)
+                    }
+                    className="w-full h-8 px-2 rounded-lg liquid-glass-input text-[12px] outline-none"
+                  >
+                    {Array.from(new Set([...COURIER_PRESETS, inferOrderCourier(drawerOrder)])).map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-600">Statut paiement</span>
+                  <select
+                    value={getOrderPaymentStatus(drawerOrder)}
+                    disabled={drawerOrder.status === 'livree'}
+                    onChange={(e) =>
+                      patchOrder(
+                        drawerOrder.id,
+                        { payment_status: e.target.value },
+                        `Paiement : ${getPaymentStatusMeta(e.target.value).label}.`
+                      )
+                    }
+                    className="w-full h-8 px-2 rounded-lg liquid-glass-input text-[12px] outline-none"
+                  >
+                    {PAYMENT_STATUSES.map((ps) => (
+                      <option key={ps.value} value={ps.value}>{ps.shortLabel}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-600">Moyen de règlement</span>
+                  <select
+                    value={normalizePaymentMethod(drawerOrder.payment_method)}
+                    onChange={(e) =>
+                      patchOrder(
+                        drawerOrder.id,
+                        { payment_method: e.target.value },
+                        `Moyen : ${getPaymentMethodMeta(e.target.value).label}.`
+                      )
+                    }
+                    className="w-full h-8 px-2 rounded-lg liquid-glass-input text-[12px] outline-none"
+                  >
+                    {PAYMENT_METHODS.map((pm) => (
+                      <option key={pm.value} value={pm.value}>{pm.label}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {drawerOrder.status !== 'livree' && drawerOrder.status !== 'annulee' && (
+                <button
+                  type="button"
+                  disabled={updatingOrderId === drawerOrder.id}
+                  onClick={() => handleDeliverAndCollect(drawerOrder)}
+                  className="w-full h-9 rounded-xl liquid-glass-btn-primary text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  <CheckIcon className="w-4 h-4" />
+                  <span>
+                    {computeOrderRemainingToCollect(drawerOrder) > 0
+                      ? `Livré & encaissé (${formatCfa(computeOrderRemainingToCollect(drawerOrder))})`
+                      : 'Confirmer la livraison'}
+                  </span>
+                </button>
+              )}
+            </div>
+
             <div className="p-4 rounded-2xl liquid-glass-card space-y-2.5">
               <div className="text-[12px] font-medium text-slate-700">Articles commandés</div>
               <div className="divide-y divide-slate-900/[0.06]">
@@ -702,10 +1302,21 @@ export default function OrdersPage() {
               </div>
             </div>
 
-            <div className="p-4 rounded-2xl liquid-glass-card space-y-1.5 text-[12.5px]">
+            <div className="p-4 rounded-2xl liquid-glass-card space-y-2 text-[12.5px]">
               <div className="font-medium text-slate-800">Mode de livraison & notes</div>
               <div className="text-slate-700">{drawerOrder.delivery_method}</div>
+              {drawerOrder.tracking_ref && (
+                <div className="font-mono-num text-[12px] text-slate-600">Suivi : {drawerOrder.tracking_ref}</div>
+              )}
               {drawerOrder.notes && <p className="text-slate-600 pt-1">{drawerOrder.notes}</p>}
+              <button
+                type="button"
+                onClick={() => openWhatsAppMessage(buildClientCourierNotification(drawerOrder), drawerOrder.customer_phone)}
+                className="mt-2 inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-medium"
+              >
+                <WhatsappIcon className="w-3.5 h-3.5" />
+                <span>Prévenir {drawerOrder.customer_name.split(' ')[0]} sur WhatsApp</span>
+              </button>
             </div>
 
             <div className="pt-2 flex justify-end">
@@ -722,7 +1333,72 @@ export default function OrdersPage() {
         </div>
       )}
 
-      {/* Create Order Modal with VIP Discount Guardrail & Live Available Stock */}
+      {/* WhatsApp Courier Sheet Modal */}
+      {dispatchModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/30 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Feuille de tournée coursier WhatsApp"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDispatchModalOpen(false)
+          }}
+        >
+          <div className="w-full max-w-lg liquid-glass-modal rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-white/80 pb-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
+                  <TruckIcon className="w-4 h-4" />
+                </span>
+                <div>
+                  <h2 className="text-[15px] font-semibold text-slate-900">Feuille de tournée coursier</h2>
+                  <p className="text-[11.5px] text-slate-500">
+                    Prête à copier ou envoyer sur WhatsApp au livreur
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDispatchModalOpen(false)}
+                aria-label="Fermer la feuille de tournée"
+                className="p-1.5 rounded-lg liquid-glass-pill text-slate-600"
+              >
+                <CloseIcon className="w-4 h-4" />
+              </button>
+            </div>
+
+            <pre className="p-3.5 rounded-xl bg-slate-950 text-emerald-300 font-mono text-[11.5px] leading-relaxed max-h-80 overflow-y-auto whitespace-pre-wrap select-all">
+              {dispatchWhatsAppText}
+            </pre>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                    navigator.clipboard.writeText(dispatchWhatsAppText)
+                    flash('Feuille de tournée copiée dans le presse-papier.')
+                  }
+                }}
+                className="h-9 px-3.5 rounded-lg liquid-glass-pill text-[12.5px] font-medium text-slate-700 inline-flex items-center gap-1.5"
+              >
+                <CopyIcon className="w-3.5 h-3.5" />
+                <span>Copier</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openWhatsAppMessage(dispatchWhatsAppText)}
+                className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5"
+              >
+                <WhatsappIcon className="w-4 h-4" />
+                <span>Envoyer au coursier</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create Order Modal with VIP Discount Guardrail, Live Stock & Courier/COD */}
       {createOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/25 backdrop-blur-sm"
@@ -945,6 +1621,96 @@ export default function OrdersPage() {
               )}
             </div>
 
+            {/* Zone, Coursier & Paiement COD */}
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-slate-700">Zone / Quartier</span>
+                <select
+                  value={form.delivery_zone}
+                  onChange={(e) => {
+                    const zone = e.target.value
+                    setForm((prev) => ({
+                      ...prev,
+                      delivery_zone: zone,
+                      delivery_method: zone.includes('Showroom')
+                        ? 'Showroom Ouaga 2000, Ouagadougou'
+                        : zone.includes('DHL')
+                          ? zone
+                          : `Coursier ${zone}, Ouagadougou`,
+                      courier_name: zone.includes('DHL')
+                        ? 'DHL Express'
+                        : zone.includes('Showroom')
+                          ? 'Retrait Showroom'
+                          : prev.courier_name === 'Retrait Showroom' || prev.courier_name === 'DHL Express'
+                            ? 'Moussa (Coursier)'
+                            : prev.courier_name,
+                    }))
+                  }}
+                  className="w-full h-9 px-2.5 rounded-lg liquid-glass-input text-[12.5px] outline-none"
+                >
+                  {OUAGA_DELIVERY_ZONES.map((z) => (
+                    <option key={z} value={z}>{z}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-slate-700">Coursier / Retrait</span>
+                <select
+                  value={form.courier_name}
+                  onChange={(e) => setForm({ ...form, courier_name: e.target.value })}
+                  className="w-full h-9 px-2.5 rounded-lg liquid-glass-input text-[12.5px] outline-none"
+                >
+                  {COURIER_PRESETS.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-slate-700">Paiement</span>
+                <select
+                  value={form.payment_status}
+                  onChange={(e) => setForm({ ...form, payment_status: e.target.value })}
+                  className="w-full h-9 px-2.5 rounded-lg liquid-glass-input text-[12.5px] outline-none"
+                >
+                  {PAYMENT_STATUSES.map((ps) => (
+                    <option key={ps.value} value={ps.value}>{ps.label}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-slate-700">Moyen de règlement</span>
+                <select
+                  value={form.payment_method}
+                  onChange={(e) => setForm({ ...form, payment_method: e.target.value })}
+                  className="w-full h-9 px-2.5 rounded-lg liquid-glass-input text-[12.5px] outline-none"
+                >
+                  {PAYMENT_METHODS.map((pm) => (
+                    <option key={pm.value} value={pm.value}>{pm.label}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            {form.payment_status === 'partial' && (
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-slate-700">Acompte déjà versé (CFA)</span>
+                <input
+                  type="number"
+                  min="0"
+                  max={previewTotal}
+                  value={form.amount_paid}
+                  onChange={(e) => setForm({ ...form, amount_paid: e.target.value })}
+                  placeholder="Ex. 20000"
+                  className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] font-mono-num outline-none"
+                />
+              </label>
+            )}
+
             <div className="grid grid-cols-2 gap-3">
               <label className="block space-y-1">
                 <span className="text-[12px] font-medium text-slate-700">Taille / Coloris</span>
@@ -955,10 +1721,11 @@ export default function OrdersPage() {
                 />
               </label>
               <label className="block space-y-1">
-                <span className="text-[12px] font-medium text-slate-700">Livraison</span>
+                <span className="text-[12px] font-medium text-slate-700">Réf. suivi / Précision</span>
                 <input
-                  value={form.delivery_method}
-                  onChange={(e) => setForm({ ...form, delivery_method: e.target.value })}
+                  value={form.tracking_ref}
+                  onChange={(e) => setForm({ ...form, tracking_ref: e.target.value })}
+                  placeholder="Ex. DHL-… ou repère"
                   className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] outline-none"
                 />
               </label>
@@ -993,7 +1760,7 @@ export default function OrdersPage() {
       )}
 
       {notice && (
-        <div role="status" className="fixed right-5 bottom-5 z-40 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-[12.5px] shadow-lg">
+        <div role="status" className="fixed right-5 bottom-20 md:bottom-5 z-40 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-[12.5px] shadow-lg max-w-[calc(100vw-2.5rem)]">
           {notice}
         </div>
       )}
@@ -1002,4 +1769,3 @@ export default function OrdersPage() {
     </CrmShell>
   )
 }
-
