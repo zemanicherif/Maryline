@@ -12,6 +12,7 @@ export const AGENT_PERMISSION_OPTIONS = [
   { key: 'tasks', label: 'Relances & tâches', route: '/tasks' },
   { key: 'orders', label: 'Suivi des commandes', route: '/orders' },
   { key: 'products', label: 'Catalogue produits', route: '/products' },
+  { key: 'margins', label: 'Coûts d’achat & marges', route: '/products' },
   { key: 'inbox', label: 'Boîte d’équipe & alertes', route: '/inbox' },
   { key: 'messages', label: 'Messages clients', route: '/messages' },
   { key: 'meetings', label: 'Réunions équipe', route: '/meetings' },
@@ -84,6 +85,10 @@ export function memberHasPermission(member, permissionKey) {
   if (permissionKey === 'settings' || permissionKey === 'integrations') return false
   const perms = normalizeMemberPermissions(member.permissions, member.space)
   return perms.includes(permissionKey)
+}
+
+export function canViewMargins(member) {
+  return memberHasPermission(member, 'margins')
 }
 
 export function getNavKeyForPath(pathname = '/') {

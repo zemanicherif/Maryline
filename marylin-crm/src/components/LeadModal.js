@@ -1,19 +1,36 @@
 import { useEffect, useState } from 'react'
-import { CheckIcon, CloseIcon, WhatsappIcon } from './Icons'
+import { CheckIcon, CloseIcon, PlusIcon, TrashIcon, WhatsappIcon } from './Icons'
 import WhatsappFollowUpModal from './WhatsappFollowUpModal'
+import { authFetch } from '../lib/client-auth'
 import {
+  BUYING_PROFILES,
   SOURCES,
   STAGE_PROBABILITIES,
   STAGES,
+  STYLE_CATEGORIES,
+  computeCustomerLoyalty,
   formatCfa,
+  formatCompactCfa,
   formatRelativeActivity,
   formatShortDate,
   getAvatarGradient,
+  getBuyingProfileMeta,
   getInitials,
   getSourceMeta,
   getStageMeta,
+  getStyleCategoryMeta,
+  normalizeStyleProfile,
 } from '../lib/crm-metrics'
 import { useTeamSession } from '../lib/team-session-context'
+
+export const EMPTY_STYLE_PROFILE = {
+  top_size: '',
+  bottom_size: '',
+  shoe_size: '',
+  favorite_colors: '',
+  style: '',
+  avg_budget: '',
+}
 
 export const EMPTY_LEAD = {
   nom: '',
@@ -33,6 +50,8 @@ export const EMPTY_LEAD = {
   prochaine_relance: '',
   notes: '',
   raison_perte: '',
+  buying_profile: '',
+  style_profile: EMPTY_STYLE_PROFILE,
 }
 
 export function LeadEditorModal({ open, lead, onClose, onSaved }) {
@@ -50,6 +69,7 @@ export function LeadEditorModal({ open, lead, onClose, onSaved }) {
     if (!open) return
     setError('')
     if (lead) {
+      const sp = normalizeStyleProfile(lead.style_profile)
       setForm({
         ...EMPTY_LEAD,
         ...lead,
@@ -57,15 +77,35 @@ export function LeadEditorModal({ open, lead, onClose, onSaved }) {
         probabilite: lead.probabilite ?? STAGE_PROBABILITIES[lead.statut] ?? 10,
         date_cloture_prevue: lead.date_cloture_prevue ? lead.date_cloture_prevue.slice(0, 10) : '',
         prochaine_relance: lead.prochaine_relance ? lead.prochaine_relance.slice(0, 10) : '',
+        buying_profile: lead.buying_profile || '',
+        style_profile: {
+          ...EMPTY_STYLE_PROFILE,
+          ...sp,
+          avg_budget: sp.avg_budget > 0 ? String(sp.avg_budget) : '',
+        },
       })
     } else {
-      setForm({ ...EMPTY_LEAD, responsable: defaultResponsable })
+      setForm({
+        ...EMPTY_LEAD,
+        responsable: defaultResponsable,
+        style_profile: { ...EMPTY_STYLE_PROFILE },
+      })
     }
   }, [open, lead, defaultResponsable])
 
   if (!open) return null
 
   const canSubmit = Boolean(form.telephone.trim() || form.email.trim())
+
+  function updateStyleField(key, value) {
+    setForm((prev) => ({
+      ...prev,
+      style_profile: {
+        ...(prev.style_profile || EMPTY_STYLE_PROFILE),
+        [key]: value,
+      },
+    }))
+  }
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -76,12 +116,17 @@ export function LeadEditorModal({ open, lead, onClose, onSaved }) {
     setSaving(true)
     setError('')
     try {
-      const response = await fetch(lead ? `/api/leads/${lead.id}` : '/api/leads', {
+      const response = await authFetch(lead ? `/api/leads/${lead.id}` : '/api/leads', {
         method: lead ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...form,
           montant_potentiel: Number(form.montant_potentiel) || 0,
+          buying_profile: form.buying_profile || '',
+          style_profile: {
+            ...(form.style_profile || {}),
+            avg_budget: Number(form.style_profile?.avg_budget) || 0,
+          },
         }),
       })
       const result = await response.json()
@@ -112,7 +157,7 @@ export function LeadEditorModal({ open, lead, onClose, onSaved }) {
         <div className="flex items-start justify-between px-6 py-4 border-b border-white/75">
           <div>
             <div className="text-[11px] font-medium text-slate-500">
-              {lead ? 'Fiche prospect' : 'Nouvelle demande'}
+              {lead ? 'Fiche client & prospect' : 'Nouvelle demande'}
             </div>
             <h2 className="text-[17px] font-semibold text-slate-900 mt-0.5">
               {lead ? (lead.nom || 'Modifier le prospect') : 'Ajouter un prospect'}
@@ -294,6 +339,102 @@ export function LeadEditorModal({ open, lead, onClose, onSaved }) {
             </label>
           </div>
 
+          {/* Style & Buying Profile Section (Personal Shopper) */}
+          <div className="border-t border-white/75 pt-4 space-y-3">
+            <div>
+              <div className="text-[12.5px] font-semibold text-slate-900">
+                Profil d’achat & Carnet de style (Personal Shopper)
+              </div>
+              <p className="text-[11.5px] text-slate-500 mt-0.5">
+                Utilisé automatiquement lors des nouveaux arrivages pour suggérer les clients compatibles.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-gray-700">Profil d’achat</span>
+                <select
+                  value={form.buying_profile || ''}
+                  onChange={(e) => setForm({ ...form, buying_profile: e.target.value })}
+                  className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] text-slate-900 focus:border-white outline-none"
+                >
+                  <option value="">À préciser…</option>
+                  {BUYING_PROFILES.map((bp) => (
+                    <option key={bp.value} value={bp.value}>{bp.label}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-gray-700">Style dominant</span>
+                <select
+                  value={form.style_profile?.style || ''}
+                  onChange={(e) => updateStyleField('style', e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] text-slate-900 focus:border-white outline-none"
+                >
+                  <option value="">À préciser…</option>
+                  {STYLE_CATEGORIES.map((sc) => (
+                    <option key={sc.value} value={sc.value}>{sc.label}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-gray-700">Taille haut</span>
+                <input
+                  value={form.style_profile?.top_size || ''}
+                  onChange={(e) => updateStyleField('top_size', e.target.value)}
+                  placeholder="S, M, L…"
+                  className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] text-slate-900 focus:border-white outline-none"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-gray-700">Taille bas</span>
+                <input
+                  value={form.style_profile?.bottom_size || ''}
+                  onChange={(e) => updateStyleField('bottom_size', e.target.value)}
+                  placeholder="38, 40, M…"
+                  className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] text-slate-900 focus:border-white outline-none"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-gray-700">Pointure</span>
+                <input
+                  value={form.style_profile?.shoe_size || ''}
+                  onChange={(e) => updateStyleField('shoe_size', e.target.value)}
+                  placeholder="41, 42…"
+                  className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] text-slate-900 focus:border-white outline-none"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-gray-700">Couleurs préférées</span>
+                <input
+                  value={form.style_profile?.favorite_colors || ''}
+                  onChange={(e) => updateStyleField('favorite_colors', e.target.value)}
+                  placeholder="Écru, Marine, Sauge…"
+                  className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] text-slate-900 focus:border-white outline-none"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-gray-700">Budget moyen (CFA)</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="1000"
+                  value={form.style_profile?.avg_budget || ''}
+                  onChange={(e) => updateStyleField('avg_budget', e.target.value)}
+                  placeholder="65000"
+                  className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] font-mono-num text-slate-900 focus:border-white outline-none"
+                />
+              </label>
+            </div>
+          </div>
+
           {form.statut === 'perdu' && (
             <label className="block space-y-1">
               <span className="text-[12px] font-medium text-gray-700">Motif de perte</span>
@@ -345,19 +486,62 @@ export function LeadEditorModal({ open, lead, onClose, onSaved }) {
   )
 }
 
-export function LeadDetailDrawer({ lead, onClose, onEdit, onQuickUpdate, onDelete }) {
+export function LeadDetailDrawer({
+  lead,
+  orders = [],
+  onClose,
+  onEdit,
+  onQuickUpdate,
+  onDelete,
+  onLeadUpdated,
+}) {
+  const [liveLead, setLiveLead] = useState(lead)
   const [busy, setBusy] = useState(false)
   const [whatsappOpen, setWhatsappOpen] = useState(false)
 
-  if (!lead) return null
+  const [perkOpen, setPerkOpen] = useState(false)
+  const [perkType, setPerkType] = useState('cadeau')
+  const [perkLabel, setPerkLabel] = useState('')
+  const [perkValue, setPerkValue] = useState('')
+  const [perkNote, setPerkNote] = useState('')
+  const [perkError, setPerkError] = useState('')
+  const [perkSaving, setPerkSaving] = useState(false)
 
-  const stage = getStageMeta(lead.statut)
-  const source = getSourceMeta(lead.source)
+  useEffect(() => {
+    setLiveLead(lead)
+    setPerkOpen(false)
+    setPerkLabel('')
+    setPerkValue('')
+    setPerkNote('')
+    setPerkError('')
+  }, [lead])
+
+  if (!liveLead) return null
+
+  const stage = getStageMeta(liveLead.statut)
+  const source = getSourceMeta(liveLead.source)
+  const loyalty = computeCustomerLoyalty(liveLead, orders)
+  const buyingProfile = getBuyingProfileMeta(liveLead.buying_profile)
+  const styleProfile = normalizeStyleProfile(liveLead.style_profile)
+  const styleCategory = getStyleCategoryMeta(styleProfile.style)
+
+  const tierColor =
+    loyalty.tier === 'vip'
+      ? 'text-amber-800 bg-amber-50 border-amber-200/80'
+      : loyalty.tier === 'regulier'
+        ? 'text-emerald-800 bg-emerald-50 border-emerald-200/80'
+        : 'text-slate-700 bg-white/75 border-slate-200/80'
+
+  const sizeParts = [
+    styleProfile.top_size ? `Haut ${styleProfile.top_size}` : '',
+    styleProfile.bottom_size ? `Bas ${styleProfile.bottom_size}` : '',
+    styleProfile.shoe_size ? `Pointure ${styleProfile.shoe_size}` : '',
+  ].filter(Boolean)
 
   async function handleStageChange(newStage) {
     setBusy(true)
     try {
-      await onQuickUpdate(lead.id, { statut: newStage })
+      await onQuickUpdate(liveLead.id, { statut: newStage })
     } finally {
       setBusy(false)
     }
@@ -366,9 +550,71 @@ export function LeadDetailDrawer({ lead, onClose, onEdit, onQuickUpdate, onDelet
   async function handleMarkContacted() {
     setBusy(true)
     try {
-      await onQuickUpdate(lead.id, { touchContact: true })
+      await onQuickUpdate(liveLead.id, { touchContact: true })
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function handleAddPerk(event) {
+    event.preventDefault()
+    if (!perkLabel.trim() || perkSaving) {
+      setPerkError('Indiquez le cadeau offert ou le motif de remise.')
+      return
+    }
+    setPerkSaving(true)
+    setPerkError('')
+    try {
+      const res = await authFetch(`/api/leads/${liveLead.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          perkAction: 'add',
+          type: perkType,
+          label: perkLabel.trim(),
+          value_cfa: Number(perkValue) || 0,
+          note: perkNote.trim(),
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || 'Impossible d’enregistrer cet avantage.')
+      }
+      if (data.lead) {
+        setLiveLead(data.lead)
+        if (onLeadUpdated) onLeadUpdated(data.lead)
+      }
+      setPerkLabel('')
+      setPerkValue('')
+      setPerkNote('')
+      setPerkOpen(false)
+    } catch (err) {
+      setPerkError(err.message)
+    } finally {
+      setPerkSaving(false)
+    }
+  }
+
+  async function handleDeletePerk(perkId) {
+    if (!perkId || perkSaving) return
+    setPerkSaving(true)
+    setPerkError('')
+    try {
+      const res = await authFetch(`/api/leads/${liveLead.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          perkAction: 'remove',
+          perkId,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && data.lead) {
+        setLiveLead(data.lead)
+        if (onLeadUpdated) onLeadUpdated(data.lead)
+      }
+    } finally {
+      setPerkSaving(false)
     }
   }
 
@@ -377,7 +623,7 @@ export function LeadDetailDrawer({ lead, onClose, onEdit, onQuickUpdate, onDelet
       className="fixed inset-0 z-40 flex justify-end bg-slate-900/20 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
-      aria-label={`Détails de ${lead.nom || 'ce prospect'}`}
+      aria-label={`Détails de ${liveLead.nom || 'ce prospect'}`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
@@ -385,14 +631,14 @@ export function LeadDetailDrawer({ lead, onClose, onEdit, onQuickUpdate, onDelet
       <aside className="w-full max-w-md liquid-glass-modal h-full border-l border-white/80 flex flex-col overflow-hidden">
         <div className="px-5 py-3.5 border-b border-white/75 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-[12.5px] text-slate-500 truncate">
-            <span>Prospects</span>
+            <span>Clients</span>
             <span className="text-slate-400">/</span>
-            <span className="font-medium text-slate-900 truncate">{lead.nom || 'Sans nom'}</span>
+            <span className="font-medium text-slate-900 truncate">{liveLead.nom || 'Sans nom'}</span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => onEdit(lead)}
+              onClick={() => onEdit(liveLead)}
               className="h-8 px-3 rounded-lg liquid-glass-pill text-[12.5px] font-medium text-slate-800 hover:bg-white/90 accordee-transition"
             >
               Modifier
@@ -408,32 +654,56 @@ export function LeadDetailDrawer({ lead, onClose, onEdit, onQuickUpdate, onDelet
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-6 accordee-scroll">
+        <div className="flex-1 overflow-y-auto p-5 space-y-5 accordee-scroll">
           {/* Header Identity */}
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <span
                 className="w-11 h-11 rounded-xl flex items-center justify-center text-[14px] font-semibold text-gray-900 shrink-0 border border-black/5"
-                style={{ background: getAvatarGradient(lead.nom || lead.telephone) }}
+                style={{ background: getAvatarGradient(liveLead.nom || liveLead.telephone) }}
               >
-                {getInitials(lead.nom, lead.telephone)}
+                {getInitials(liveLead.nom, liveLead.telephone)}
               </span>
               <div className="min-w-0">
                 <h2 className="text-[18px] font-semibold text-gray-900 truncate">
-                  {lead.nom || 'Nom à compléter'}
+                  {liveLead.nom || 'Nom à compléter'}
                 </h2>
                 <div className="text-[12.5px] text-gray-500 mt-0.5 truncate">
-                  {source.label} · {lead.produit || 'Article à préciser'}
+                  {source.label} · {liveLead.produit || 'Article à préciser'}
                 </div>
               </div>
             </div>
             <div className="text-right shrink-0">
               <div className="text-[16px] font-semibold font-mono-num text-gray-900">
-                {formatCfa(lead.montant_potentiel)}
+                {formatCfa(liveLead.montant_potentiel)}
               </div>
               <div className="text-[11.5px] font-mono-num text-gray-500">
-                {lead.probabilite ?? stage.prob}% probabilité
+                {liveLead.probabilite ?? stage.prob}% probabilité
               </div>
+            </div>
+          </div>
+
+          {/* Loyalty Tier & VIP Progress */}
+          <div className="p-3.5 rounded-xl bg-white/55 border border-white/85 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-md border text-[11.5px] font-semibold ${tierColor}`}>
+                {loyalty.tierMeta.label}
+              </span>
+              <span className="text-[12px] font-mono-num text-slate-700 font-medium">
+                {loyalty.orderCount} cmd{loyalty.orderCount > 1 ? 's' : ''} · {formatCompactCfa(loyalty.totalSpent)}
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-slate-900/10 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-200 ${
+                  loyalty.tier === 'vip' ? 'bg-amber-600' : 'bg-emerald-600'
+                }`}
+                style={{ width: `${loyalty.progressToVipPct}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[11.5px] text-slate-600">
+              <span>{loyalty.nextStepHint}</span>
+              <span className="font-mono-num text-slate-500 shrink-0">{loyalty.progressToVipPct}%</span>
             </div>
           </div>
 
@@ -442,7 +712,7 @@ export function LeadDetailDrawer({ lead, onClose, onEdit, onQuickUpdate, onDelet
             <div className="text-[11.5px] font-medium text-gray-500 mb-2">Étape du pipeline</div>
             <div className="flex flex-wrap gap-1.5">
               {STAGES.map((item) => {
-                const selected = item.value === lead.statut
+                const selected = item.value === liveLead.statut
                 return (
                   <button
                     key={item.value}
@@ -467,10 +737,10 @@ export function LeadDetailDrawer({ lead, onClose, onEdit, onQuickUpdate, onDelet
             <div className="min-w-0">
               <div className="text-[12px] font-medium text-slate-900">Prochaine action</div>
               <div className="text-[12.5px] text-slate-700 truncate mt-0.5">
-                {lead.prochaine_action || 'Reprendre contact avec la cliente'}
+                {liveLead.prochaine_action || 'Reprendre contact avec la cliente'}
               </div>
               <div className="text-[11.5px] text-slate-500 mt-0.5">
-                Dernier contact : {formatRelativeActivity(lead.dernier_contact || lead.date_creation)}
+                Dernier contact : {formatRelativeActivity(liveLead.dernier_contact || liveLead.date_creation)}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -495,18 +765,192 @@ export function LeadDetailDrawer({ lead, onClose, onEdit, onQuickUpdate, onDelet
             </div>
           </div>
 
+          {/* Personal Shopper Style Notebook */}
+          <div className="border-t border-white/75 pt-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[12px] font-semibold text-slate-900">Style & Profil d’achat</div>
+              <button
+                type="button"
+                onClick={() => onEdit(liveLead)}
+                className="text-[11.5px] font-medium text-emerald-700 hover:text-emerald-900"
+              >
+                Éditer le style
+              </button>
+            </div>
+            <dl className="divide-y divide-white/60 text-[12.5px]">
+              <div className="py-2 flex items-center justify-between gap-3">
+                <dt className="text-gray-500">Profil d’achat</dt>
+                <dd className="text-gray-900 font-medium text-right">
+                  {buyingProfile?.label || 'À qualifier'}
+                </dd>
+              </div>
+              <div className="py-2 flex items-center justify-between gap-3">
+                <dt className="text-gray-500">Tailles / pointure</dt>
+                <dd className="text-gray-900 font-medium text-right font-mono-num">
+                  {sizeParts.length > 0 ? sizeParts.join(' · ') : '—'}
+                </dd>
+              </div>
+              <div className="py-2 flex items-center justify-between gap-3">
+                <dt className="text-gray-500">Style & couleurs</dt>
+                <dd className="text-gray-900 font-medium text-right">
+                  {[styleCategory?.label, styleProfile.favorite_colors].filter(Boolean).join(' · ') || '—'}
+                </dd>
+              </div>
+              <div className="py-2 flex items-center justify-between gap-3">
+                <dt className="text-gray-500">Budget moyen</dt>
+                <dd className="text-gray-900 font-medium text-right font-mono-num">
+                  {styleProfile.avg_budget > 0 ? formatCfa(styleProfile.avg_budget) : '—'}
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          {/* Gifts & Promos Log */}
+          <div className="border-t border-white/75 pt-4 space-y-3" data-testid="customer-perks-section">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[12px] font-semibold text-slate-900">
+                  Journal cadeaux & promos ({loyalty.perksCount})
+                </div>
+                {loyalty.perksTotalValue > 0 && (
+                  <div className="text-[11px] text-slate-500 font-mono-num">
+                    Valeur cumulée : {formatCfa(loyalty.perksTotalValue)}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPerkOpen((prev) => !prev)
+                  setPerkError('')
+                }}
+                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-800 hover:bg-white whitespace-nowrap shrink-0"
+              >
+                <PlusIcon className="w-3 h-3" />
+                <span>{perkOpen ? 'Fermer' : 'Ajouter'}</span>
+              </button>
+            </div>
+
+            {perkOpen && (
+              <form
+                onSubmit={handleAddPerk}
+                className="p-3 rounded-xl bg-white/65 border border-white/90 space-y-2.5"
+              >
+                {perkError && (
+                  <div className="text-[11.5px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5" role="alert">
+                    {perkError}
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    aria-label="Type d’avantage"
+                    value={perkType}
+                    onChange={(e) => setPerkType(e.target.value)}
+                    className="h-8 px-2.5 rounded-lg liquid-glass-input text-[12px] text-slate-900 outline-none"
+                  >
+                    <option value="cadeau">Cadeau offert</option>
+                    <option value="promo">Promo / Remise</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    step="500"
+                    aria-label="Montant ou valeur (CFA)"
+                    value={perkValue}
+                    onChange={(e) => setPerkValue(e.target.value)}
+                    placeholder="Valeur CFA"
+                    className="h-8 px-2.5 rounded-lg liquid-glass-input text-[12px] font-mono-num text-slate-900 outline-none"
+                  />
+                </div>
+                <input
+                  value={perkLabel}
+                  onChange={(e) => setPerkLabel(e.target.value)}
+                  placeholder={perkType === 'cadeau' ? 'Ex. Pochette satin offerte' : 'Ex. Remise fidélité -10%'}
+                  aria-label="Libellé du cadeau ou de la remise"
+                  className="w-full h-8 px-2.5 rounded-lg liquid-glass-input text-[12px] text-slate-900 outline-none"
+                />
+                <input
+                  value={perkNote}
+                  onChange={(e) => setPerkNote(e.target.value)}
+                  placeholder="Note / contexte (optionnel)"
+                  aria-label="Note complémentaire"
+                  className="w-full h-8 px-2.5 rounded-lg liquid-glass-input text-[12px] text-slate-900 outline-none"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={perkSaving}
+                    className="h-8 px-3 rounded-lg liquid-glass-btn-primary text-white text-[12px] font-medium disabled:opacity-50"
+                  >
+                    {perkSaving ? 'Ajout…' : 'Enregistrer l’avantage'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {loyalty.perks.length === 0 ? (
+              <p className="text-[12px] text-slate-500">
+                Aucun cadeau ou remise enregistré pour ce client pour le moment.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {loyalty.perks.map((perk) => (
+                  <li
+                    key={perk.id}
+                    className="p-2.5 rounded-xl bg-white/55 border border-white/80 flex items-start justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`text-[10.5px] font-semibold uppercase tracking-wide ${
+                            perk.type === 'promo' ? 'text-amber-800' : 'text-emerald-800'
+                          }`}
+                        >
+                          {perk.type === 'promo' ? 'Promo' : 'Cadeau'}
+                        </span>
+                        <span className="text-[12.5px] font-medium text-slate-900 truncate">
+                          {perk.label}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {formatShortDate(perk.date)} · Par {perk.recorded_by || 'Équipe'}
+                        {perk.note ? ` · ${perk.note}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {Number(perk.value_cfa) > 0 && (
+                        <span className="text-[11.5px] font-mono-num font-semibold text-slate-800">
+                          {formatCfa(perk.value_cfa)}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={perkSaving}
+                        onClick={() => handleDeletePerk(perk.id)}
+                        aria-label={`Supprimer ${perk.label}`}
+                        className="p-1 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50/70"
+                      >
+                        <TrashIcon className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
           {/* Structured Key/Value Details */}
           <div className="border-t border-white/75 pt-4">
             <div className="text-[12px] font-semibold text-slate-900 mb-3">Informations détaillées</div>
             <dl className="divide-y divide-white/60 text-[13px]">
               {[
-                ['Téléphone', lead.telephone || '—'],
-                ['E-mail', lead.email || '—'],
-                ['Article & variante', [lead.produit, lead.variante].filter(Boolean).join(' · ') || '—'],
-                ['Localisation', [lead.ville, lead.pays].filter(Boolean).join(', ') || '—'],
-                ['Responsable', lead.responsable || 'À attribuer'],
-                ['Commande prévue', formatShortDate(lead.date_cloture_prevue)],
-                ['Prochaine relance', formatShortDate(lead.prochaine_relance)],
+                ['Téléphone', liveLead.telephone || '—'],
+                ['E-mail', liveLead.email || '—'],
+                ['Article & variante', [liveLead.produit, liveLead.variante].filter(Boolean).join(' · ') || '—'],
+                ['Localisation', [liveLead.ville, liveLead.pays].filter(Boolean).join(', ') || '—'],
+                ['Responsable', liveLead.responsable || 'À attribuer'],
+                ['Commande prévue', formatShortDate(liveLead.date_cloture_prevue)],
+                ['Prochaine relance', formatShortDate(liveLead.prochaine_relance)],
               ].map(([label, value]) => (
                 <div key={label} className="py-2.5 flex items-center justify-between gap-4">
                   <dt className="text-gray-500">{label}</dt>
@@ -520,15 +964,15 @@ export function LeadDetailDrawer({ lead, onClose, onEdit, onQuickUpdate, onDelet
           <div className="border-t border-white/75 pt-4">
             <div className="text-[12px] font-semibold text-slate-900 mb-1.5">Notes commerciales</div>
             <p className="text-[13px] text-slate-600 leading-relaxed whitespace-pre-wrap">
-              {lead.notes || 'Aucune note enregistrée pour ce prospect.'}
+              {liveLead.notes || 'Aucune note enregistrée pour ce prospect.'}
             </p>
           </div>
 
-          {!lead.demo && (
+          {!liveLead.demo && (
             <div className="border-t border-white/75 pt-4">
               <button
                 type="button"
-                onClick={() => onDelete(lead)}
+                onClick={() => onDelete(liveLead)}
                 className="text-[12.5px] font-medium text-red-600 hover:text-red-700"
               >
                 Supprimer ce prospect
@@ -540,7 +984,7 @@ export function LeadDetailDrawer({ lead, onClose, onEdit, onQuickUpdate, onDelet
 
       {whatsappOpen && (
         <WhatsappFollowUpModal
-          lead={lead}
+          lead={liveLead}
           onClose={() => setWhatsappOpen(false)}
           onMarkFollowedUp={handleMarkContacted}
         />
@@ -548,3 +992,4 @@ export function LeadDetailDrawer({ lead, onClose, onEdit, onQuickUpdate, onDelet
     </div>
   )
 }
+

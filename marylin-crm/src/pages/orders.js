@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/router'
 import CrmShell from '../components/CrmShell'
 import {
@@ -11,11 +11,16 @@ import {
   TrashIcon,
 } from '../components/Icons'
 import { LeadEditorModal } from '../components/LeadModal'
+import { canViewMargins } from '../lib/auth-session'
+import { authFetch } from '../lib/client-auth'
 import {
   ORDER_FLOW_STEPS,
   ORDER_STATUSES,
   computeCatalogSummary,
+  computeCustomerLoyalty,
   computeOrderTotal,
+  computeProductStockBreakdown,
+  evaluateOrderDiscountGuardrail,
   filterOrders,
   formatCfa,
   formatCompactCfa,
@@ -28,13 +33,33 @@ import {
   getSourceMeta,
   sortOrders,
 } from '../lib/crm-metrics'
+import { useTeamSession } from '../lib/team-session-context'
+
+const INITIAL_ORDER_FORM = {
+  lead_id: '',
+  customer_name: '',
+  customer_phone: '',
+  product_id: '',
+  qty: '1',
+  variant: 'M',
+  unit_price: '',
+  discount_reason: '',
+  confirmBelowCost: false,
+  delivery_method: 'Showroom Plateau, Dakar',
+  expected_date: '',
+  notes: '',
+}
 
 export default function OrdersPage() {
   const router = useRouter()
+  const teamSession = useTeamSession()
+  const activeMemberId = teamSession?.activeMember?.id || ''
+
   const [orders, setOrders] = useState([])
   const [products, setProducts] = useState([])
   const [leads, setLeads] = useState([])
   const [counts, setCounts] = useState(null)
+  const [serverCanViewMargins, setServerCanViewMargins] = useState(false)
   const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState('all')
   const [search, setSearch] = useState('')
@@ -43,52 +68,53 @@ export default function OrdersPage() {
   const [drawerOrderId, setDrawerOrderId] = useState(null)
   const [updatingOrderId, setUpdatingOrderId] = useState(null)
   const [createOpen, setCreateOpen] = useState(false)
+  const [createError, setCreateError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
   const [leadEditorOpen, setLeadEditorOpen] = useState(false)
   const [notice, setNotice] = useState('')
-  const [form, setForm] = useState({
-    lead_id: '',
-    customer_name: '',
-    customer_phone: '',
-    product_id: '',
-    qty: '1',
-    variant: 'M',
-    delivery_method: 'Showroom Plateau, Dakar',
-    expected_date: '',
-    notes: '',
-  })
+  const [form, setForm] = useState(INITIAL_ORDER_FORM)
 
-  async function loadData() {
+  const showMargins = Boolean(serverCanViewMargins && canViewMargins(teamSession?.activeMember))
+
+  const loadData = useCallback(async () => {
     try {
-      const [oRes, lRes] = await Promise.all([fetch('/api/orders'), fetch('/api/leads')])
+      const [oRes, lRes] = await Promise.all([authFetch('/api/orders'), authFetch('/api/leads')])
       if (oRes.ok) {
         const data = await oRes.json()
         setOrders(data.orders || [])
         setProducts(data.products || [])
         setCounts(data.counts || null)
+        setServerCanViewMargins(Boolean(data.canViewMargins))
       }
       if (lRes.ok) setLeads((await lRes.json()).leads || [])
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
     loadData()
-  }, [])
+  }, [loadData, activeMemberId])
 
   useEffect(() => {
     if (!router.isReady) return
     if (router.query.new === '1') {
       setCreateOpen(true)
+      setCreateError('')
       if (router.query.productId) {
-        setForm((prev) => ({ ...prev, product_id: String(router.query.productId) }))
+        setForm((prev) => ({
+          ...prev,
+          product_id: String(router.query.productId),
+          unit_price: '',
+          confirmBelowCost: false,
+        }))
       }
     }
   }, [router.isReady, router.query])
 
   function flash(msg) {
     setNotice(msg)
-    window.setTimeout(() => setNotice(''), 2600)
+    window.setTimeout(() => setNotice(''), 2800)
   }
 
   const visibleOrders = useMemo(() => {
@@ -101,14 +127,52 @@ export default function OrdersPage() {
     [orders, drawerOrderId]
   )
 
+  const stockBreakdown = useMemo(
+    () => computeProductStockBreakdown(products, orders, leads),
+    [products, orders, leads]
+  )
+
   const summary = useMemo(() => computeCatalogSummary(products, orders), [products, orders])
   const retoucheCount = useMemo(() => orders.filter((o) => o.status === 'retouche').length, [orders])
   const deliveredCount = useMemo(() => orders.filter((o) => o.status === 'livree').length, [orders])
 
   const selectedProduct = products.find((p) => String(p.id) === String(form.product_id)) || products[0] || null
-  const previewTotal = computeOrderTotal([
-    { qty: Number(form.qty) || 1, unit_price: selectedProduct?.price || 0 },
-  ])
+  const selectedStockInfo = selectedProduct
+    ? stockBreakdown[selectedProduct.id] || {
+        physicalStock: Number(selectedProduct.stock) || 0,
+        reservedStock: 0,
+        availableStock: Number(selectedProduct.stock) || 0,
+      }
+    : null
+
+  const effectiveUnitPrice = form.unit_price !== ''
+    ? Math.max(0, Number(form.unit_price) || 0)
+    : Math.max(0, Number(selectedProduct?.price) || 0)
+
+  const orderQty = Math.max(1, Number(form.qty) || 1)
+  const previewTotal = computeOrderTotal([{ qty: orderQty, unit_price: effectiveUnitPrice }])
+
+  const linkedLead = useMemo(
+    () => leads.find((l) => String(l.id) === String(form.lead_id)) || null,
+    [leads, form.lead_id]
+  )
+  const linkedLoyalty = useMemo(
+    () => (linkedLead ? computeCustomerLoyalty(linkedLead, orders) : null),
+    [linkedLead, orders]
+  )
+
+  const guardrail = useMemo(() => {
+    if (!selectedProduct) return null
+    return evaluateOrderDiscountGuardrail(
+      [{ product_id: selectedProduct.id, qty: orderQty, unit_price: effectiveUnitPrice }],
+      products,
+      { canSeeExactMargins: showMargins }
+    )
+  }, [selectedProduct, orderQty, effectiveUnitPrice, products, showMargins])
+
+  const isSubmitBlockedByMargin = Boolean(
+    guardrail?.belowCost && !(showMargins && form.confirmBelowCost)
+  )
 
   function handleSort(column) {
     if (sortBy === column) {
@@ -122,7 +186,7 @@ export default function OrdersPage() {
   async function handleStatusChange(orderId, nextStatus) {
     setUpdatingOrderId(orderId)
     try {
-      const res = await fetch('/api/orders', {
+      const res = await authFetch('/api/orders', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: orderId, status: nextStatus }),
@@ -130,6 +194,7 @@ export default function OrdersPage() {
       if (res.ok) {
         const data = await res.json()
         setOrders(data.orders || [])
+        if (data.products) setProducts(data.products)
         setCounts(data.counts || null)
         flash(`Statut mis à jour : ${getOrderStatusMeta(nextStatus).label}.`)
       }
@@ -140,51 +205,51 @@ export default function OrdersPage() {
 
   async function handleCreateOrder(e) {
     e.preventDefault()
-    if (!form.customer_name.trim() || !selectedProduct) return
-    const res = await fetch('/api/orders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        lead_id: form.lead_id || null,
-        customer_name: form.customer_name,
-        customer_phone: form.customer_phone,
-        delivery_method: form.delivery_method,
-        expected_date: form.expected_date || undefined,
-        notes: form.notes,
-        items: [
-          {
-            product_id: selectedProduct.id,
-            product_name: selectedProduct.name,
-            variant: form.variant,
-            qty: Number(form.qty) || 1,
-            unit_price: selectedProduct.price,
-          },
-        ],
-      }),
-    })
-    if (res.ok) {
-      const data = await res.json()
+    if (!form.customer_name.trim() || !selectedProduct || submitting || isSubmitBlockedByMargin) return
+    setCreateError('')
+    setSubmitting(true)
+    try {
+      const res = await authFetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          lead_id: form.lead_id || null,
+          customer_name: form.customer_name,
+          customer_phone: form.customer_phone,
+          delivery_method: form.delivery_method,
+          expected_date: form.expected_date || undefined,
+          notes: form.notes,
+          discount_reason: form.discount_reason.trim(),
+          confirmBelowCost: Boolean(showMargins && form.confirmBelowCost),
+          items: [
+            {
+              product_id: selectedProduct.id,
+              product_name: selectedProduct.name,
+              variant: form.variant,
+              qty: orderQty,
+              unit_price: effectiveUnitPrice,
+            },
+          ],
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setCreateError(data.error || 'Impossible d’enregistrer cette commande.')
+        return
+      }
       setOrders(data.orders || [])
-      setProducts(data.products || [])
+      if (data.products) setProducts(data.products)
       setCounts(data.counts || null)
       setCreateOpen(false)
-      setForm({
-        lead_id: '',
-        customer_name: '',
-        customer_phone: '',
-        product_id: '',
-        qty: '1',
-        variant: 'M',
-        delivery_method: 'Showroom Plateau, Dakar',
-        expected_date: '',
-        notes: '',
-      })
+      setForm(INITIAL_ORDER_FORM)
       flash(`Commande ${data.order.order_number} créée (${formatCfa(data.order.total)}).`)
+    } finally {
+      setSubmitting(false)
     }
   }
 
   async function handleDeleteOrder(orderId) {
-    const res = await fetch('/api/orders', {
+    const res = await authFetch('/api/orders', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: orderId }),
@@ -192,10 +257,32 @@ export default function OrdersPage() {
     if (res.ok) {
       const data = await res.json()
       setOrders(data.orders || [])
+      if (data.products) setProducts(data.products)
       setCounts(data.counts || null)
       if (drawerOrderId === orderId) setDrawerOrderId(null)
       flash('Commande supprimée.')
     }
+  }
+
+  function applyDiscountPreset(pct) {
+    if (!selectedProduct) return
+    const base = Math.max(0, Number(selectedProduct.price) || 0)
+    if (pct === 0) {
+      setForm((prev) => ({
+        ...prev,
+        unit_price: '',
+        discount_reason: '',
+        confirmBelowCost: false,
+      }))
+      return
+    }
+    const discounted = Math.round((base * (100 - pct)) / 100 / 500) * 500
+    setForm((prev) => ({
+      ...prev,
+      unit_price: String(discounted),
+      discount_reason: prev.discount_reason || `Remise VIP -${pct}%`,
+      confirmBelowCost: false,
+    }))
   }
 
   return (
@@ -235,7 +322,10 @@ export default function OrdersPage() {
 
         <button
           type="button"
-          onClick={() => setCreateOpen(true)}
+          onClick={() => {
+            setCreateError('')
+            setCreateOpen(true)
+          }}
           className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-slate-800 hover:bg-white whitespace-nowrap shrink-0 accordee-transition"
         >
           <PlusIcon className="w-3.5 h-3.5" />
@@ -366,7 +456,10 @@ export default function OrdersPage() {
                         </p>
                         <button
                           type="button"
-                          onClick={() => setCreateOpen(true)}
+                          onClick={() => {
+                            setCreateError('')
+                            setCreateOpen(true)
+                          }}
                           className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg liquid-glass-btn-primary text-white text-[12px] font-medium"
                         >
                           <PlusIcon className="w-3.5 h-3.5" />
@@ -443,8 +536,13 @@ export default function OrdersPage() {
                           </div>
                         </td>
 
-                        <td className="py-3 px-2.5 align-middle text-right font-mono-num font-semibold text-slate-900 whitespace-nowrap">
-                          {formatCfa(order.total)}
+                        <td className="py-3 px-2.5 align-middle text-right font-mono-num whitespace-nowrap">
+                          <div className="font-semibold text-slate-900">{formatCfa(order.total)}</div>
+                          {Number(order.discount_cfa) > 0 && (
+                            <div className="text-[10.5px] text-emerald-700">
+                              Remise -{formatCompactCfa(order.discount_cfa)}
+                            </div>
+                          )}
                         </td>
 
                         <td className="py-3 px-2.5 align-middle">
@@ -597,6 +695,12 @@ export default function OrdersPage() {
                   </div>
                 ))}
               </div>
+              {Number(drawerOrder.discount_cfa) > 0 && (
+                <div className="pt-2 border-t border-slate-900/[0.06] flex items-center justify-between text-[12px] text-emerald-800">
+                  <span>{drawerOrder.discount_reason || 'Remise accordée'}</span>
+                  <span className="font-mono-num font-semibold">-{formatCfa(drawerOrder.discount_cfa)}</span>
+                </div>
+              )}
               <div className="pt-2.5 border-t border-slate-900/[0.08] flex items-center justify-between text-[14px] font-semibold">
                 <span className="text-slate-700">Total commande</span>
                 <span className="font-mono-num text-emerald-700">{formatCfa(drawerOrder.total)}</span>
@@ -623,7 +727,7 @@ export default function OrdersPage() {
         </div>
       )}
 
-      {/* Create Order Modal */}
+      {/* Create Order Modal with VIP Discount Guardrail & Live Available Stock */}
       {createOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/25 backdrop-blur-sm"
@@ -634,10 +738,37 @@ export default function OrdersPage() {
             if (e.target === e.currentTarget) setCreateOpen(false)
           }}
         >
-          <form onSubmit={handleCreateOrder} className="w-full max-w-md liquid-glass-modal rounded-2xl p-6 space-y-4">
-            <h2 className="text-[16px] font-semibold text-slate-900">Enregistrer une commande boutique</h2>
+          <form
+            onSubmit={handleCreateOrder}
+            className="w-full max-w-lg max-h-[92vh] overflow-y-auto accordee-scroll liquid-glass-modal rounded-2xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[16px] font-semibold text-slate-900">Enregistrer une commande boutique</h2>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                aria-label="Fermer la nouvelle commande"
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-white/60"
+              >
+                <CloseIcon className="w-4 h-4" />
+              </button>
+            </div>
+
+            {createError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-[12.5px]" role="alert">
+                {createError}
+              </div>
+            )}
+
             <label className="block space-y-1">
-              <span className="text-[12px] font-medium text-slate-700">Prospect CRM lié (optionnel)</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-medium text-slate-700">Prospect / Client CRM lié (optionnel)</span>
+                {linkedLoyalty && (
+                  <span className="text-[11.5px] font-semibold text-emerald-800">
+                    {linkedLoyalty.tierMeta.shortLabel} · {linkedLoyalty.orderCount} cmd{linkedLoyalty.orderCount > 1 ? 's' : ''}
+                  </span>
+                )}
+              </div>
               <select
                 value={form.lead_id}
                 onChange={(e) => {
@@ -657,6 +788,7 @@ export default function OrdersPage() {
                 ))}
               </select>
             </label>
+
             <div className="grid grid-cols-2 gap-3">
               <label className="block space-y-1">
                 <span className="text-[12px] font-medium text-slate-700">Cliente *</span>
@@ -678,12 +810,21 @@ export default function OrdersPage() {
                 />
               </label>
             </div>
+
             <div className="grid grid-cols-3 gap-3">
               <label className="col-span-2 block space-y-1">
                 <span className="text-[12px] font-medium text-slate-700">Article catalogue *</span>
                 <select
                   value={form.product_id || (selectedProduct ? String(selectedProduct.id) : '')}
-                  onChange={(e) => setForm({ ...form, product_id: e.target.value })}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      product_id: e.target.value,
+                      unit_price: '',
+                      discount_reason: '',
+                      confirmBelowCost: false,
+                    })
+                  }
                   className="w-full h-9 px-2.5 rounded-lg liquid-glass-input text-[13px] outline-none"
                 >
                   {products.map((p) => (
@@ -704,6 +845,111 @@ export default function OrdersPage() {
                 />
               </label>
             </div>
+
+            {selectedStockInfo && (
+              <div
+                className={`text-[11.5px] font-mono-num px-3 py-1.5 rounded-lg border ${
+                  orderQty > selectedStockInfo.availableStock
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-white/60 border-white/85 text-slate-700'
+                }`}
+              >
+                Dispo immédiate : <strong>{selectedStockInfo.availableStock}</strong> · Réservé : {selectedStockInfo.reservedStock} · Stock physique : {selectedStockInfo.physicalStock}
+                {orderQty > selectedStockInfo.availableStock && ' (quantité supérieure au disponible !)'}
+              </div>
+            )}
+
+            {/* VIP Price Override & Margin Guardrail */}
+            <div className="p-3.5 rounded-xl bg-white/55 border border-white/85 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[12px] font-semibold text-slate-800">
+                  Tarif & Remise VIP (garde-fou marge)
+                </span>
+                <div className="flex items-center gap-1">
+                  {[
+                    { pct: 0, label: 'Normal' },
+                    { pct: 10, label: '-10% VIP' },
+                    { pct: 15, label: '-15% VIP' },
+                  ].map((preset) => (
+                    <button
+                      key={preset.pct}
+                      type="button"
+                      onClick={() => applyDiscountPreset(preset.pct)}
+                      className="h-6 px-2 rounded-md liquid-glass-pill text-[11px] font-medium text-slate-700 hover:bg-white"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="block space-y-1">
+                  <span className="text-[11.5px] font-medium text-slate-600">
+                    Prix unitaire facturé (CFA)
+                  </span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="500"
+                    aria-label="Prix unitaire facturé"
+                    value={form.unit_price !== '' ? form.unit_price : String(selectedProduct?.price || '')}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        unit_price: e.target.value,
+                        confirmBelowCost: false,
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] font-mono-num outline-none"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11.5px] font-medium text-slate-600">
+                    Motif remise (optionnel)
+                  </span>
+                  <input
+                    value={form.discount_reason}
+                    onChange={(e) => setForm({ ...form, discount_reason: e.target.value })}
+                    placeholder="Ex. Geste fidélité VIP"
+                    className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] outline-none"
+                  />
+                </label>
+              </div>
+
+              {guardrail && (guardrail.belowCost || guardrail.lowMargin || guardrail.discountCfa > 0) && (
+                <div
+                  role={guardrail.belowCost ? 'alert' : 'status'}
+                  data-testid="order-margin-guardrail"
+                  className={`p-2.5 rounded-lg border text-[12px] space-y-2 ${
+                    guardrail.belowCost
+                      ? 'bg-red-50 border-red-200 text-red-900'
+                      : guardrail.lowMargin
+                        ? 'bg-amber-50 border-amber-200 text-amber-900'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  }`}
+                >
+                  <div className="font-medium">{guardrail.message}</div>
+                  {guardrail.belowCost && showMargins && (
+                    <label className="flex items-center gap-2 text-[11.5px] font-semibold text-red-950 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={form.confirmBelowCost}
+                        onChange={(e) => setForm({ ...form, confirmBelowCost: e.target.checked })}
+                        className="rounded border-red-300"
+                      />
+                      <span>Autoriser exceptionnellement sous le seuil de rentabilité</span>
+                    </label>
+                  )}
+                  {guardrail.belowCost && !showMargins && (
+                    <div className="text-[11px] text-red-800">
+                      Validation bloquée : augmentez le prix unitaire pour préserver la rentabilité.
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-2 gap-3">
               <label className="block space-y-1">
                 <span className="text-[12px] font-medium text-slate-700">Taille / Coloris</span>
@@ -722,16 +968,29 @@ export default function OrdersPage() {
                 />
               </label>
             </div>
+
             <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200/80 flex items-center justify-between text-[13px]">
-              <span className="text-slate-700">Total calculé</span>
+              <span className="text-slate-700">
+                Total calculé
+                {guardrail?.discountCfa > 0 ? ` (-${formatCfa(guardrail.discountCfa)})` : ''}
+              </span>
               <span className="font-mono-num font-semibold text-emerald-800">{formatCfa(previewTotal)}</span>
             </div>
+
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setCreateOpen(false)} className="h-9 px-4 rounded-lg liquid-glass-pill text-[13px] font-medium text-slate-700">
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="h-9 px-4 rounded-lg liquid-glass-pill text-[13px] font-medium text-slate-700"
+              >
                 Annuler
               </button>
-              <button type="submit" className="h-9 px-4 rounded-lg liquid-glass-btn-primary text-white text-[13px] font-medium">
-                Valider la commande
+              <button
+                type="submit"
+                disabled={submitting || isSubmitBlockedByMargin}
+                className="h-9 px-4 rounded-lg liquid-glass-btn-primary text-white text-[13px] font-medium disabled:opacity-45"
+              >
+                {submitting ? 'Création…' : 'Valider la commande'}
               </button>
             </div>
           </form>
@@ -748,3 +1007,4 @@ export default function OrdersPage() {
     </CrmShell>
   )
 }
+

@@ -133,6 +133,7 @@ export default async function handler(req, res) {
         member: sessionMember,
         query: trimmedMessage,
         leads,
+        orders,
         crmTasks,
         products,
         stats,

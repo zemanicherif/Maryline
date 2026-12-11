@@ -86,6 +86,7 @@ export default function HomeCommandCenter() {
   const isOwner = isOwnerMember(activeWorker)
 
   const [leads, setLeads] = useState([])
+  const [orders, setOrders] = useState([])
   const [stats, setStats] = useState(null)
   const [workers, setWorkers] = useState([])
   const [loading, setLoading] = useState(true)
@@ -110,21 +111,24 @@ export default function HomeCommandCenter() {
     if (!activeWorker?.id) return
     setError('')
     try {
-      const [leadsRes, statsRes, workersRes] = await Promise.all([
-        fetch('/api/leads'),
-        fetch('/api/stats'),
+      const [leadsRes, statsRes, workersRes, ordersRes] = await Promise.all([
+        authFetch('/api/leads'),
+        authFetch('/api/stats'),
         authFetch('/api/workers'),
+        authFetch('/api/orders'),
       ])
       if (!leadsRes.ok || !statsRes.ok) {
         throw new Error('Impossible de charger les données du CRM.')
       }
-      const [leadsData, statsData, workersData] = await Promise.all([
+      const [leadsData, statsData, workersData, ordersData] = await Promise.all([
         leadsRes.json(),
         statsRes.json(),
         workersRes.ok ? workersRes.json() : Promise.resolve({ workers: [] }),
+        ordersRes.ok ? ordersRes.json() : Promise.resolve({ orders: [] }),
       ])
       setLeads(leadsData.leads || [])
       setStats(statsData)
+      setOrders(Array.isArray(ordersData.orders) ? ordersData.orders : [])
       if (Array.isArray(workersData.workers)) {
         setWorkers(workersData.workers)
       }
@@ -184,21 +188,21 @@ export default function HomeCommandCenter() {
   const channels = useMemo(() => computeSourceBreakdown(myLeads).slice(0, 4), [myLeads])
 
   async function handleQuickUpdate(id, updates) {
-    const res = await fetch(`/api/leads/${id}`, {
+    const res = await authFetch(`/api/leads/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updates),
     })
     if (res.ok) {
       await loadData()
-      const refreshed = await fetch(`/api/leads/${id}`)
+      const refreshed = await authFetch(`/api/leads/${id}`)
       if (refreshed.ok) setSelectedLead(await refreshed.json())
     }
   }
 
   async function handleDelete(lead) {
     if (lead.demo) return
-    const res = await fetch(`/api/leads/${lead.id}`, { method: 'DELETE' })
+    const res = await authFetch(`/api/leads/${lead.id}`, { method: 'DELETE' })
     if (res.ok) {
       setSelectedLead(null)
       await loadData()
@@ -332,16 +336,22 @@ export default function HomeCommandCenter() {
   const quickPrompts = isOwner
     ? [
         {
-          key: 'mentor',
-          label: 'Mentorat & Mindset',
-          icon: SparklesIcon,
-          prompt: 'J’ai besoin d’un conseil personnel de mentor sur ma discipline, ma motivation et ma clarté mentale aujourd’hui.',
+          key: 'fantomes',
+          label: 'Clients fantômes',
+          icon: ClockIcon,
+          prompt: 'Montre-moi les clients fantômes à relancer aujourd’hui',
         },
         {
           key: 'briefing',
           label: 'Débriefing & Bilan',
           icon: TrendIcon,
           prompt: `Fais-moi un débriefing complet et précis de mon activité (${firstName}) en dressant clairement le bilan de ce qui a déjà été fait (ventes gagnées, dossiers clôturés) et de ce qui n’a pas été fait / reste en attente (relances en retard, pipeline ouvert, commandes).`,
+        },
+        {
+          key: 'vip',
+          label: 'Fidélité & Proches VIP',
+          icon: SparklesIcon,
+          prompt: 'Quels clients réguliers sont proches du palier VIP et méritent un geste commercial ou un cadeau ?',
         },
         {
           key: 'debrief',
@@ -358,10 +368,10 @@ export default function HomeCommandCenter() {
       ]
     : [
         {
-          key: 'mentor',
-          label: 'Mentorat & Mindset',
-          icon: SparklesIcon,
-          prompt: 'J’ai besoin d’un conseil personnel de mentor pour renforcer ma discipline, ma motivation et ma régularité aujourd’hui.',
+          key: 'fantomes',
+          label: 'Clients fantômes',
+          icon: ClockIcon,
+          prompt: 'Montre-moi les clients fantômes à relancer aujourd’hui',
         },
         {
           key: 'briefing',
@@ -370,16 +380,16 @@ export default function HomeCommandCenter() {
           prompt: `Fais-moi mon débriefing personnel (${firstName}) en listant ce que j'ai déjà accompli et ce qu'il me reste à faire sur mes dossiers aujourd'hui.`,
         },
         {
+          key: 'vip',
+          label: 'Style & Proches VIP',
+          icon: SparklesIcon,
+          prompt: 'Quels clients réguliers ou profils Style méritent un message personal shopper aujourd’hui ?',
+        },
+        {
           key: 'relances',
           label: 'Mes relances urgentes',
           icon: ClockIcon,
           prompt: 'Quelles sont mes relances urgentes à effectuer aujourd’hui dans mes dossiers et quel message envoyer ?',
-        },
-        {
-          key: 'temps',
-          label: 'Optimiser ma journée',
-          icon: CustomersIcon,
-          prompt: 'Aide-moi à structurer ma journée étape par étape en fonction de mes priorités non faites.',
         },
       ]
 
@@ -783,6 +793,7 @@ export default function HomeCommandCenter() {
 
       <LeadDetailDrawer
         lead={selectedLead}
+        orders={orders}
         onClose={() => setSelectedLead(null)}
         onEdit={(lead) => {
           setSelectedLead(null)
@@ -791,6 +802,10 @@ export default function HomeCommandCenter() {
         }}
         onQuickUpdate={handleQuickUpdate}
         onDelete={handleDelete}
+        onLeadUpdated={(updatedLead) => {
+          setSelectedLead(updatedLead)
+          loadData()
+        }}
       />
 
       <LeadEditorModal

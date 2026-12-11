@@ -877,3 +877,328 @@ test('hasExceededDragThreshold, groupOrdersByStatus, and applyOptimisticOrderSta
   assert.equal(updated.find((o) => o.id === 2).status, 'retouche')
 })
 
+test('classifyGhostCustomers splits ghost clients into 2 groups with stock matching and tailored relance messages', async () => {
+  const {
+    classifyGhostCustomers,
+    matchProductForLead,
+    buildGhostFollowUpMessage,
+  } = await import('./crm-metrics.js')
+
+  const ghostProducts = [
+    { id: 1, name: 'Chemise en lin col Mao', category: 'Chemises', stock: 9, active: true },
+    { id: 2, name: 'Mocassins cuir grainé cognac', category: 'Chaussures', stock: 2, active: true },
+    { id: 3, name: 'Ensemble deux pièces lin homme', category: 'Ensembles lin', stock: 0, active: true },
+  ]
+
+  const ghostLeads = [
+    // Groupe 1: Prospect disparu (>= 7j sans réponse)
+    {
+      id: 11,
+      nom: 'Clara Martin',
+      telephone: '+33600000005',
+      statut: 'commande_en_attente',
+      produit: 'Mocassins cuir',
+      variante: '42 · cognac',
+      montant_potentiel: 65000,
+      dernier_contact: '2026-11-18T10:00:00Z', // 10 days before NOW (2026-11-28)
+      date_creation: '2026-11-15T10:00:00Z',
+    },
+    // Prospect actif (2 jours -> pas fantôme en standard)
+    {
+      id: 12,
+      nom: 'Aminata Diallo',
+      telephone: '+221770000001',
+      statut: 'discussion',
+      produit: 'Chemise en lin',
+      montant_potentiel: 38000,
+      dernier_contact: '2026-11-26T10:00:00Z',
+      date_creation: '2026-11-25T10:00:00Z',
+    },
+    // Perdu -> exclu des fantômes
+    {
+      id: 13,
+      nom: 'Eva Traoré',
+      statut: 'perdu',
+      produit: 'Sandales',
+      montant_potentiel: 22000,
+      dernier_contact: '2026-11-01T10:00:00Z',
+    },
+    // Groupe 2: Ancien client dormant (>= 30j sans achat ni contact)
+    {
+      id: 14,
+      nom: 'Awa Gueye',
+      telephone: '+221770000012',
+      statut: 'gagne',
+      produit: 'Chemise en lin',
+      variante: 'M · écru',
+      montant_potentiel: 78000,
+      dernier_contact: '2026-10-05T10:00:00Z', // 54 days before NOW
+      date_cloture: '2026-10-05T10:00:00Z',
+    },
+    // Client gagné récent (15 jours -> pas dormant en standard 30j, mais dormant en Court 14j)
+    {
+      id: 15,
+      nom: 'Khady Ndiaye',
+      telephone: '+221770000009',
+      statut: 'gagne',
+      produit: 'Ensemble deux pièces lin',
+      montant_potentiel: 74000,
+      dernier_contact: '2026-11-12T10:00:00Z', // 15 days before NOW
+      date_cloture: '2026-11-12T10:00:00Z',
+    },
+  ]
+
+  const matchMocassins = matchProductForLead(ghostLeads[0], ghostProducts)
+  assert.equal(matchMocassins.matchedProduct.id, 2)
+  assert.equal(matchMocassins.stockStatus, 'low_stock')
+  assert.equal(matchMocassins.stockCount, 2)
+
+  const standard = classifyGhostCustomers(ghostLeads, [], ghostProducts, { preset: 'standard' }, NOW)
+  assert.equal(standard.counts.total, 2)
+  assert.equal(standard.counts.disparus, 1)
+  assert.equal(standard.counts.dormants, 1)
+  assert.equal(standard.counts.recoverableCfa, 143000)
+  assert.equal(standard.counts.inStockCount, 2)
+  assert.equal(standard.items[0].nom, 'Awa Gueye')
+  assert.equal(standard.items[0].ghostGroup, 'dormants')
+  assert.equal(standard.items[1].nom, 'Clara Martin')
+  assert.equal(standard.items[1].ghostGroup, 'disparus')
+
+  // Group filtering + search + stock filter
+  const onlyDisparus = classifyGhostCustomers(ghostLeads, [], ghostProducts, { preset: 'standard', group: 'disparus' }, NOW)
+  assert.equal(onlyDisparus.items.length, 1)
+  assert.equal(onlyDisparus.items[0].nom, 'Clara Martin')
+
+  const rapide = classifyGhostCustomers(ghostLeads, [], ghostProducts, { preset: 'rapide' }, NOW)
+  assert.equal(rapide.counts.dormants, 2) // Awa Gueye (54j) + Khady Ndiaye (14j)
+
+  const onlyInStock = classifyGhostCustomers(ghostLeads, [], ghostProducts, { preset: 'rapide', onlyInStock: true }, NOW)
+  assert.equal(onlyInStock.items.some((i) => i.nom === 'Khady Ndiaye'), false) // stock 0 excluded
+
+  // Tailored WhatsApp messages per group and angle
+  const msgDisparuStock = buildGhostFollowUpMessage(standard.items[1], 'stock')
+  assert.ok(msgDisparuStock.includes('Clara Martin'))
+  assert.ok(msgDisparuStock.includes('disponible en stock'))
+
+  const msgDormantPromo = buildGhostFollowUpMessage(standard.items[0], 'promo')
+  assert.ok(msgDormantPromo.includes('Awa Gueye'))
+  assert.ok(msgDormantPromo.includes('avantage fidélité'))
+})
+
+test('Module 2: matchCustomersForProduct ranks clients by size, favorite color, style, budget, and buying profile', async () => {
+  const {
+    matchCustomersForProduct,
+    buildPersonalShopperMessage,
+  } = await import('./crm-metrics.js')
+
+  const product = {
+    id: 99,
+    name: 'Chemise lin structurée Bureau',
+    category: 'Chemises',
+    price: 42000,
+    stock: 4,
+    variants: 'M, L · Écru, Bleu glacier',
+    description: 'Coupe bureau formelle en lin respirant.',
+    photos: [{ id: 'p1', colorName: 'Écru', colorHex: '#EFECE6' }],
+  }
+
+  const leads = [
+    {
+      id: 1,
+      nom: 'Khady Ndiaye',
+      statut: 'gagne',
+      buying_profile: 'style',
+      style_profile: {
+        top_size: 'M',
+        favorite_colors: 'Écru, Vert sauge',
+        style: 'bureau',
+        avg_budget: 60000,
+      },
+    },
+    {
+      id: 2,
+      nom: 'Mamadou Fall',
+      statut: 'discussion',
+      buying_profile: 'presse',
+      style_profile: {
+        top_size: 'XL',
+        favorite_colors: 'Noir profond',
+        style: 'decontracte',
+        avg_budget: 25000,
+      },
+    },
+    {
+      id: 3,
+      nom: 'Awa Gueye',
+      statut: 'perdu',
+      buying_profile: 'style',
+      style_profile: { top_size: 'M', favorite_colors: 'Écru', style: 'bureau' },
+    },
+  ]
+
+  const matches = matchCustomersForProduct(product, leads, [])
+  assert.equal(matches.length, 1)
+  assert.equal(matches[0].lead.nom, 'Khady Ndiaye')
+  assert.ok(matches[0].reasons.includes('Taille M dispo'))
+  assert.ok(matches[0].reasons.includes('Coloris Écru'))
+  assert.ok(matches[0].reasons.includes('Style Bureau / Formel'))
+
+  const msg = buildPersonalShopperMessage(leads[0], product, matches[0].reasons)
+  assert.ok(msg.includes('Khady Ndiaye'))
+  assert.ok(msg.includes('en taille M'))
+  assert.ok(msg.includes('avant-première'))
+})
+
+test('Module 3: computeCustomerLoyalty classifies Nouveau -> Régulier -> VIP, detects near-VIP, and summarizes perks', async () => {
+  const {
+    computeCustomerLoyalty,
+    computeLoyaltySummary,
+  } = await import('./crm-metrics.js')
+
+  const leads = [
+    {
+      id: 1,
+      nom: 'Khady Ndiaye',
+      statut: 'gagne',
+      montant_potentiel: 115000,
+      perks: [{ id: 1, type: 'cadeau', label: 'Pochette soie', value_cfa: 5000 }],
+    },
+    {
+      id: 2,
+      nom: 'Oumou Diop',
+      statut: 'gagne',
+      montant_potentiel: 95000,
+      perks: [],
+    },
+    {
+      id: 3,
+      nom: 'Binta Fall',
+      statut: 'gagne',
+      montant_potentiel: 35000,
+      perks: [],
+    },
+  ]
+
+  const orders = [
+    { id: 1, lead_id: 1, customer_name: 'Khady Ndiaye', status: 'livree', total: 115000 },
+    { id: 2, lead_id: 1, customer_name: 'Khady Ndiaye', status: 'livree', total: 75000 },
+    { id: 3, lead_id: 1, customer_name: 'Khady Ndiaye', status: 'en_preparation', total: 60000 },
+    { id: 4, lead_id: 2, customer_name: 'Oumou Diop', status: 'livree', total: 95000 },
+    { id: 5, lead_id: 2, customer_name: 'Oumou Diop', status: 'livree', total: 48000 },
+    { id: 6, lead_id: 3, customer_name: 'Binta Fall', status: 'livree', total: 35000 },
+    { id: 7, lead_id: 3, customer_name: 'Binta Fall', status: 'annulee', total: 90000 },
+  ]
+
+  const vipLoyalty = computeCustomerLoyalty(leads[0], orders, NOW)
+  assert.equal(vipLoyalty.tier, 'vip')
+  assert.equal(vipLoyalty.orderCount, 3)
+  assert.equal(vipLoyalty.totalSpent, 250000)
+  assert.equal(vipLoyalty.nearVip, false)
+  assert.equal(vipLoyalty.perksCount, 1)
+
+  const nearVipLoyalty = computeCustomerLoyalty(leads[1], orders, NOW)
+  assert.equal(nearVipLoyalty.tier, 'regulier')
+  assert.equal(nearVipLoyalty.orderCount, 2)
+  assert.equal(nearVipLoyalty.nearVip, true)
+
+  const newLoyalty = computeCustomerLoyalty(leads[2], orders, NOW)
+  assert.equal(newLoyalty.tier, 'nouveau')
+  assert.equal(newLoyalty.orderCount, 1)
+
+  const summary = computeLoyaltySummary(leads, orders, NOW)
+  assert.equal(summary.vipCount, 1)
+  assert.equal(summary.regulierCount, 1)
+  assert.equal(summary.nouveauCount, 1)
+  assert.equal(summary.nearVipCount, 1)
+  assert.equal(summary.totalPerksCount, 1)
+})
+
+test('Module 4: margins, VIP discount guardrail, stock physical vs reserved breakdown, and RBAC visibility', async () => {
+  const {
+    computeProductMargin,
+    evaluateOrderDiscountGuardrail,
+    computeProductStockBreakdown,
+  } = await import('./crm-metrics.js')
+  const { canViewMargins } = await import('./auth-session.js')
+
+  assert.equal(canViewMargins({ id: 'maryline', space: 'proprietaire' }), true)
+  assert.equal(canViewMargins({ id: 'fatou', space: 'commercial', permissions: ['products', 'orders'] }), false)
+  assert.equal(canViewMargins({ id: 'moussa', space: 'commercial', permissions: ['products', 'margins'] }), true)
+
+  const prod = { id: 1, name: 'Chemise en lin', price: 10000, cost_price: 5000, stock: 8 }
+  const margin = computeProductMargin(prod)
+  assert.equal(margin.hasCost, true)
+  assert.equal(margin.marginCfa, 5000)
+  assert.equal(margin.marginPct, 50)
+
+  // Missing cost_price (stripped for non-authorized sellers)
+  const strippedMargin = computeProductMargin({ id: 1, name: 'Chemise en lin', price: 10000, stock: 8 })
+  assert.equal(strippedMargin.hasCost, false)
+
+  // Valid VIP discount keeping good margin
+  const okGuardrail = evaluateOrderDiscountGuardrail(
+    [{ product_id: 1, qty: 1, unit_price: 8000 }],
+    [prod],
+    { canSeeExactMargins: true }
+  )
+  assert.equal(okGuardrail.level, 'ok')
+  assert.equal(okGuardrail.belowCost, false)
+  assert.equal(okGuardrail.remainingMarginCfa, 3000)
+
+  // Discount below profitability threshold
+  const lossGuardrailOwner = evaluateOrderDiscountGuardrail(
+    [{ product_id: 1, qty: 1, unit_price: 4500 }],
+    [prod],
+    { canSeeExactMargins: true }
+  )
+  assert.equal(lossGuardrailOwner.level, 'loss')
+  assert.equal(lossGuardrailOwner.belowCost, true)
+  assert.equal(lossGuardrailOwner.remainingMarginCfa, -500)
+
+  // Seller gets guardrail alert without wholesale cost leakage
+  const lossGuardrailSeller = evaluateOrderDiscountGuardrail(
+    [{ product_id: 1, qty: 1, unit_price: 4500 }],
+    [prod],
+    { canSeeExactMargins: false }
+  )
+  assert.equal(lossGuardrailSeller.belowCost, true)
+  assert.equal('remainingMarginCfa' in lossGuardrailSeller, false)
+  assert.equal(lossGuardrailSeller.message.includes('500'), false)
+
+  // Stock breakdown: physical vs reserved by unshipped orders + non-ordered pending leads
+  const breakdown = computeProductStockBreakdown(
+    [prod],
+    [
+      { id: 10, lead_id: 1, status: 'en_preparation', items: [{ product_id: 1, qty: 2 }] },
+      { id: 11, lead_id: 2, status: 'livree', items: [{ product_id: 1, qty: 1 }] },
+    ],
+    [
+      { id: 1, statut: 'commande_a_confirmer', produit: 'Chemise en lin' }, // already has order #10 -> NOT double counted
+      { id: 3, statut: 'commande_en_attente', produit: 'Chemise en lin' }, // pending lead without order -> counts 1 reserved
+    ]
+  )
+  assert.equal(breakdown[1].physicalStock, 8)
+  assert.equal(breakdown[1].reservedByOrders, 2)
+  assert.equal(breakdown[1].reservedByLeads, 1)
+  assert.equal(breakdown[1].reservedStock, 3)
+  assert.equal(breakdown[1].availableStock, 5)
+})
+
+test('computeProductSizeStockDetails parses variants and distributes stock across sizes cleanly', async () => {
+  const { computeProductSizeStockDetails } = await import('./crm-metrics.js')
+  const details = computeProductSizeStockDetails({
+    variants: 'S, M, L, XL · Écru',
+    stock: 7,
+  })
+  assert.equal(details.length, 4)
+  assert.equal(details[0].size, 'S')
+  assert.equal(details[0].stock, 2)
+  assert.equal(details[1].size, 'M')
+  assert.equal(details[1].stock, 2)
+  assert.equal(details[2].size, 'L')
+  assert.equal(details[2].stock, 2)
+  assert.equal(details[3].size, 'XL')
+  assert.equal(details[3].stock, 1)
+})
+
+

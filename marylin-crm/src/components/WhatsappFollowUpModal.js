@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { CheckIcon, CloseIcon, CopyIcon, WhatsappIcon } from './Icons'
 import {
+  GHOST_FOLLOWUP_ANGLES,
+  buildGhostFollowUpMessage,
   buildWhatsappFollowUpMessage,
   buildWhatsappFollowUpUrl,
   formatCfa,
@@ -9,23 +11,43 @@ import {
 
 export default function WhatsappFollowUpModal({
   lead,
+  initialMessage = '',
+  contextLabel = '',
   onClose,
   onMarkFollowedUp,
 }) {
+  const isGhost = Boolean(lead?.ghostGroup)
+  const [angle, setAngle] = useState('reprise')
   const [message, setMessage] = useState('')
   const [copied, setCopied] = useState(false)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     if (!lead) return
-    setMessage(buildWhatsappFollowUpMessage(lead))
+    const defaultAngle = lead.ghostGroup
+      ? (lead.isInStock ? 'stock' : 'reprise')
+      : 'reprise'
+    setAngle(defaultAngle)
+    setMessage(
+      initialMessage
+        ? String(initialMessage)
+        : lead.ghostGroup
+          ? buildGhostFollowUpMessage(lead, defaultAngle)
+          : buildWhatsappFollowUpMessage(lead)
+    )
     setCopied(false)
-  }, [lead])
+  }, [lead, initialMessage])
 
   if (!lead) return null
 
   const whatsappUrl = buildWhatsappFollowUpUrl(lead, message)
   const stage = getStageMeta(lead.statut)
+
+  function handleAngleChange(nextAngle) {
+    setAngle(nextAngle)
+    setMessage(buildGhostFollowUpMessage(lead, nextAngle))
+    setCopied(false)
+  }
 
   async function handleCopy() {
     try {
@@ -66,7 +88,7 @@ export default function WhatsappFollowUpModal({
             </span>
             <div className="min-w-0">
               <h2 className="text-[15.5px] font-display font-bold text-slate-950 truncate">
-                Relance WhatsApp en un clic
+                {isGhost ? 'Relance client fantôme' : 'Relance WhatsApp en un clic'}
               </h2>
               <p className="text-[12px] text-slate-600 truncate">
                 {lead.nom || 'Cliente'} · {lead.telephone || 'Numéro non renseigné'}
@@ -84,17 +106,46 @@ export default function WhatsappFollowUpModal({
         </div>
 
         <div className="p-5 space-y-4">
-          <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
-            <span className="px-2.5 py-1 rounded-lg bg-white/70 border border-white text-slate-700 font-medium">
-              Article : <strong className="text-slate-950">{lead.produit || 'À préciser'}</strong>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-slate-600">
+            <span>
+              Article : <strong className="text-slate-900 font-medium">{lead.produit || 'À préciser'}</strong>
             </span>
-            <span className="px-2.5 py-1 rounded-lg bg-white/70 border border-white text-slate-700 font-mono-num font-medium">
+            <span aria-hidden="true">·</span>
+            <span className="font-mono-num font-medium text-slate-900">
               {formatCfa(lead.montant_potentiel)}
             </span>
-            <span className="px-2.5 py-1 rounded-lg bg-white/70 border border-white text-slate-700 font-medium">
-              {stage.label}
+            <span aria-hidden="true">·</span>
+            <span className="font-medium text-slate-800">
+              {isGhost ? `${lead.ghostGroupLabel} (${lead.idleDays} j)` : stage.label}
             </span>
           </div>
+
+          {isGhost && (
+            <div className="space-y-1.5">
+              <span className="text-[11.5px] font-medium text-slate-600 block">
+                Angle de relance
+              </span>
+              <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white/60 border border-white/85">
+                {GHOST_FOLLOWUP_ANGLES.map((item) => {
+                  const active = angle === item.value
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      onClick={() => handleAngleChange(item.value)}
+                      className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors duration-100 ${
+                        active
+                          ? 'bg-slate-900 text-white shadow-sm'
+                          : 'text-slate-700 hover:text-slate-950 hover:bg-white/80'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
 
           <label className="block space-y-1.5">
             <span className="text-[12px] font-semibold text-slate-800">
@@ -112,7 +163,7 @@ export default function WhatsappFollowUpModal({
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl liquid-glass-pill text-[12.5px] font-medium text-slate-800 hover:bg-white/90 accordee-transition"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl liquid-glass-pill text-[12.5px] font-medium text-slate-800 hover:bg-white/90 whitespace-nowrap shrink-0 accordee-transition"
             >
               {copied ? (
                 <>
@@ -133,7 +184,7 @@ export default function WhatsappFollowUpModal({
                   type="button"
                   disabled={saving}
                   onClick={handleMarkFollowedUp}
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl liquid-glass-pill text-[12.5px] font-medium text-slate-800 hover:bg-white/95 disabled:opacity-50 accordee-transition"
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl liquid-glass-pill text-[12.5px] font-medium text-slate-800 hover:bg-white/95 disabled:opacity-50 whitespace-nowrap shrink-0 accordee-transition"
                 >
                   <CheckIcon className="w-3.5 h-3.5 text-emerald-600" />
                   <span>{saving ? 'Enregistrement…' : 'Enregistrer la relance'}</span>
@@ -143,7 +194,7 @@ export default function WhatsappFollowUpModal({
                 href={whatsappUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-semibold shadow-sm accordee-transition"
+                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-semibold shadow-sm whitespace-nowrap shrink-0 accordee-transition"
               >
                 <WhatsappIcon className="w-4 h-4" />
                 <span>Ouvrir WhatsApp</span>

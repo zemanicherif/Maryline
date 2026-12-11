@@ -1001,4 +1001,798 @@ export function applyOptimisticOrderStatus(orders = [], orderId, nextStatus) {
   )
 }
 
+export const GHOST_THRESHOLD_PRESETS = [
+  { value: 'rapide', label: 'Court (3j / 14j)', prospectDays: 3, dormantDays: 14 },
+  { value: 'standard', label: 'Standard (7j / 30j)', prospectDays: 7, dormantDays: 30 },
+  { value: 'large', label: 'Long (14j / 60j)', prospectDays: 14, dormantDays: 60 },
+]
+
+export const GHOST_FOLLOWUP_ANGLES = [
+  { value: 'reprise', label: 'Reprise douce' },
+  { value: 'stock', label: 'Article disponible' },
+  { value: 'promo', label: 'Offre de retour' },
+]
+
+function normalizeSearchToken(text = '') {
+  return String(text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+export function matchProductForLead(lead = {}, products = []) {
+  const query = normalizeSearchToken(lead.produit || '')
+  if (!query || !Array.isArray(products) || products.length === 0) {
+    return { matchedProduct: null, stockStatus: 'unknown', stockCount: null }
+  }
+
+  const activeProducts = products.filter((p) => p && p.active !== false)
+  let matched = activeProducts.find((p) => {
+    const name = normalizeSearchToken(p.name)
+    return name && (name === query || name.includes(query) || query.includes(name))
+  })
+
+  if (!matched) {
+    const queryWords = query.split(' ').filter((w) => w.length >= 3)
+    let bestScore = 0
+    for (const product of activeProducts) {
+      const target = `${normalizeSearchToken(product.name)} ${normalizeSearchToken(product.category)}`
+      let score = 0
+      for (const word of queryWords) {
+        if (target.includes(word)) score += 1
+      }
+      if (score > bestScore) {
+        bestScore = score
+        matched = product
+      }
+    }
+    if (bestScore === 0) matched = null
+  }
+
+  if (!matched) {
+    return { matchedProduct: null, stockStatus: 'unknown', stockCount: null }
+  }
+
+  const stockCount = Math.max(0, Number(matched.stock) || 0)
+  const stockStatus = stockCount <= 0
+    ? 'out_of_stock'
+    : stockCount <= 3
+      ? 'low_stock'
+      : 'in_stock'
+
+  return {
+    matchedProduct: matched,
+    stockStatus,
+    stockCount,
+  }
+}
+
+function getGhostPresetMeta(preset = 'standard') {
+  return GHOST_THRESHOLD_PRESETS.find((p) => p.value === preset) || GHOST_THRESHOLD_PRESETS[1]
+}
+
+export function classifyGhostCustomers(
+  leads = [],
+  orders = [],
+  products = [],
+  {
+    preset = 'standard',
+    group = 'all',
+    search = '',
+    onlyInStock = false,
+    prospectDays,
+    dormantDays,
+  } = {},
+  nowMs = Date.now()
+) {
+  const presetMeta = getGhostPresetMeta(preset)
+  const prospectThreshold = Number.isFinite(Number(prospectDays))
+    ? Math.max(1, Number(prospectDays))
+    : presetMeta.prospectDays
+  const dormantThreshold = Number.isFinite(Number(dormantDays))
+    ? Math.max(1, Number(dormantDays))
+    : presetMeta.dormantDays
+
+  const ordersByLeadKey = new Map()
+  for (const order of Array.isArray(orders) ? orders : []) {
+    if (!order || order.status === 'annulee') continue
+    const keys = []
+    if (order.lead_id != null) keys.push(`id:${order.lead_id}`)
+    const phoneDigits = normalizeWhatsappPhone(order.customer_phone)
+    if (phoneDigits) keys.push(`phone:${phoneDigits}`)
+    const nameKey = normalizeSearchToken(order.customer_name)
+    if (nameKey) keys.push(`name:${nameKey}`)
+
+    const orderDate = order.created_at || order.expected_date || ''
+    const orderMs = parseIsoTimestampMs(orderDate) || 0
+    for (const key of keys) {
+      const prev = ordersByLeadKey.get(key) || { count: 0, latestMs: 0, latestDate: '' }
+      prev.count += 1
+      if (orderMs > prev.latestMs) {
+        prev.latestMs = orderMs
+        prev.latestDate = orderDate
+      }
+      ordersByLeadKey.set(key, prev)
+    }
+  }
+
+  const allGhosts = []
+
+  for (const lead of Array.isArray(leads) ? leads : []) {
+    if (!lead || lead.statut === 'perdu') continue
+
+    const leadKeys = [
+      lead.id != null ? `id:${lead.id}` : '',
+      normalizeWhatsappPhone(lead.telephone) ? `phone:${normalizeWhatsappPhone(lead.telephone)}` : '',
+      normalizeSearchToken(lead.nom) ? `name:${normalizeSearchToken(lead.nom)}` : '',
+    ].filter(Boolean)
+
+    let linkedOrderStats = null
+    for (const key of leadKeys) {
+      const candidate = ordersByLeadKey.get(key)
+      if (candidate && (!linkedOrderStats || candidate.latestMs > linkedOrderStats.latestMs)) {
+        linkedOrderStats = candidate
+      }
+    }
+
+    const isWonCustomer = lead.statut === 'gagne'
+    const contactMs = parseIsoTimestampMs(lead.dernier_contact) || 0
+    const majMs = parseIsoTimestampMs(lead.date_maj) || 0
+    const closeMs = parseIsoTimestampMs(lead.date_cloture) || 0
+    const createdMs = parseIsoTimestampMs(lead.date_creation) || 0
+    const orderMs = linkedOrderStats?.latestMs || 0
+
+    let refMs = 0
+    if (isWonCustomer) {
+      refMs = Math.max(contactMs, closeMs, orderMs, majMs, createdMs)
+    } else {
+      refMs = contactMs || majMs || createdMs
+    }
+
+    if (!refMs) continue
+    const idleDays = Math.max(0, Math.floor((nowMs - refMs) / 86400000))
+
+    let ghostGroup = null
+    if (isWonCustomer) {
+      if (idleDays >= dormantThreshold) ghostGroup = 'dormants'
+    } else if (idleDays >= prospectThreshold) {
+      ghostGroup = 'disparus'
+    }
+
+    if (!ghostGroup) continue
+
+    const stockInfo = matchProductForLead(lead, products)
+    const isCritical = ghostGroup === 'disparus'
+      ? idleDays >= prospectThreshold * 2
+      : idleDays >= dormantThreshold * 2
+
+    allGhosts.push({
+      ...lead,
+      ghostGroup,
+      ghostGroupLabel: ghostGroup === 'disparus' ? 'Prospect disparu' : 'Client dormant',
+      ghostSubLabel: ghostGroup === 'disparus' ? 'Jamais acheté · sans réponse' : 'Déjà acheté · inactif',
+      idleDays,
+      isCritical,
+      orderCount: linkedOrderStats?.count || (isWonCustomer ? 1 : 0),
+      matchedProduct: stockInfo.matchedProduct,
+      stockStatus: stockInfo.stockStatus,
+      stockCount: stockInfo.stockCount,
+      isInStock: stockInfo.stockStatus === 'in_stock' || stockInfo.stockStatus === 'low_stock',
+    })
+  }
+
+  allGhosts.sort((a, b) =>
+    b.idleDays - a.idleDays ||
+    (Number(b.montant_potentiel) || 0) - (Number(a.montant_potentiel) || 0)
+  )
+
+  const disparusCount = allGhosts.filter((g) => g.ghostGroup === 'disparus').length
+  const dormantsCount = allGhosts.filter((g) => g.ghostGroup === 'dormants').length
+  const recoverableCfa = allGhosts.reduce((sum, g) => sum + Math.max(0, Number(g.montant_potentiel) || 0), 0)
+  const inStockCount = allGhosts.filter((g) => g.isInStock).length
+
+  const term = String(search || '').trim().toLocaleLowerCase('fr')
+  const items = allGhosts.filter((item) => {
+    if (group !== 'all' && item.ghostGroup !== group) return false
+    if (onlyInStock && !item.isInStock) return false
+    if (term) {
+      const haystack = [
+        item.nom,
+        item.telephone,
+        item.email,
+        item.produit,
+        item.variante,
+        item.ville,
+        item.pays,
+        item.responsable,
+        item.matchedProduct?.name,
+      ]
+      if (!haystack.some((v) => v && String(v).toLocaleLowerCase('fr').includes(term))) {
+        return false
+      }
+    }
+    return true
+  })
+
+  return {
+    items,
+    allGhosts,
+    thresholds: {
+      preset: presetMeta.value,
+      label: presetMeta.label,
+      prospectDays: prospectThreshold,
+      dormantDays: dormantThreshold,
+    },
+    counts: {
+      total: allGhosts.length,
+      disparus: disparusCount,
+      dormants: dormantsCount,
+      recoverableCfa,
+      inStockCount,
+    },
+  }
+}
+
+export function buildGhostFollowUpMessage(ghostLead = {}, angle = 'reprise') {
+  const clientName = String(ghostLead.nom || '').trim()
+  const greeting = clientName ? `Bonjour ${clientName},` : 'Bonjour,'
+  const itemParts = [ghostLead.produit, ghostLead.variante].filter((v) => v && String(v).trim())
+  const itemLabel = itemParts.length > 0 ? itemParts.join(' · ') : 'nos pièces du moment'
+  const isDormant = ghostLead.ghostGroup === 'dormants' || ghostLead.statut === 'gagne'
+
+  if (angle === 'stock') {
+    if (isDormant) {
+      return `${greeting} c'est l'équipe MARYLINE. Comme vous aviez apprécié ${itemLabel}, nous voulions vous prévenir que nos nouveaux arrivages assortis sont disponibles en stock aujourd'hui. Souhaitez-vous recevoir les photos en avant-première ?`
+    }
+    return `${greeting} bonne nouvelle chez MARYLINE ! L’article ${itemLabel} qui vous intéressait est disponible en stock aujourd'hui. Souhaitez-vous que nous vous réservions votre taille ?`
+  }
+
+  if (angle === 'promo') {
+    if (isDormant) {
+      return `${greeting} merci encore pour votre confiance chez MARYLINE. Pour votre retour, nous vous réservons un avantage fidélité exclusif sur notre nouvelle collection cette semaine. Quel style recherchez-vous en ce moment ?`
+    }
+    return `${greeting} c'est l'équipe MARYLINE. Pour finaliser votre première commande sur ${itemLabel}, nous pouvons vous proposer un petit geste commercial ou la livraison prioritaire cette semaine. Souhaitez-vous en profiter ?`
+  }
+
+  if (isDormant) {
+    return `${greeting} c'est l'équipe MARYLINE. Cela fait un petit moment depuis votre dernière commande (${itemLabel}). Nous avons reçu de nouvelles pièces qui correspondent à votre style : souhaitez-vous que je vous envoie une sélection rapide ?`
+  }
+
+  return `${greeting} c'est l'équipe MARYLINE. Nous revenons vers vous concernant ${itemLabel} : avez-vous besoin de précisions sur la taille, les coloris ou la livraison pour finaliser ?`
+}
+
+// --- Module 2: Style & Buying Profiles (Personal Shopper) ---
+export const BUYING_PROFILES = [
+  {
+    value: 'presse',
+    label: 'Client pressé (gain de temps)',
+    shortLabel: 'Pressé',
+    desc: 'Veut des propositions directes, disponibles immédiatement et prêtes à livrer.',
+  },
+  {
+    value: 'style',
+    label: 'Client Réseaux · Style & Notoriété',
+    shortLabel: 'Style & Réseaux',
+    desc: 'Cherche un accompagnement régulier pour renouveler sa garde-robe.',
+  },
+]
+
+export const STYLE_CATEGORIES = [
+  { value: 'bureau', label: 'Bureau / Formel' },
+  { value: 'soiree', label: 'Soirée & Gala' },
+  { value: 'decontracte', label: 'Décontracté / Casual' },
+]
+
+export function getBuyingProfileMeta(value) {
+  return BUYING_PROFILES.find((p) => p.value === value) || null
+}
+
+export function getStyleCategoryMeta(value) {
+  return STYLE_CATEGORIES.find((s) => s.value === value) || null
+}
+
+export function normalizeStyleProfile(raw = {}) {
+  const source = raw && typeof raw === 'object' ? raw : {}
+  const budget = Math.max(0, Number(source.avg_budget) || 0)
+  return {
+    top_size: String(source.top_size || '').trim().toUpperCase(),
+    bottom_size: String(source.bottom_size || '').trim().toUpperCase(),
+    shoe_size: String(source.shoe_size || '').trim().toUpperCase(),
+    favorite_colors: String(source.favorite_colors || '').trim(),
+    style: STYLE_CATEGORIES.some((s) => s.value === source.style) ? source.style : '',
+    avg_budget: budget,
+  }
+}
+
+function extractVariantSizeSet(variantsText = '') {
+  const raw = String(variantsText || '').split('·')[0] || ''
+  const sizes = new Set()
+  const rangeMatch = raw.match(/\b(\d{2})\s*[–-]\s*(\d{2})\b/)
+  if (rangeMatch) {
+    const start = Number(rangeMatch[1])
+    const end = Number(rangeMatch[2])
+    if (start > 0 && end >= start && end - start <= 15) {
+      for (let n = start; n <= end; n++) sizes.add(String(n))
+    }
+  }
+  for (const token of raw.split(/[,/;]+/).map((t) => t.trim().toUpperCase()).filter(Boolean)) {
+    if (!/\d+\s*[–-]\s*\d+/.test(token)) {
+      sizes.add(token)
+    }
+  }
+  return sizes
+}
+
+function extractProductColors(product = {}) {
+  const colors = []
+  if (Array.isArray(product.photos)) {
+    for (const p of product.photos) {
+      if (p?.colorName) colors.push(String(p.colorName).trim())
+    }
+  }
+  const parts = String(product.variants || '').split('·')
+  if (parts.length > 1) {
+    for (const c of parts.slice(1).join(' ').split(/[,/;]+/)) {
+      const clean = c.trim()
+      if (clean && !colors.some((x) => normalizeSearchToken(x) === normalizeSearchToken(clean))) {
+        colors.push(clean)
+      }
+    }
+  }
+  return colors
+}
+
+function inferStyleAffinity(product = {}) {
+  const text = normalizeSearchToken(`${product.name || ''} ${product.category || ''} ${product.description || ''}`)
+  const affinities = new Set()
+  if (/(chemise|tailleur|pantalon|chino|bureau|formel|veste|costume)/.test(text)) affinities.add('bureau')
+  if (/(soiree|gala|satin|caftan|brode|ceremonie|dore)/.test(text)) affinities.add('soiree')
+  if (/(t shirt|polo|jean|lin|casual|decontracte|sandale|mocassin|ensemble)/.test(text)) affinities.add('decontracte')
+  return affinities
+}
+
+export function buildPersonalShopperMessage(lead = {}, product = {}, reasons = []) {
+  const name = String(lead.nom || '').trim()
+  const greeting = name ? `Bonjour ${name},` : 'Bonjour,'
+  const productName = String(product.name || 'notre nouvel arrivage').trim()
+  const priceText = Number(product.price) > 0 ? ` (${formatCfa(product.price)})` : ''
+  const profile = lead.buying_profile || ''
+  const style = normalizeStyleProfile(lead.style_profile)
+
+  const sizeHint =
+    /chaussure|sandale|mocassin/i.test(`${product.category || ''} ${product.name || ''}`)
+      ? style.shoe_size
+      : /pantalon|jean/i.test(`${product.category || ''} ${product.name || ''}`)
+        ? style.bottom_size
+        : style.top_size
+
+  const sizeClause = sizeHint ? ` en taille ${sizeHint}` : ''
+  const colorHint = reasons.find((r) => r.startsWith('Coloris '))
+
+  if (profile === 'presse') {
+    return `${greeting} c'est MARYLINE. Nous venons de recevoir ${productName}${priceText}${sizeClause}, disponible dès aujourd'hui pour livraison rapide${colorHint ? ` (${colorHint.toLowerCase()})` : ''}. Voulez-vous que je vous bloque la pièce maintenant ?`
+  }
+
+  if (profile === 'style') {
+    return `${greeting} c'est MARYLINE. En pensant à votre garde-robe, nous venons d'ajouter ${productName}${priceText}${sizeClause}${colorHint ? ` (${colorHint.toLowerCase()})` : ''}. Souhaitez-vous recevoir les photos portées en avant-première pour votre prochain look ?`
+  }
+
+  return `${greeting} c'est MARYLINE. Notre nouveauté ${productName}${priceText}${sizeClause} vient d'arriver en boutique. Souhaitez-vous que nous vous la réservions ?`
+}
+
+export function matchCustomersForProduct(product = {}, leads = [], orders = []) {
+  if (!product || !Array.isArray(leads)) return []
+  const productSizes = extractVariantSizeSet(product.variants)
+  const productColors = extractProductColors(product)
+  const productStyles = inferStyleAffinity(product)
+  const productCategory = normalizeSearchToken(product.category || '')
+  const productName = normalizeSearchToken(product.name || '')
+  const price = Math.max(0, Number(product.price) || 0)
+
+  const isShoe = /chaussure|mocassin|sandale/.test(`${productCategory} ${productName}`)
+  const isBottom = /pantalon|jean|chino/.test(`${productCategory} ${productName}`)
+
+  const matches = []
+
+  for (const lead of leads) {
+    if (!lead || lead.statut === 'perdu') continue
+    const style = normalizeStyleProfile(lead.style_profile)
+    const loyalty = computeCustomerLoyalty(lead, orders)
+    const reasons = []
+    let score = 0
+
+    // 1. Size matching
+    const leadVariantTokens = String(lead.variante || '').toUpperCase().split(/[\s·,/-]+/).filter(Boolean)
+    const candidateSize = isShoe
+      ? (style.shoe_size || leadVariantTokens.find((t) => /^\d{2}$/.test(t)) || '')
+      : isBottom
+        ? (style.bottom_size || leadVariantTokens.find((t) => /^\d{2}$/.test(t) || /^(XS|S|M|L|XL|XXL)$/.test(t)) || '')
+        : (style.top_size || leadVariantTokens.find((t) => /^(XS|S|M|L|XL|XXL)$/.test(t)) || '')
+
+    if (candidateSize && (productSizes.size === 0 || productSizes.has(candidateSize) || productSizes.has('STANDARD'))) {
+      score += 35
+      reasons.push(`Taille ${candidateSize} dispo`)
+    } else if (candidateSize && productSizes.size > 0 && !productSizes.has(candidateSize)) {
+      // Mismatched explicit size should penalize strongly
+      score -= 25
+    }
+
+    // 2. Favorite color matching
+    const favColors = style.favorite_colors
+      .split(/[,/;]+/)
+      .map((c) => c.trim())
+      .filter(Boolean)
+    let matchedColor = ''
+    for (const fav of favColors) {
+      const normFav = normalizeSearchToken(fav)
+      const hit = productColors.find((pc) => {
+        const normPc = normalizeSearchToken(pc)
+        return normPc && normFav && (normPc.includes(normFav) || normFav.includes(normPc))
+      })
+      if (hit) {
+        matchedColor = hit
+        break
+      }
+    }
+    if (matchedColor) {
+      score += 25
+      reasons.push(`Coloris ${matchedColor}`)
+    }
+
+    // 3. Style category affinity
+    if (style.style && productStyles.has(style.style)) {
+      score += 22
+      const styleMeta = getStyleCategoryMeta(style.style)
+      reasons.push(`Style ${styleMeta?.label || style.style}`)
+    }
+
+    // 4. Budget fit
+    if (style.avg_budget > 0 && price > 0) {
+      if (price <= style.avg_budget * 1.2) {
+        score += 18
+        reasons.push(`Budget ${formatCompactCfa(style.avg_budget)}`)
+      } else {
+        score -= 10
+      }
+    }
+
+    // 5. Category / past interest match
+    if (lead.produit) {
+      const leadProd = normalizeSearchToken(lead.produit)
+      const words = leadProd.split(' ').filter((w) => w.length >= 3)
+      if (words.some((w) => productName.includes(w) || productCategory.includes(w))) {
+        score += 20
+        reasons.push(`Intérêt ${lead.produit}`)
+      }
+    }
+
+    // 6. Buying profile & Loyalty boost
+    if (lead.buying_profile === 'style') {
+      score += 10
+      if (!reasons.some((r) => r.startsWith('Style '))) reasons.push('Profil Style & Réseaux')
+    } else if (lead.buying_profile === 'presse' && (Number(product.stock) || 0) > 0) {
+      score += 8
+      reasons.push('Prêt à livrer')
+    }
+
+    if (loyalty.tier === 'vip') {
+      score += 10
+      reasons.push('Client VIP')
+    } else if (loyalty.tier === 'regulier') {
+      score += 5
+    }
+
+    if (score >= 25 && reasons.length > 0) {
+      matches.push({
+        lead,
+        score,
+        reasons: reasons.slice(0, 4),
+        loyalty,
+        buyingProfileMeta: getBuyingProfileMeta(lead.buying_profile),
+        suggestedMessage: buildPersonalShopperMessage(lead, product, reasons),
+      })
+    }
+  }
+
+  return matches.sort((a, b) => b.score - a.score || (b.loyalty?.totalSpent || 0) - (a.loyalty?.totalSpent || 0))
+}
+
+// --- Module 3: Loyalty Tiers (VIP / Régulier / Nouveau) & Perks ---
+export const LOYALTY_TIERS = [
+  {
+    value: 'vip',
+    label: 'VIP / Ami de la maison',
+    shortLabel: 'VIP / Ami',
+    tone: 'amber',
+  },
+  {
+    value: 'regulier',
+    label: 'Régulier',
+    shortLabel: 'Régulier',
+    tone: 'emerald',
+  },
+  {
+    value: 'nouveau',
+    label: 'Nouveau',
+    shortLabel: 'Nouveau',
+    tone: 'slate',
+  },
+]
+
+export function getLoyaltyTierMeta(tier = 'nouveau') {
+  return LOYALTY_TIERS.find((t) => t.value === tier) || LOYALTY_TIERS[2]
+}
+
+export function computeCustomerLoyalty(lead = {}, orders = [], nowMs = Date.now()) {
+  const leadPhone = normalizeWhatsappPhone(lead?.telephone)
+  const leadName = normalizeSearchToken(lead?.nom)
+
+  const matchingOrders = []
+  for (const order of Array.isArray(orders) ? orders : []) {
+    if (!order || order.status === 'annulee') continue
+    const sameId = lead?.id != null && order.lead_id != null && Number(order.lead_id) === Number(lead.id)
+    const orderPhone = normalizeWhatsappPhone(order.customer_phone)
+    const samePhone = Boolean(leadPhone && orderPhone && leadPhone === orderPhone)
+    const orderName = normalizeSearchToken(order.customer_name)
+    const sameName = Boolean(leadName && orderName && leadName === orderName)
+    if (sameId || samePhone || sameName) {
+      matchingOrders.push(order)
+    }
+  }
+
+  let orderCount = matchingOrders.length
+  let totalSpent = matchingOrders.reduce((sum, o) => sum + Math.max(0, Number(o.total) || 0), 0)
+
+  if (lead?.statut === 'gagne' && orderCount === 0) {
+    orderCount = 1
+    totalSpent = Math.max(0, Number(lead.montant_potentiel) || 0)
+  } else if (lead?.statut === 'gagne' && totalSpent === 0) {
+    totalSpent = Math.max(0, Number(lead.montant_potentiel) || 0)
+  }
+
+  let latestMs = parseIsoTimestampMs(lead?.date_cloture || lead?.dernier_contact) || 0
+  for (const o of matchingOrders) {
+    const ms = parseIsoTimestampMs(o.created_at || o.expected_date) || 0
+    if (ms > latestMs) latestMs = ms
+  }
+  const recencyDays = latestMs > 0 ? Math.max(0, Math.floor((nowMs - latestMs) / 86400000)) : null
+
+  let tier = 'nouveau'
+  if (orderCount >= 3 || (orderCount >= 2 && totalSpent >= 180000)) {
+    tier = 'vip'
+  } else if (orderCount >= 2 || totalSpent >= 70000) {
+    tier = 'regulier'
+  }
+
+  const nearVip = tier === 'regulier' && (orderCount === 2 || totalSpent >= 120000)
+  const progressOrdersPct = Math.min(100, Math.round((orderCount / 3) * 100))
+  const progressSpendPct = Math.min(100, Math.round((totalSpent / 180000) * 100))
+  const progressToVipPct = tier === 'vip' ? 100 : Math.max(progressOrdersPct, progressSpendPct)
+
+  const ordersNeeded = Math.max(0, 3 - orderCount)
+  const nextStepHint = tier === 'vip'
+    ? 'Statut maximal · Ami de la maison'
+    : nearVip
+      ? 'À 1 commande du palier VIP · geste commercial conseillé'
+      : `Encore ${ordersNeeded} commande${ordersNeeded > 1 ? 's' : ''} pour le palier VIP`
+
+  const perks = Array.isArray(lead?.perks) ? lead.perks : []
+  const perksTotalValue = perks.reduce((sum, p) => sum + Math.max(0, Number(p?.value_cfa) || 0), 0)
+
+  return {
+    tier,
+    tierMeta: getLoyaltyTierMeta(tier),
+    orderCount,
+    totalSpent,
+    recencyDays,
+    nearVip,
+    progressToVipPct,
+    nextStepHint,
+    perksCount: perks.length,
+    perksTotalValue,
+    perks,
+  }
+}
+
+export function computeLoyaltySummary(leads = [], orders = [], nowMs = Date.now()) {
+  const wonCustomers = (Array.isArray(leads) ? leads : []).filter((l) => l && l.statut === 'gagne')
+  let vipCount = 0
+  let regulierCount = 0
+  let nouveauCount = 0
+  let nearVipCount = 0
+  let totalPerksCount = 0
+
+  for (const c of wonCustomers) {
+    const loyalty = computeCustomerLoyalty(c, orders, nowMs)
+    if (loyalty.tier === 'vip') vipCount++
+    else if (loyalty.tier === 'regulier') regulierCount++
+    else nouveauCount++
+    if (loyalty.nearVip) nearVipCount++
+    totalPerksCount += loyalty.perksCount
+  }
+
+  return {
+    totalCustomers: wonCustomers.length,
+    vipCount,
+    regulierCount,
+    nouveauCount,
+    nearVipCount,
+    totalPerksCount,
+  }
+}
+
+// --- Module 4: Cost Price, Margin Guardrail & Physical vs Reserved Stock ---
+export function computeProductMargin(product = {}) {
+  const price = Math.max(0, Number(product?.price) || 0)
+  const rawCost = product?.cost_price
+  if (rawCost === undefined || rawCost === null || rawCost === '') {
+    return {
+      hasCost: false,
+      costPrice: null,
+      marginCfa: null,
+      marginPct: null,
+    }
+  }
+  const costPrice = Math.max(0, Number(rawCost) || 0)
+  const marginCfa = price - costPrice
+  const marginPct = price > 0 ? Math.round((marginCfa / price) * 100) : 0
+  return {
+    hasCost: true,
+    costPrice,
+    marginCfa,
+    marginPct,
+  }
+}
+
+export function evaluateOrderDiscountGuardrail(items = [], products = [], { canSeeExactMargins = false } = {}) {
+  const productsById = new Map((Array.isArray(products) ? products : []).map((p) => [Number(p.id), p]))
+  let catalogTotal = 0
+  let finalTotal = 0
+  let totalCost = 0
+  let hasCostData = false
+
+  for (const item of Array.isArray(items) ? items : []) {
+    const qty = Math.max(1, Number(item.qty) || 1)
+    const catalogProduct = item.product_id != null ? productsById.get(Number(item.product_id)) : null
+    const catalogUnitPrice = catalogProduct ? Math.max(0, Number(catalogProduct.price) || 0) : Math.max(0, Number(item.unit_price) || 0)
+    const unitPrice = item.unit_price !== undefined ? Math.max(0, Number(item.unit_price) || 0) : catalogUnitPrice
+
+    catalogTotal += qty * catalogUnitPrice
+    finalTotal += qty * unitPrice
+
+    if (catalogProduct && catalogProduct.cost_price !== undefined && catalogProduct.cost_price !== null) {
+      hasCostData = true
+      totalCost += qty * Math.max(0, Number(catalogProduct.cost_price) || 0)
+    } else if (item.cost_price !== undefined && item.cost_price !== null) {
+      hasCostData = true
+      totalCost += qty * Math.max(0, Number(item.cost_price) || 0)
+    }
+  }
+
+  const discountCfa = Math.max(0, catalogTotal - finalTotal)
+  const discountPct = catalogTotal > 0 ? Math.round((discountCfa / catalogTotal) * 100) : 0
+  const remainingMarginCfa = hasCostData ? finalTotal - totalCost : null
+  const remainingMarginPct = hasCostData && finalTotal > 0
+    ? Math.round((remainingMarginCfa / finalTotal) * 100)
+    : hasCostData && finalTotal === 0 && totalCost > 0
+      ? -100
+      : null
+
+  const belowCost = Boolean(hasCostData && remainingMarginCfa < 0)
+  const lowMargin = Boolean(hasCostData && !belowCost && remainingMarginPct !== null && remainingMarginPct < 15)
+  const level = belowCost ? 'loss' : lowMargin ? 'low' : 'ok'
+
+  let message = ''
+  if (belowCost) {
+    message = canSeeExactMargins
+      ? `Seuil de rentabilité dépassé : marge négative (${formatCfa(remainingMarginCfa)}, soit ${remainingMarginPct}%).`
+      : 'Remise trop élevée : le prix passe sous le seuil de rentabilité.'
+  } else if (lowMargin) {
+    message = canSeeExactMargins
+      ? `Marge réduite après remise : +${formatCfa(remainingMarginCfa)} (${remainingMarginPct}%).`
+      : 'Marge faible après remise : vérifiez le prix accordé.'
+  } else if (discountCfa > 0) {
+    message = canSeeExactMargins && remainingMarginCfa !== null
+      ? `Remise VIP validée (-${formatCfa(discountCfa)}) · Marge restante : +${formatCfa(remainingMarginCfa)} (${remainingMarginPct}%).`
+      : `Remise VIP appliquée (-${formatCfa(discountCfa)}).`
+  }
+
+  return {
+    catalogTotal,
+    finalTotal,
+    discountCfa,
+    discountPct,
+    hasCostData,
+    level,
+    belowCost,
+    lowMargin,
+    message,
+    ...(canSeeExactMargins ? { totalCost, remainingMarginCfa, remainingMarginPct } : {}),
+  }
+}
+
+export function computeProductStockBreakdown(products = [], orders = [], leads = []) {
+  const breakdownByProductId = {}
+  const activeReservationsByOrderLeadId = new Set()
+
+  const activeReserveStatuses = new Set(['en_preparation', 'retouche'])
+  const activeOrderItems = []
+
+  for (const order of Array.isArray(orders) ? orders : []) {
+    if (!order || !activeReserveStatuses.has(order.status)) continue
+    if (order.lead_id != null) {
+      activeReservationsByOrderLeadId.add(Number(order.lead_id))
+    }
+    for (const item of Array.isArray(order.items) ? order.items : []) {
+      activeOrderItems.push(item)
+    }
+  }
+
+  for (const product of Array.isArray(products) ? products : []) {
+    if (!product || product.id == null) continue
+    const pid = Number(product.id)
+    const physicalStock = Math.max(0, Number(product.stock) || 0)
+
+    let reservedByOrders = 0
+    for (const item of activeOrderItems) {
+      if (item.product_id != null && Number(item.product_id) === pid) {
+        reservedByOrders += Math.max(1, Number(item.qty) || 1)
+      }
+    }
+
+    let reservedByLeads = 0
+    for (const lead of Array.isArray(leads) ? leads : []) {
+      if (!lead || (lead.statut !== 'commande_a_confirmer' && lead.statut !== 'commande_en_attente')) {
+        continue
+      }
+      if (lead.id != null && activeReservationsByOrderLeadId.has(Number(lead.id))) {
+        continue
+      }
+      const match = matchProductForLead(lead, [product])
+      if (match.matchedProduct && Number(match.matchedProduct.id) === pid) {
+        reservedByLeads += 1
+      }
+    }
+
+    const reservedStock = reservedByOrders + reservedByLeads
+    const availableStock = Math.max(0, physicalStock - reservedStock)
+
+    breakdownByProductId[pid] = {
+      productId: pid,
+      physicalStock,
+      reservedByOrders,
+      reservedByLeads,
+      reservedStock,
+      availableStock,
+    }
+  }
+
+  return breakdownByProductId
+}
+
+export function computeProductSizeStockDetails(product = {}) {
+  const variantsText = String(product?.variants || '').trim()
+  const rawSizesPart = variantsText.split('·')[0] || variantsText
+  const sizeTokens = rawSizesPart
+    .split(/[,/]+/)
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean)
+
+  const sizes = sizeTokens.length > 0 ? sizeTokens : ['STANDARD']
+  const physical = Math.max(0, Number(product?.stock) || 0)
+  const basePerSize = Math.floor(physical / sizes.length)
+  const remainder = physical % sizes.length
+
+  return sizes.map((sizeName, idx) => {
+    const qty = basePerSize + (idx < remainder ? 1 : 0)
+    return {
+      size: sizeName,
+      stock: qty,
+      available: qty,
+    }
+  })
+}
 

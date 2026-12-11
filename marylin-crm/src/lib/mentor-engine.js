@@ -1,5 +1,11 @@
 import { computeTeamWorkload, TEAM_MEMBERS } from './team-directory.js'
 import { isOwnerMember } from './auth-session.js'
+import {
+  classifyGhostCustomers,
+  computeCustomerLoyalty,
+  computeLoyaltySummary,
+  matchCustomersForProduct,
+} from './crm-metrics.js'
 
 const DISCIPLINE_KEYWORDS = [
   'discipline',
@@ -86,6 +92,15 @@ const CRM_KEYWORDS = [
   'catalogue',
   'taille',
   'couleur',
+  'fantome',
+  'fantôme',
+  'dormant',
+  'disparu',
+  'vip',
+  'fidelit',
+  'fidélit',
+  'style',
+  'arrivage',
 ]
 
 function matchesAny(text, keywords) {
@@ -105,6 +120,7 @@ export function generatePersonalMentorReply({
   member,
   query = '',
   leads = [],
+  orders = [],
   crmTasks = [],
   products = [],
   stats = {},
@@ -129,6 +145,80 @@ export function generatePersonalMentorReply({
 
   if (/\b(meteo|quel temps|temperature|temperatures)\b/.test(normalizedQuery)) {
     return `Je ne peux pas consulter la météo en direct pour le moment. Si tu me donnes la ville, je peux au moins t’aider à savoir quoi vérifier ou à prévoir ta journée sans inventer la météo.`
+  }
+
+  const scopedLeads = isOwner
+    ? leads
+    : leads.filter((l) => {
+        const resp = normalize(l.responsable)
+        return [activeMember.firstName, activeMember.shortName, activeMember.name, activeMember.id]
+          .map(normalize)
+          .filter(Boolean)
+          .includes(resp)
+      })
+
+  if (/\b(fantome|fantomes|dormant|dormants|disparu|disparus)\b/.test(normalizedQuery)) {
+    const ghost = classifyGhostCustomers(scopedLeads, isOwner ? orders : [], products, { preset: 'standard' })
+    if (ghost.counts.total === 0) {
+      return `Bonne nouvelle ${firstName} : aucun client fantôme à relancer aujourd’hui selon le seuil standard (7j prospects / 30j clients).`
+    }
+    const disparus = ghost.items.filter((g) => g.ghostGroup === 'disparus').slice(0, 5)
+    const dormants = ghost.items.filter((g) => g.ghostGroup === 'dormants').slice(0, 5)
+    const lines = [
+      `**Clients fantômes à relancer aujourd’hui (${ghost.counts.total})**`,
+      `• **Groupe 1 — Prospects disparus** : ${ghost.counts.disparus} · **Groupe 2 — Clients dormants** : ${ghost.counts.dormants}`,
+    ]
+    if (disparus.length > 0) {
+      lines.push('', '**Groupe 1 · Prospects disparus (jamais acheté)** :')
+      for (const item of disparus) {
+        lines.push(`• **${item.nom || 'Client'}** — silence ${item.idleDays}j · ${item.produit || 'Article à préciser'}${item.stockCount != null ? ` (${item.stockCount > 0 ? `en stock : ${item.stockCount}` : 'rupture'})` : ''}`)
+      }
+    }
+    if (dormants.length > 0) {
+      lines.push('', '**Groupe 2 · Clients dormants (déjà achetés)** :')
+      for (const item of dormants) {
+        lines.push(`• **${item.nom || 'Client'}** — inactif ${item.idleDays}j · dernier achat : ${item.produit || 'Boutique'}`)
+      }
+    }
+    lines.push('', 'Ouvre **Clients → Clients fantômes** pour envoyer la relance WhatsApp ciblée en 1 clic.')
+    return lines.join('\n')
+  }
+
+  if (/\b(vip|fidelite|palier|proche|cadeau|promo)\b/.test(normalizedQuery)) {
+    const loyaltySummary = computeLoyaltySummary(scopedLeads, isOwner ? orders : [])
+    const targets = scopedLeads
+      .filter((l) => l.statut === 'gagne')
+      .map((l) => ({ lead: l, loyalty: computeCustomerLoyalty(l, isOwner ? orders : []) }))
+      .filter((entry) => entry.loyalty.nearVip || entry.loyalty.tier === 'vip')
+      .slice(0, 6)
+    const lines = [
+      `**Programme Fidélité ${resolvedBrand}** · ${loyaltySummary.vipCount} VIP · ${loyaltySummary.regulierCount} Régulier(s) · ${loyaltySummary.nearVipCount} proche(s) du palier VIP`,
+    ]
+    if (targets.length > 0) {
+      lines.push('')
+      for (const t of targets) {
+        lines.push(`• **${t.lead.nom || 'Client'}** — **${t.loyalty.tierMeta.label}**${t.loyalty.nearVip ? ' (Proche palier VIP)' : ''} · ${t.loyalty.orderCount} commande(s) · ${t.loyalty.totalSpent.toLocaleString('fr-FR')} CFA`)
+      }
+    }
+    return lines.join('\n')
+  }
+
+  if (/\b(arrivage|nouveaute|personal shopper|qui contacter|style|correspond)\b/.test(normalizedQuery)) {
+    const activeProducts = products.filter((p) => p.active !== false)
+    const targetProduct = activeProducts.find((p) => {
+      const tokens = normalize(p.name).split(/\s+/).filter((w) => w.length > 2)
+      return tokens.some((w) => normalizedQuery.includes(w))
+    }) || activeProducts[0]
+    if (targetProduct) {
+      const matches = matchCustomersForProduct(targetProduct, scopedLeads, isOwner ? orders : []).slice(0, 5)
+      if (matches.length > 0) {
+        return [
+          `**Ciblage Personal Shopper · ${targetProduct.name}** (${Number(targetProduct.price || 0).toLocaleString('fr-FR')} CFA) :`,
+          '',
+          ...matches.map((m) => `• **${m.lead.nom || 'Client'}** — ${m.reasons.join(' · ')}`),
+        ].join('\n')
+      }
+    }
   }
 
   if (/\b(prix|tarif|combien|catalogue|taille|couleur|stock|produit|article)\b/.test(normalizedQuery)) {

@@ -6,8 +6,10 @@ import {
   TEAM_GENERAL_CHANNEL_ID,
   buildTeamNotificationTargetIds,
   computeTeamUnreadState,
+  evaluateOrderDiscountGuardrail,
   getDirectChannelId,
   isDirectChannelForMember,
+  normalizeStyleProfile,
 } from './crm-metrics'
 import { emitTeamChatEvent } from './team-chat-bus'
 import { normalizeProductPhotos, syncColorsToVariants } from './product-photos'
@@ -20,6 +22,7 @@ import {
 import {
   ALL_OWNER_PERMISSIONS,
   DEFAULT_MEMBER_PINS,
+  canViewMargins,
   isValidPin,
   normalizeFirstNameKey,
   normalizeMemberPermissions,
@@ -28,6 +31,58 @@ import {
   toLoginProfileSummary,
 } from './auth-session'
 import { normalizeSupportWhatsAppNumber } from './support-whatsapp'
+
+const DEFAULT_DEMO_PRODUCT_COSTS = {
+  1: 20000,
+  2: 18000,
+  3: 11000,
+  4: 26000,
+  5: 40000,
+  6: 35000,
+  7: 12000,
+}
+
+const DEFAULT_DEMO_LEAD_PROFILES = {
+  1: {
+    buying_profile: 'style',
+    style_profile: { top_size: 'M', favorite_colors: 'Bleu glacier, Écru', style: 'decontracte', avg_budget: 50000 },
+  },
+  3: {
+    buying_profile: 'presse',
+    style_profile: { top_size: 'L', bottom_size: 'L', favorite_colors: 'Beige sable, Écru', style: 'bureau', avg_budget: 65000 },
+  },
+  5: {
+    buying_profile: 'style',
+    style_profile: { top_size: 'S', favorite_colors: 'Noir profond', style: 'soiree', avg_budget: 90000 },
+  },
+  6: {
+    buying_profile: 'presse',
+    style_profile: { top_size: 'M', favorite_colors: 'Écru, Blanc cassé', style: 'bureau', avg_budget: 40000 },
+  },
+  9: {
+    buying_profile: 'style',
+    style_profile: { top_size: 'M', bottom_size: '38', shoe_size: '40', favorite_colors: 'Écru, Vert sauge', style: 'bureau', avg_budget: 120000 },
+    perks: [
+      { id: 1, type: 'cadeau', label: 'Pochette soie offerte dans le colis VIP', value_cfa: 8000, notes: 'Collection Lin', dateOffsetDays: -6, recorded_by: 'MARYLINE' },
+      { id: 2, type: 'promo', label: 'Remise VIP -10% sur tailleur', value_cfa: 11500, notes: 'Fidélité trimestrielle', dateOffsetDays: -20, recorded_by: 'MARYLINE' },
+    ],
+  },
+  10: {
+    buying_profile: 'presse',
+    style_profile: { top_size: 'L', favorite_colors: 'Vert sauge, Doré', style: 'soiree', avg_budget: 80000 },
+  },
+  12: {
+    buying_profile: 'style',
+    style_profile: { top_size: 'M', favorite_colors: 'Vert sauge, Émeraude', style: 'soiree', avg_budget: 85000 },
+    perks: [
+      { id: 1, type: 'promo', label: 'Livraison express offerte', value_cfa: 5000, notes: '2e commande', dateOffsetDays: -48, recorded_by: 'Fatou' },
+    ],
+  },
+  13: {
+    buying_profile: 'presse',
+    style_profile: { top_size: 'L', bottom_size: '34', favorite_colors: 'Beige sable, Écru', style: 'bureau', avg_budget: 95000 },
+  },
+}
 
 const STORE_DIR = path.join(process.cwd(), '.data')
 const STORE_FILE = path.join(STORE_DIR, 'crm-store.json')
@@ -83,10 +138,12 @@ function createInitialStore() {
   ]
 
   const crmLeads = demoRows.map(([nom, telephone, email, source, statut, montant, daysAgo, probabilite, produit, variante, prochaine_action, responsable, ville, pays, relanceOffset, closeOffset, notes, lastContactDaysAgo], index) => {
+    const id = index + 1
     const createdAt = isoDaysOffset(-daysAgo)
     const lastContactAt = isoDaysOffset(-(lastContactDaysAgo ?? daysAgo))
+    const profilePreset = DEFAULT_DEMO_LEAD_PROFILES[id]
     return {
-      id: index + 1,
+      id,
       nom,
       telephone,
       email,
@@ -108,6 +165,17 @@ function createInitialStore() {
       responsable,
       notes,
       raison_perte: statut === 'perdu' ? 'Taille indisponible' : '',
+      buying_profile: profilePreset?.buying_profile || '',
+      style_profile: normalizeStyleProfile(profilePreset?.style_profile),
+      perks: (profilePreset?.perks || []).map((p) => ({
+        id: p.id,
+        type: p.type,
+        label: p.label,
+        value_cfa: p.value_cfa,
+        notes: p.notes || '',
+        date: isoDaysOffset(p.dateOffsetDays || -1),
+        recorded_by: p.recorded_by || 'MARYLINE',
+      })),
       demo: 1
     }
   })
@@ -582,6 +650,7 @@ function createInitialStore() {
         name: 'Chemise en lin col Mao',
         category: 'Chemises',
         price: 38000,
+        cost_price: DEFAULT_DEMO_PRODUCT_COSTS[1],
         stock: 9,
         variants: 'S, M, L, XL · Écru, Bleu glacier, Beige sable',
         description: 'Chemise homme légère en lin naturel respirant à col officier, coupe droite atelier Plateau.',
@@ -614,6 +683,7 @@ function createInitialStore() {
         name: 'Polo maille fine structuré',
         category: 'Polos',
         price: 34000,
+        cost_price: DEFAULT_DEMO_PRODUCT_COSTS[2],
         stock: 6,
         variants: 'M, L, XL · Bleu glacier, Noir profond, Écru',
         description: 'Polo tricoté en coton peigné respirant avec col structuré sans boutons apparents.',
@@ -646,6 +716,7 @@ function createInitialStore() {
         name: 'T-shirt coton épais premium',
         category: 'T-shirts',
         price: 22000,
+        cost_price: DEFAULT_DEMO_PRODUCT_COSTS[3],
         stock: 11,
         variants: 'S, M, L, XL · Vert sauge, Blanc cassé, Noir profond',
         description: 'Jersey 240g en coton bio peigné avec col rond côtelé renforcé et coupe moderne.',
@@ -678,6 +749,7 @@ function createInitialStore() {
         name: 'Jean selvedge coupe droite',
         category: 'Pantalons & Jeans',
         price: 49000,
+        cost_price: DEFAULT_DEMO_PRODUCT_COSTS[4],
         stock: 5,
         variants: '30–36 · Bleu nuit, Noir profond, Beige sable',
         description: 'Denim japonais brut surpiqué ton sur ton et pantalon chino assorti sur commande.',
@@ -710,6 +782,7 @@ function createInitialStore() {
         name: 'Ensemble deux pièces lin homme',
         category: 'Ensembles lin',
         price: 74000,
+        cost_price: DEFAULT_DEMO_PRODUCT_COSTS[5],
         stock: 3,
         variants: 'M, L, XL · Beige sable, Vert sauge, Écru',
         description: 'Chemise manches courtes boutonnée et pantalon à plis assortis en pur lin lavé.',
@@ -742,6 +815,7 @@ function createInitialStore() {
         name: 'Mocassins cuir grainé cognac',
         category: 'Chaussures',
         price: 65000,
+        cost_price: DEFAULT_DEMO_PRODUCT_COSTS[6],
         stock: 2,
         variants: '40–45 · Marron cognac, Noir profond, Camel',
         description: 'Souliers cousus main en cuir pleine fleur doublé veau avec semelle souple.',
@@ -774,6 +848,7 @@ function createInitialStore() {
         name: 'Ceinture & pochette cuir homme',
         category: 'Accessoires',
         price: 24000,
+        cost_price: DEFAULT_DEMO_PRODUCT_COSTS[7],
         stock: 2,
         variants: 'Standard · Marron cognac, Noir profond, Doré',
         description: 'Coffret ceinture réversible boucle brossée et porte-cartes cuir véritable.',
@@ -863,6 +938,7 @@ function createInitialStore() {
         channel: 'whatsapp',
         delivery_method: 'DHL Express Paris',
         status: 'expediee',
+        stockDeducted: true,
         expected_date: isoDaysOffset(4).slice(0, 10),
         created_at: isoDaysOffset(-3),
         notes: 'Suivi DHL communiqué par WhatsApp.',
@@ -880,6 +956,7 @@ function createInitialStore() {
         channel: 'boutique',
         delivery_method: 'Showroom Plateau, Dakar',
         status: 'livree',
+        stockDeducted: true,
         expected_date: isoDaysOffset(-4).slice(0, 10),
         created_at: isoDaysOffset(-6),
         notes: 'Cliente VIP · remise en main propre.',
@@ -897,6 +974,7 @@ function createInitialStore() {
         channel: 'boutique',
         delivery_method: 'Vente comptoir Dakar',
         status: 'livree',
+        stockDeducted: true,
         expected_date: isoDaysOffset(-5).slice(0, 10),
         created_at: isoDaysOffset(-7),
         notes: 'Payée en boutique.',
@@ -906,8 +984,62 @@ function createInitialStore() {
         ],
         total: 47000,
       },
+      {
+        id: 7,
+        order_number: 'CMD-2026-107',
+        lead_id: 9,
+        customer_name: 'Khady Ndiaye',
+        customer_phone: '+221 77 000 00 09',
+        channel: 'boutique',
+        delivery_method: 'Showroom Plateau, Dakar',
+        status: 'livree',
+        stockDeducted: true,
+        expected_date: isoDaysOffset(-18).slice(0, 10),
+        created_at: isoDaysOffset(-20),
+        notes: 'Commande VIP précédente.',
+        items: [
+          { product_id: 1, product_name: 'Chemise en lin col Mao', variant: 'M · Écru', qty: 2, unit_price: 36000 },
+        ],
+        total: 72000,
+      },
+      {
+        id: 8,
+        order_number: 'CMD-2026-108',
+        lead_id: 9,
+        customer_name: 'Khady Ndiaye',
+        customer_phone: '+221 77 000 00 09',
+        channel: 'whatsapp',
+        delivery_method: 'Coursier Dakar Plateau',
+        status: 'livree',
+        stockDeducted: true,
+        expected_date: isoDaysOffset(-32).slice(0, 10),
+        created_at: isoDaysOffset(-35),
+        notes: 'Première commande fidélité.',
+        items: [
+          { product_id: 5, product_name: 'Ensemble deux pièces lin homme', variant: 'M · Beige sable', qty: 1, unit_price: 74000 },
+        ],
+        total: 74000,
+      },
+      {
+        id: 9,
+        order_number: 'CMD-2026-109',
+        lead_id: 13,
+        customer_name: 'Oumou Diop',
+        customer_phone: '+221 77 000 00 13',
+        channel: 'boutique',
+        delivery_method: 'Showroom Plateau, Dakar',
+        status: 'livree',
+        stockDeducted: true,
+        expected_date: isoDaysOffset(-62).slice(0, 10),
+        created_at: isoDaysOffset(-64),
+        notes: '2e commande — proche du palier VIP.',
+        items: [
+          { product_id: 5, product_name: 'Ensemble deux pièces lin homme', variant: 'L · Beige sable', qty: 1, unit_price: 74000 },
+        ],
+        total: 74000,
+      },
     ],
-    nextOrderId: 7,
+    nextOrderId: 10,
     supportWhatsappNumber: '',
     settings: {
       initialized: true,
@@ -1515,6 +1647,51 @@ async function getStore() {
     store.nextCrmTaskId = store.crmTasks.reduce((maxId, task) => Math.max(maxId, Number(task.id) || 0), 0) + 1
   }
 
+  // Safely hydrate new Modules 2/3/4 fields on existing persisted stores without overwriting user edits
+  if (Array.isArray(store.crmLeads)) {
+    for (const lead of store.crmLeads) {
+      if (!lead || typeof lead !== 'object') continue
+      const demoPreset = lead.demo === 1 ? DEFAULT_DEMO_LEAD_PROFILES[lead.id] : null
+      if (lead.buying_profile === undefined) {
+        lead.buying_profile = demoPreset?.buying_profile || ''
+      }
+      if (!lead.style_profile || typeof lead.style_profile !== 'object') {
+        lead.style_profile = normalizeStyleProfile(demoPreset?.style_profile)
+      } else {
+        lead.style_profile = normalizeStyleProfile(lead.style_profile)
+      }
+      if (!Array.isArray(lead.perks)) {
+        lead.perks = (demoPreset?.perks || []).map((p) => ({
+          id: p.id,
+          type: p.type,
+          label: p.label,
+          value_cfa: p.value_cfa,
+          notes: p.notes || '',
+          date: isoDaysOffset(p.dateOffsetDays || -1),
+          recorded_by: p.recorded_by || 'MARYLINE',
+        }))
+      }
+    }
+  }
+
+  if (Array.isArray(store.products)) {
+    for (const product of store.products) {
+      if (!product || typeof product !== 'object') continue
+      if (product.cost_price === undefined) {
+        product.cost_price = DEFAULT_DEMO_PRODUCT_COSTS[product.id] ?? Math.round((Number(product.price) || 0) * 0.52)
+      }
+    }
+  }
+
+  if (Array.isArray(store.orders)) {
+    for (const order of store.orders) {
+      if (!order || typeof order !== 'object') continue
+      if ((order.status === 'expediee' || order.status === 'livree') && order.stockDeducted === undefined) {
+        order.stockDeducted = true
+      }
+    }
+  }
+
   return store
 }
 
@@ -1544,7 +1721,7 @@ export async function createLead(leadData) {
     'nom', 'telephone', 'email', 'source', 'statut', 'montant_potentiel',
     'probabilite', 'date_cloture_prevue', 'prochaine_action',
     'prochaine_relance', 'ville', 'pays', 'produit', 'variante',
-    'responsable', 'notes', 'raison_perte'
+    'responsable', 'notes', 'raison_perte', 'buying_profile'
   ]
   const normalizedPhone = (leadData.telephone || '').replace(/\D/g, '')
   const normalizedEmail = (leadData.email || '').trim().toLowerCase()
@@ -1560,11 +1737,14 @@ export async function createLead(leadData) {
   if (existing) {
     const now = new Date().toISOString()
     const updates = fields.filter((field) => leadData[field] !== undefined && leadData[field] !== '')
-    if (updates.length > 0) {
+    if (updates.length > 0 || leadData.style_profile) {
       for (const field of updates) {
         existing[field] = field === 'montant_potentiel' || field === 'probabilite'
           ? Number(leadData[field]) || 0
           : leadData[field]
+      }
+      if (leadData.style_profile && typeof leadData.style_profile === 'object') {
+        existing.style_profile = normalizeStyleProfile({ ...existing.style_profile, ...leadData.style_profile })
       }
       existing.dernier_contact = now
       existing.date_maj = now
@@ -1600,6 +1780,9 @@ export async function createLead(leadData) {
     responsable: leadData.responsable || store.settings?.default_owner || 'Propriétaire',
     notes: leadData.notes || '',
     raison_perte: leadData.raison_perte || '',
+    buying_profile: ['presse', 'style'].includes(leadData.buying_profile) ? leadData.buying_profile : '',
+    style_profile: normalizeStyleProfile(leadData.style_profile),
+    perks: [],
     date_cloture: statut === 'gagne' || statut === 'perdu' ? now : null,
     demo: 0
   }
@@ -1654,7 +1837,7 @@ export async function updateLead(id, updates) {
     'nom', 'telephone', 'email', 'source', 'statut', 'montant_potentiel',
     'probabilite', 'date_cloture_prevue', 'prochaine_action',
     'prochaine_relance', 'ville', 'pays', 'produit', 'variante',
-    'responsable', 'notes', 'raison_perte'
+    'responsable', 'notes', 'raison_perte', 'buying_profile', 'style_profile'
   ]
   const fields = Object.keys(updates).filter((key) => allowedFields.includes(key))
   if (updates.statut && updates.probabilite === undefined && !fields.includes('probabilite')) {
@@ -1671,6 +1854,10 @@ export async function updateLead(id, updates) {
       lead.probabilite = STAGE_PROBABILITIES[updates.statut]
     } else if (field === 'montant_potentiel' || field === 'probabilite') {
       lead[field] = Number(updates[field]) || 0
+    } else if (field === 'buying_profile') {
+      lead.buying_profile = ['presse', 'style'].includes(updates.buying_profile) ? updates.buying_profile : ''
+    } else if (field === 'style_profile') {
+      lead.style_profile = normalizeStyleProfile(updates.style_profile)
     } else {
       lead[field] = updates[field]
     }
@@ -1690,6 +1877,46 @@ export async function updateLead(id, updates) {
     }
   }
   await saveStore(store)
+}
+
+export async function addCustomerPerk(id, perkData = {}) {
+  const store = await getStore()
+  const numericId = Number(id)
+  const lead = store.crmLeads.find((item) => item.id === numericId)
+  if (!lead) return null
+
+  const label = String(perkData.label || '').trim()
+  if (!label) throw new Error('Le libellé du cadeau ou de la remise est requis')
+  const type = perkData.type === 'promo' ? 'promo' : 'cadeau'
+  const valueCfa = Math.max(0, Number(perkData.value_cfa) || 0)
+
+  if (!Array.isArray(lead.perks)) lead.perks = []
+  const nextPerkId = lead.perks.reduce((maxId, p) => Math.max(maxId, Number(p.id) || 0), 0) + 1
+  const perk = {
+    id: nextPerkId,
+    type,
+    label,
+    value_cfa: valueCfa,
+    notes: String(perkData.notes || '').trim(),
+    date: new Date().toISOString(),
+    recorded_by: String(perkData.recorded_by || 'Équipe').trim(),
+  }
+  lead.perks.unshift(perk)
+  lead.date_maj = new Date().toISOString()
+  await saveStore(store)
+  return lead
+}
+
+export async function deleteCustomerPerk(id, perkId) {
+  const store = await getStore()
+  const numericId = Number(id)
+  const lead = store.crmLeads.find((item) => item.id === numericId)
+  if (!lead) return null
+  if (!Array.isArray(lead.perks)) lead.perks = []
+  lead.perks = lead.perks.filter((p) => Number(p.id) !== Number(perkId))
+  lead.date_maj = new Date().toISOString()
+  await saveStore(store)
+  return lead
 }
 
 export async function deleteLead(id) {
@@ -2242,19 +2469,27 @@ export async function deleteWhiteboard(id) {
 }
 
 // --- Products Catalog ---
-export async function getProducts() {
+export async function getProducts({ includeCosts = true } = {}) {
   const store = await getStore()
   return store.products
     .slice()
     .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
+    .map((p) => {
+      if (includeCosts) return { ...p }
+      const { cost_price, ...publicProduct } = p
+      return publicProduct
+    })
 }
 
-export async function createProduct(data) {
+export async function createProduct(data, { allowCostEdit = true } = {}) {
   const store = await getStore()
   const name = String(data.name || '').trim()
   if (!name) throw new Error('Le nom du produit est requis')
   const price = Math.max(0, Number(data.price) || 0)
   const stock = Math.max(0, Number(data.stock) || 0)
+  const costPrice = allowCostEdit && data.cost_price !== undefined && data.cost_price !== '' && data.cost_price !== null
+    ? Math.max(0, Number(data.cost_price) || 0)
+    : null
   const id = store.nextProductId++
   const rawVariants = String(data.variants || '').trim() || 'S, M, L'
   const photos = normalizeProductPhotos(data.photos, rawVariants)
@@ -2265,6 +2500,7 @@ export async function createProduct(data) {
     name,
     category: data.category || 'Chemises',
     price,
+    cost_price: costPrice,
     stock,
     variants,
     description: String(data.description || '').trim(),
@@ -2274,10 +2510,14 @@ export async function createProduct(data) {
   }
   store.products.unshift(product)
   await saveStore(store)
+  if (!allowCostEdit) {
+    const { cost_price, ...publicProduct } = product
+    return publicProduct
+  }
   return product
 }
 
-export async function updateProduct(id, updates) {
+export async function updateProduct(id, updates, { allowCostEdit = true } = {}) {
   const store = await getStore()
   const product = store.products.find((p) => p.id === Number(id))
   if (!product) return null
@@ -2285,6 +2525,11 @@ export async function updateProduct(id, updates) {
   if (updates.sku !== undefined) product.sku = String(updates.sku).trim() || product.sku
   if (updates.category !== undefined) product.category = updates.category
   if (updates.price !== undefined) product.price = Math.max(0, Number(updates.price) || 0)
+  if (allowCostEdit && updates.cost_price !== undefined) {
+    product.cost_price = updates.cost_price === '' || updates.cost_price === null
+      ? null
+      : Math.max(0, Number(updates.cost_price) || 0)
+  }
   if (updates.stock !== undefined) product.stock = Math.max(0, Number(updates.stock) || 0)
   if (updates.variants !== undefined) product.variants = String(updates.variants)
   if (updates.description !== undefined) product.description = String(updates.description)
@@ -2297,6 +2542,10 @@ export async function updateProduct(id, updates) {
   if (updates.active !== undefined) product.active = Boolean(updates.active)
   product.updated_at = new Date().toISOString()
   await saveStore(store)
+  if (!allowCostEdit) {
+    const { cost_price, ...publicProduct } = product
+    return publicProduct
+  }
   return product
 }
 
@@ -2314,29 +2563,45 @@ export async function getOrders() {
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
 }
 
-export async function createOrder(data) {
+export async function createOrder(data, { allowBelowCost = false, canSeeExactMargins = false } = {}) {
   const store = await getStore()
   const customerName = String(data.customer_name || '').trim()
   if (!customerName) throw new Error('Le nom de la cliente est requis')
   const rawItems = Array.isArray(data.items) ? data.items : []
   if (rawItems.length === 0) throw new Error('Ajoutez au moins un article à la commande')
 
+  const status = data.status || 'en_preparation'
+  const shouldDeductPhysicalNow = status === 'expediee' || status === 'livree'
+
   const items = rawItems.map((item) => {
     const catalogProduct = item.product_id ? store.products.find((p) => p.id === Number(item.product_id)) : null
     const qty = Math.max(1, Number(item.qty) || 1)
     const unitPrice = item.unit_price !== undefined ? Math.max(0, Number(item.unit_price) || 0) : (catalogProduct?.price || 0)
-    if (catalogProduct) {
-      catalogProduct.stock = Math.max(0, (Number(catalogProduct.stock) || 0) - qty)
-      catalogProduct.updated_at = new Date().toISOString()
-    }
     return {
       product_id: catalogProduct ? catalogProduct.id : null,
       product_name: catalogProduct ? catalogProduct.name : String(item.product_name || 'Article boutique'),
       variant: String(item.variant || '').trim() || 'Standard',
       qty,
       unit_price: unitPrice,
+      catalog_price: catalogProduct ? Math.max(0, Number(catalogProduct.price) || 0) : unitPrice,
     }
   })
+
+  const guardrail = evaluateOrderDiscountGuardrail(items, store.products, { canSeeExactMargins })
+  if (guardrail.belowCost && !allowBelowCost) {
+    throw new Error(guardrail.message || 'Remise bloquée : le prix descend sous le seuil de rentabilité.')
+  }
+
+  if (shouldDeductPhysicalNow) {
+    for (const item of items) {
+      if (!item.product_id) continue
+      const catalogProduct = store.products.find((p) => p.id === Number(item.product_id))
+      if (catalogProduct) {
+        catalogProduct.stock = Math.max(0, (Number(catalogProduct.stock) || 0) - item.qty)
+        catalogProduct.updated_at = new Date().toISOString()
+      }
+    }
+  }
 
   const total = items.reduce((sum, it) => sum + it.qty * it.unit_price, 0)
   const id = store.nextOrderId++
@@ -2349,7 +2614,10 @@ export async function createOrder(data) {
     customer_phone: String(data.customer_phone || '').trim(),
     channel: data.channel || 'whatsapp',
     delivery_method: String(data.delivery_method || '').trim() || 'Showroom Plateau, Dakar',
-    status: data.status || 'en_preparation',
+    status,
+    stockDeducted: shouldDeductPhysicalNow,
+    discount_cfa: guardrail.discountCfa || 0,
+    discount_reason: String(data.discount_reason || '').trim(),
     expected_date: data.expected_date || isoDaysOffset(2).slice(0, 10),
     created_at: now,
     notes: String(data.notes || '').trim(),
@@ -2365,6 +2633,35 @@ export async function updateOrder(id, updates) {
   const store = await getStore()
   const order = store.orders.find((o) => o.id === Number(id))
   if (!order) return null
+
+  const nextStatus = updates.status
+  if (nextStatus !== undefined) {
+    const movesToShipped = nextStatus === 'expediee' || nextStatus === 'livree'
+    const movesToCancelled = nextStatus === 'annulee'
+
+    if (movesToShipped && !order.stockDeducted) {
+      for (const item of Array.isArray(order.items) ? order.items : []) {
+        if (!item.product_id) continue
+        const prod = store.products.find((p) => p.id === Number(item.product_id))
+        if (prod) {
+          prod.stock = Math.max(0, (Number(prod.stock) || 0) - (Number(item.qty) || 1))
+          prod.updated_at = new Date().toISOString()
+        }
+      }
+      order.stockDeducted = true
+    } else if (movesToCancelled && order.stockDeducted) {
+      for (const item of Array.isArray(order.items) ? order.items : []) {
+        if (!item.product_id) continue
+        const prod = store.products.find((p) => p.id === Number(item.product_id))
+        if (prod) {
+          prod.stock = Math.max(0, (Number(prod.stock) || 0) + (Number(item.qty) || 1))
+          prod.updated_at = new Date().toISOString()
+        }
+      }
+      order.stockDeducted = false
+    }
+  }
+
   for (const key of ['status', 'delivery_method', 'expected_date', 'notes', 'customer_phone']) {
     if (updates[key] !== undefined) order[key] = updates[key]
   }

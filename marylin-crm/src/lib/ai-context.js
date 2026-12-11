@@ -1,4 +1,13 @@
-import { daysSince } from './crm-metrics.js'
+import {
+  classifyGhostCustomers,
+  computeCustomerLoyalty,
+  computeLoyaltySummary,
+  computeProductStockBreakdown,
+  daysSince,
+  getBuyingProfileMeta,
+  matchCustomersForProduct,
+  normalizeStyleProfile,
+} from './crm-metrics.js'
 import { TEAM_MEMBERS, computeTeamWorkload } from './team-directory.js'
 
 export function matchWorkerResponsable(responsable, worker) {
@@ -196,17 +205,24 @@ export function buildCrmSnapshot({
     .filter((p) => (Number(p.stock) || 0) <= 3)
     .map((p) => ({ name: p.name, sku: p.sku, stock: Number(p.stock) || 0, price: Number(p.price) || 0 }))
 
+  const stockBreakdown = computeProductStockBreakdown(products, orders, leads)
+
   const catalogProducts = products
     .filter((product) => product.active !== false)
-    .map((product) => ({
-      name: String(product.name || ''),
-      sku: String(product.sku || ''),
-      category: String(product.category || ''),
-      price: Number(product.price) || 0,
-      stock: Number(product.stock) || 0,
-      variants: String(product.variants || ''),
-      description: String(product.description || ''),
-    }))
+    .map((product) => {
+      const sb = stockBreakdown[product.id]
+      return {
+        name: String(product.name || ''),
+        sku: String(product.sku || ''),
+        category: String(product.category || ''),
+        price: Number(product.price) || 0,
+        stock: Number(product.stock) || 0,
+        reservedStock: sb?.reservedStock ?? 0,
+        availableStock: sb?.availableStock ?? (Number(product.stock) || 0),
+        variants: String(product.variants || ''),
+        description: String(product.description || ''),
+      }
+    })
 
   const recentNotes = (isOwner ? notes : notes.filter((n) => matchWorkerResponsable(n.author, activeMember)))
     .slice(0, 4)
@@ -227,6 +243,58 @@ export function buildCrmSnapshot({
     ? Number(stats.alerte) || urgentFollowups.filter((f) => f.idleDays >= 7).length
     : activeMember?.overdueCount || 0
 
+  const ghostSummary = classifyGhostCustomers(
+    scopedLeads,
+    isOwner ? orders : [],
+    products,
+    { preset: 'standard' },
+    nowMs
+  )
+
+  const loyaltySummary = computeLoyaltySummary(scopedLeads, isOwner ? orders : [], nowMs)
+  const nearVipClients = scopedLeads
+    .filter((l) => l && l.statut === 'gagne')
+    .map((l) => ({ lead: l, loyalty: computeCustomerLoyalty(l, isOwner ? orders : [], nowMs) }))
+    .filter((entry) => entry.loyalty.nearVip || entry.loyalty.tier === 'vip')
+    .slice(0, 10)
+    .map((entry) => ({
+      nom: entry.lead.nom || 'Client',
+      tierLabel: entry.loyalty.tierMeta.label,
+      nearVip: entry.loyalty.nearVip,
+      orderCount: entry.loyalty.orderCount,
+      totalSpent: entry.loyalty.totalSpent,
+      perksCount: entry.loyalty.perksCount,
+    }))
+
+  const styleClients = scopedLeads
+    .filter((l) => l && l.statut !== 'perdu' && (l.buying_profile || l.style_profile?.top_size || l.style_profile?.favorite_colors))
+    .slice(0, 14)
+    .map((l) => {
+      const style = normalizeStyleProfile(l.style_profile)
+      const profileMeta = getBuyingProfileMeta(l.buying_profile)
+      return {
+        nom: l.nom || 'Client',
+        buyingProfile: profileMeta?.label || '',
+        top_size: style.top_size,
+        bottom_size: style.bottom_size,
+        shoe_size: style.shoe_size,
+        favorite_colors: style.favorite_colors,
+        style: style.style,
+        avg_budget: style.avg_budget,
+      }
+    })
+
+  const latestProduct = products.find((p) => p && p.active !== false) || null
+  const latestArrivalMatches = latestProduct
+    ? matchCustomersForProduct(latestProduct, scopedLeads, isOwner ? orders : [])
+        .slice(0, 6)
+        .map((m) => ({
+          productName: latestProduct.name,
+          clientName: m.lead.nom || 'Client',
+          reasons: m.reasons,
+        }))
+    : []
+
   return {
     todayIso,
     boutiqueName: String(boutiqueName || '').trim() || 'Votre Entreprise',
@@ -234,6 +302,22 @@ export function buildCrmSnapshot({
     activeMember,
     teamSummary: scopedTeamSummary,
     urgentFollowups,
+    ghostCustomers: {
+      counts: ghostSummary.counts,
+      items: ghostSummary.items.slice(0, 12).map((g) => ({
+        nom: g.nom || 'Client',
+        ghostGroupLabel: g.ghostGroupLabel,
+        idleDays: g.idleDays,
+        produit: g.produit || '',
+        stockStatus: g.stockStatus,
+        stockCount: g.stockCount,
+        montant_potentiel: Number(g.montant_potentiel) || 0,
+      })),
+    },
+    loyaltySummary,
+    nearVipClients,
+    styleClients,
+    latestArrivalMatches,
     upcomingMeetings,
     activeOrders,
     unreadThreads,
@@ -262,6 +346,11 @@ export function buildGeminiSystemInstruction(snapshot) {
     activeMember,
     teamSummary,
     urgentFollowups,
+    ghostCustomers = { counts: { total: 0, disparus: 0, dormants: 0 }, items: [] },
+    loyaltySummary = { vipCount: 0, regulierCount: 0, nearVipCount: 0 },
+    nearVipClients = [],
+    styleClients = [],
+    latestArrivalMatches = [],
     upcomingMeetings,
     activeOrders,
     unreadThreads,
@@ -310,6 +399,13 @@ export function buildGeminiSystemInstruction(snapshot) {
         .join('\n')
     : '- Aucune relance critique en retard.'
 
+  const ghostBlock = ghostCustomers.items?.length
+    ? `Total : ${ghostCustomers.counts.total} (${ghostCustomers.counts.disparus} prospects disparus, ${ghostCustomers.counts.dormants} anciens clients dormants)\n`
+      + ghostCustomers.items
+        .map((g) => `- ${g.nom} · ${g.ghostGroupLabel} · Silence ${g.idleDays}j · Article : ${g.produit || 'À préciser'}${g.stockCount != null ? ` (stock : ${g.stockCount})` : ''} · ${g.montant_potentiel.toLocaleString('fr-FR')} CFA`)
+        .join('\n')
+    : '- Aucun client fantôme détecté.'
+
   const ordersBlock = activeOrders.length
     ? activeOrders
         .map(
@@ -347,11 +443,29 @@ export function buildGeminiSystemInstruction(snapshot) {
 
   const catalogBlock = catalogProducts.length
     ? catalogProducts.map((product) => (
-      `- ${product.name} (${product.sku || 'sans référence'}) · ${product.price.toLocaleString('fr-FR')} CFA · Stock : ${product.stock}`
+      `- ${product.name} (${product.sku || 'sans référence'}) · ${product.price.toLocaleString('fr-FR')} CFA · Stock disponible : ${product.availableStock} (physique : ${product.stock}, réservé : ${product.reservedStock})`
       + `${product.variants ? ` · Tailles/couleurs : ${product.variants}` : ''}`
       + `${product.description ? ` · ${product.description}` : ''}`
     )).join('\n')
     : '- Aucun article actif dans le catalogue.'
+
+  const loyaltyBlock = nearVipClients.length
+    ? `VIP : ${loyaltySummary.vipCount} · Réguliers : ${loyaltySummary.regulierCount} · Proches du palier VIP : ${loyaltySummary.nearVipCount}\n`
+      + nearVipClients
+        .map((c) => `- ${c.nom} · ${c.tierLabel}${c.nearVip ? ' [PROCHE PALIER VIP]' : ''} · ${c.orderCount} cmd · ${c.totalSpent.toLocaleString('fr-FR')} CFA · ${c.perksCount} avantage(s)`)
+        .join('\n')
+    : '- Aucune donnée de fidélité enregistrée.'
+
+  const styleBlock = styleClients.length
+    ? styleClients
+        .map((c) => `- ${c.nom}${c.buyingProfile ? ` (${c.buyingProfile})` : ''} · Tailles: ${[c.top_size && `haut ${c.top_size}`, c.bottom_size && `bas ${c.bottom_size}`, c.shoe_size && `pointure ${c.shoe_size}`].filter(Boolean).join(', ') || '—'} · Couleurs: ${c.favorite_colors || '—'}${c.avg_budget ? ` · Budget ~${c.avg_budget.toLocaleString('fr-FR')} CFA` : ''}`)
+        .join('\n')
+    : '- Aucun carnet de style renseigné.'
+
+  const arrivalBlock = latestArrivalMatches.length
+    ? `Dernier arrivage (${latestArrivalMatches[0].productName}) — Clients correspondants :\n`
+      + latestArrivalMatches.map((m) => `- ${m.clientName} : ${m.reasons.join(', ')}`).join('\n')
+    : '- Aucun ciblage nouveauté identifié.'
 
   const conversationsBlock = scopedConversations.length
     ? scopedConversations.map((thread) => (
@@ -382,6 +496,18 @@ INDICATEURS (${isOwner ? 'BOUTIQUE' : 'PERSONNELS'}) :
 
 RELANCES PRIORITAIRES :
 ${urgentBlock}
+
+CLIENTS FANTÔMES (2 GROUPES) :
+${ghostBlock}
+
+FIDÉLITÉ VIP & PALIER :
+${loyaltyBlock}
+
+CARNETS DE STYLE & PROFILS D'ACHAT :
+${styleBlock}
+
+SUGGESTIONS SUR LE DERNIER ARRIVAGE :
+${arrivalBlock}
 
 TÂCHES ET RELANCES PROGRAMMÉES :
 ${tasksBlock}
