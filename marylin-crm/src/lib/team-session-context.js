@@ -17,11 +17,17 @@ import {
 } from './client-auth'
 import MemberPinLoginScreen from '../components/MemberPinLoginScreen'
 import OwnerSetupScreen from '../components/OwnerSetupScreen'
+import LoginSplashReveal from '../components/LoginSplashReveal'
 
 const TeamSessionContext = createContext(null)
 
 export function TeamSessionProvider({ children }) {
-  const router = useRouter()
+  let router = null
+  try {
+    router = useRouter()
+  } catch {
+    router = null
+  }
   const [authLoading, setAuthLoading] = useState(true)
   const [initialized, setInitialized] = useState(true)
   const [boutiqueName, setBoutiqueName] = useState('MARYLINE')
@@ -34,6 +40,8 @@ export function TeamSessionProvider({ children }) {
   const [liveToast, setLiveToast] = useState(null)
   const [streamConnected, setStreamConnected] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [showLoginSplash, setShowLoginSplash] = useState(false)
+  const [splashMember, setSplashMember] = useState(null)
   const toastTimerRef = useRef(null)
 
   const activeMemberId = activeMember?.id || ''
@@ -84,6 +92,8 @@ export function TeamSessionProvider({ children }) {
     setInitialized(Boolean(data.initialized ?? true))
     setBoutiqueName(String(data.boutiqueName || '').trim())
     setBoutiqueSubtitle(String(data.boutiqueSubtitle || '').trim())
+    setSplashMember(data.member)
+    setShowLoginSplash(true)
     setActiveMember(data.member)
     setAuthenticated(true)
     setLiveToast(null)
@@ -352,13 +362,19 @@ export function TeamSessionProvider({ children }) {
     [activeMember]
   )
 
-  const currentNavKey = getNavKeyForPath(router.pathname)
+  const currentPath = router?.isReady ? router.pathname : (typeof window !== 'undefined' ? window.location.pathname : '/')
+  const currentNavKey = getNavKeyForPath(currentPath)
   const routeAllowed = !authenticated || memberHasPermission(activeMember, currentNavKey)
   const fallbackRoute = getFirstAllowedRoute(activeMember)
 
   const dismissLiveToast = useCallback(() => {
     setLiveToast(null)
   }, [])
+
+  const triggerLoginSplash = useCallback((memberOverride) => {
+    setSplashMember(memberOverride || activeMember)
+    setShowLoginSplash(true)
+  }, [activeMember])
 
   const value = useMemo(
     () => ({
@@ -378,6 +394,8 @@ export function TeamSessionProvider({ children }) {
       resetWorkspaceToBlank,
       logout,
       refreshSession,
+      showLoginSplash,
+      triggerLoginSplash,
       members,
       messages,
       notifications,
@@ -406,6 +424,8 @@ export function TeamSessionProvider({ children }) {
       resetWorkspaceToBlank,
       logout,
       refreshSession,
+      showLoginSplash,
+      triggerLoginSplash,
       members,
       messages,
       notifications,
@@ -422,7 +442,17 @@ export function TeamSessionProvider({ children }) {
 
   return (
     <TeamSessionContext.Provider value={value}>
-      {router.pathname === '/setup-preview' || router.pathname === '/setup' ? (
+      {showLoginSplash && splashMember && (
+        <LoginSplashReveal
+          member={splashMember}
+          boutiqueName={boutiqueName}
+          onComplete={() => {
+            setShowLoginSplash(false)
+            setSplashMember(null)
+          }}
+        />
+      )}
+      {currentPath === '/setup-preview' || currentPath === '/setup' ? (
         children
       ) : authLoading ? (
         <div className="min-h-screen flex items-center justify-center p-6 text-[13.5px] text-slate-600">

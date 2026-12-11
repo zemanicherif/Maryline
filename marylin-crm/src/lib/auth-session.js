@@ -11,6 +11,7 @@ export const AGENT_PERMISSION_OPTIONS = [
   { key: 'customers', label: 'Clients gagnés', route: '/customers' },
   { key: 'tasks', label: 'Relances & tâches', route: '/tasks' },
   { key: 'orders', label: 'Suivi des commandes', route: '/orders' },
+  { key: 'caisse', label: 'Caisse & Clôture du soir', route: '/caisse' },
   { key: 'products', label: 'Catalogue produits', route: '/products' },
   { key: 'margins', label: 'Coûts d’achat & marges', route: '/products' },
   { key: 'inbox', label: 'Boîte d’équipe & alertes', route: '/inbox' },
@@ -26,6 +27,7 @@ export const DEFAULT_AGENT_PERMISSIONS = [
   'meetings',
   'products',
   'orders',
+  'caisse',
   'tasks',
   'leads',
   'customers',
@@ -100,6 +102,7 @@ export function getNavKeyForPath(pathname = '/') {
   if (clean.startsWith('/meetings')) return 'meetings'
   if (clean.startsWith('/products')) return 'products'
   if (clean.startsWith('/orders')) return 'orders'
+  if (clean.startsWith('/caisse') || clean.startsWith('/cash-register')) return 'caisse'
   if (clean.startsWith('/tasks')) return 'tasks'
   if (clean.startsWith('/leads')) return 'leads'
   if (clean.startsWith('/customers')) return 'customers'

@@ -1201,4 +1201,65 @@ test('computeProductSizeStockDetails parses variants and distributes stock acros
   assert.equal(details[3].stock, 1)
 })
 
+test('computeCashClosingReconciliation calculates denominations, cash net, discrepancy and WhatsApp text accurately', async () => {
+  const {
+    computeDenominationsTotal,
+    computeCashClosingReconciliation,
+    buildCashClosingWhatsAppReport,
+  } = await import('./crm-metrics.js')
+
+  // 1. Counting banknotes & coins
+  const counts = {
+    b_10000: 5, // 50 000
+    b_5000: 4,  // 20 000
+    b_2000: 3,  // 6 000
+    c_500: 2,   // 1 000
+  }
+  const denomTotals = computeDenominationsTotal(counts)
+  assert.equal(denomTotals.total, 77000)
+  assert.equal(denomTotals.totalBillets, 76000)
+  assert.equal(denomTotals.totalPieces, 1000)
+
+  // 2. Reconciliation with float, mobile money, and expenses
+  const rec = computeCashClosingReconciliation({
+    denominations: counts,
+    startingFloat: 20000,
+    waveTotal: 45000,
+    orangeMoneyTotal: 30000,
+    cardTotal: 0,
+    cashExpenses: 3000, // spent 3 000 on delivery taxi
+    crmExpectedTotal: 135000,
+  })
+
+  // Net cash sales = 77 000 - 20 000 + 3 000 = 60 000 CFA
+  assert.equal(rec.netCashSales, 60000)
+  // Total collected = 60 000 + 45 000 (wave) + 30 000 (OM) = 135 000 CFA
+  assert.equal(rec.totalCollected, 135000)
+  assert.equal(rec.expectedTotal, 135000)
+  assert.equal(rec.discrepancy, 0)
+  assert.equal(rec.status, 'perfect')
+
+  // 3. Test Discrepancy Deficit
+  const recDeficit = computeCashClosingReconciliation({
+    denominations: counts,
+    startingFloat: 20000,
+    waveTotal: 40000,
+    crmExpectedTotal: 140000,
+  })
+  assert.equal(recDeficit.status, 'deficit')
+  assert.equal(recDeficit.discrepancy, -43000)
+
+  // 4. WhatsApp report text formatting
+  const report = buildCashClosingWhatsAppReport({
+    reconciliation: rec,
+    agentName: 'Moussa Ndiaye',
+    boutiqueName: 'MARYLINE',
+  })
+  assert.ok(report.includes('CLÔTURE DE CAISSE DU SOIR · MARYLINE'))
+  assert.ok(report.includes('Moussa Ndiaye'))
+  assert.ok(report.includes('CAISSE PARFAITE (Écart 0 CFA)'))
+  assert.ok(report.includes('Wave'))
+})
+
+
 

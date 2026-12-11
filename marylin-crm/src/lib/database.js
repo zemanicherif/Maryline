@@ -1692,6 +1692,11 @@ async function getStore() {
     }
   }
 
+  if (!Array.isArray(store.cashClosings)) {
+    store.cashClosings = []
+    store.nextCashClosingId = 1
+  }
+
   return store
 }
 
@@ -3367,4 +3372,50 @@ export async function markTeamChannelRead({ memberId, channelId, notificationId,
   }
 
   return unreadState
+}
+
+// --- Module: Clôture de Caisse du Soir Persistée ---
+export async function getCashClosings() {
+  const store = await getStore()
+  return (store.cashClosings || [])
+    .slice()
+    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+}
+
+export async function createCashClosing(payload = {}, member = null) {
+  const store = await getStore()
+  if (!Array.isArray(store.cashClosings)) {
+    store.cashClosings = []
+    store.nextCashClosingId = 1
+  }
+
+  const id = store.nextCashClosingId ? store.nextCashClosingId++ : (store.cashClosings.length + 1)
+  const agentName = member?.name || payload.agent_name || 'Commercial Showroom'
+
+  const closing = {
+    id,
+    date: payload.date || new Date().toISOString().slice(0, 10),
+    created_at: new Date().toISOString(),
+    agent_id: member?.id || payload.agent_id || 'anonymous',
+    agent_name: agentName,
+    denominations: payload.denominations || {},
+    counted_cash: Math.max(0, Number(payload.counted_cash) || 0),
+    starting_float: Math.max(0, Number(payload.starting_float) || 0),
+    cash_expenses: Math.max(0, Number(payload.cash_expenses) || 0),
+    net_cash_sales: Math.max(0, Number(payload.net_cash_sales) || 0),
+    wave_total: Math.max(0, Number(payload.wave_total) || 0),
+    orange_money_total: Math.max(0, Number(payload.orange_money_total) || 0),
+    card_total: Math.max(0, Number(payload.card_total) || 0),
+    total_collected: Math.max(0, Number(payload.total_collected) || 0),
+    crm_expected_total: Math.max(0, Number(payload.crm_expected_total) || 0),
+    discrepancy: Number(payload.discrepancy) || 0,
+    status: payload.status || 'perfect',
+    orders_count: Math.max(0, Number(payload.orders_count) || 0),
+    notes: String(payload.notes || '').trim(),
+    whatsapp_report: String(payload.whatsapp_report || '').trim(),
+  }
+
+  store.cashClosings.unshift(closing)
+  await saveStore(store)
+  return closing
 }

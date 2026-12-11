@@ -1,4 +1,4 @@
-const STORAGE_KEY = 'maryline_session_token_v1'
+const STORAGE_KEY = 'maryline_session_token_v2'
 let memoryToken = ''
 
 export function setClientSessionToken(token) {

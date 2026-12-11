@@ -79,11 +79,17 @@ export default function TeamPerformanceCard({
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-900/[0.06] text-[11.5px]">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-900/[0.06] text-[11.5px]">
               <div>
                 <div className="text-slate-500">CA généré</div>
                 <div className="font-mono-num font-semibold text-slate-950 text-[13px] mt-0.5 tabular-nums">
                   {formatCompactCfa(member.wonRevenue)}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">Marge nette</div>
+                <div className="font-mono-num font-semibold text-emerald-800 text-[13px] mt-0.5 tabular-nums">
+                  {formatCompactCfa(member.netMarginCfa)}
                 </div>
               </div>
               <div>

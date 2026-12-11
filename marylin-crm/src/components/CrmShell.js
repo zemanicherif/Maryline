@@ -8,6 +8,7 @@ import {
   ChevronIcon,
   CloseIcon,
   CustomersIcon,
+  CurrencyCfaIcon,
   DashboardIcon,
   HomeSparkIcon,
   InboxIcon,
@@ -59,7 +60,12 @@ export default function CrmShell({
   leads = [],
   onSelectLead,
 }) {
-  const router = useRouter()
+  let router = null
+  try {
+    router = useRouter()
+  } catch {
+    router = null
+  }
   const sidebarContext = useSidebar()
   const [localCollapsed, setLocalCollapsed] = useState(false)
   const collapsed = sidebarContext ? sidebarContext.collapsed : localCollapsed
@@ -152,6 +158,7 @@ export default function CrmShell({
   const companyLinks = [
     { href: '/products', label: 'Catalogue produits', icon: ProductsIcon, key: 'products', permKey: 'products', badge: productsCount > 0 ? productsCount : null },
     { href: '/orders', label: 'Suivi commandes', icon: OrdersIcon, key: 'orders', permKey: 'orders', badge: ordersActive > 0 ? ordersActive : null, badgeTone: 'emerald' },
+    { href: '/caisse', label: 'Caisse & Clôture', icon: CurrencyCfaIcon, key: 'caisse', permKey: 'caisse' },
     { href: '/tasks', label: 'Relances & tâches', icon: TasksIcon, key: 'tasks', permKey: 'tasks', badge: resolvedOverdue > 0 ? resolvedOverdue : null, badgeTone: 'amber' },
     { href: '/leads', label: 'Prospects', icon: LeadsIcon, key: 'leads', permKey: 'leads', badge: resolvedLeadsCount },
     { href: '/customers', label: 'Clients', icon: CustomersIcon, key: 'customers', permKey: 'customers' },
@@ -289,19 +296,32 @@ export default function CrmShell({
         />
         {/* Workspace Header (Flowly-inspired emblem + subtitle + floating collapse toggle) */}
         <div className={`flex items-center ${isCollapsedMode ? 'justify-center px-2' : 'justify-between px-4'} pt-3.5 pb-2.5 border-b border-emerald-950/[0.06]`}>
-          <Link href={mainNav[0]?.href || '/'} className="flex items-center gap-2.5 min-w-0" onClick={() => isMobile && setMobileMenuOpen(false)}>
-            <WorkspaceGlassEmblem brandName={boutiqueName} />
-            {!isCollapsedMode && (
-              <div className="min-w-0">
-                <div className="font-display text-[14px] font-bold tracking-tight text-slate-900 truncate leading-tight">
-                  {boutiqueName}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                teamSession?.triggerLoginSplash?.()
+              }}
+              title="Rejouer l'animation d'accueil MARYLINE"
+              aria-label="Rejouer l'animation d'accueil"
+              className="shrink-0 transition-transform hover:scale-105 active:scale-95"
+            >
+              <WorkspaceGlassEmblem brandName={boutiqueName} />
+            </button>
+            <Link href={mainNav[0]?.href || '/'} className="flex items-center gap-2 min-w-0" onClick={() => isMobile && setMobileMenuOpen(false)}>
+              {!isCollapsedMode && (
+                <div className="min-w-0">
+                  <div className="font-display text-[14px] font-bold tracking-tight text-slate-900 truncate leading-tight">
+                    {boutiqueName}
+                  </div>
+                  <div className="text-[11px] text-slate-500 truncate leading-tight mt-0.5">
+                    {boutiqueSubtitle}
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-500 truncate leading-tight mt-0.5">
-                  {boutiqueSubtitle}
-                </div>
-              </div>
-            )}
-          </Link>
+              )}
+            </Link>
+          </div>
           {isMobile && (
             <button
               type="button"
@@ -795,6 +815,7 @@ export default function CrmShell({
                     { label: 'Réunions & RDV', href: '/meetings', permKey: 'meetings' },
                     { label: 'Catalogue produits', href: '/products', permKey: 'products' },
                     { label: 'Suivi des commandes', href: '/orders', permKey: 'orders' },
+                    { label: 'Caisse & Clôture du soir', href: '/caisse', permKey: 'caisse' },
                     { label: 'Relances & tâches', href: '/tasks', permKey: 'tasks' },
                     { label: 'Pipeline prospects', href: '/leads', permKey: 'leads' },
                     { label: 'Clients gagnés', href: '/customers', permKey: 'customers' },

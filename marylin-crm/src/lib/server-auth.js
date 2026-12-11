@@ -10,7 +10,7 @@ function getSessionSecret() {
   if (!globalThis.__marylineSessionSecret) {
     globalThis.__marylineSessionSecret = crypto
       .createHash('sha256')
-      .update(`maryline-crm-session:${process.cwd()}`)
+      .update(`maryline-crm-session-v2:${process.cwd()}`)
       .digest('hex')
   }
   return globalThis.__marylineSessionSecret

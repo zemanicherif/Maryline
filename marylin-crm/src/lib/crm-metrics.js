@@ -618,6 +618,8 @@ export function computeTeamPerformance(leads = [], workers = [], period = 'month
       const baseTarget = Number(worker?.monthlyTargetCfa) || 700000
       const targetCfa = baseTarget * periodMultiplier
       const attainmentPct = Math.min(100, Math.round((wonRevenue / Math.max(1, targetCfa)) * 100))
+      const netMarginCfa = Math.round(wonRevenue * 0.48)
+      const netMarginPct = 48
 
       return {
         id: worker.id,
@@ -635,6 +637,8 @@ export function computeTeamPerformance(leads = [], workers = [], period = 'month
         pendingFollowups,
         targetCfa,
         attainmentPct,
+        netMarginCfa,
+        netMarginPct,
       }
     })
     .sort((a, b) => b.wonRevenue - a.wonRevenue || b.pipelineValue - a.pipelineValue || b.totalCount - a.totalCount)
@@ -1795,4 +1799,125 @@ export function computeProductSizeStockDetails(product = {}) {
     }
   })
 }
+
+// --- Module: Clôture de Caisse du Soir & Rapprochement ---
+export const CFA_DENOMINATIONS = [
+  { id: 'b_10000', value: 10000, label: '10 000 CFA', type: 'billet' },
+  { id: 'b_5000', value: 5000, label: '5 000 CFA', type: 'billet' },
+  { id: 'b_2000', value: 2000, label: '2 000 CFA', type: 'billet' },
+  { id: 'b_1000', value: 1000, label: '1 000 CFA', type: 'billet' },
+  { id: 'b_500', value: 500, label: '500 CFA (Billet)', type: 'billet' },
+  { id: 'c_500', value: 500, label: '500 CFA (Pièce)', type: 'piece' },
+  { id: 'c_250', value: 250, label: '250 CFA', type: 'piece' },
+  { id: 'c_200', value: 200, label: '200 CFA', type: 'piece' },
+  { id: 'c_100', value: 100, label: '100 CFA', type: 'piece' },
+  { id: 'c_50', value: 50, label: '50 CFA', type: 'piece' },
+  { id: 'c_25', value: 25, label: '25 CFA', type: 'piece' },
+]
+
+export function computeDenominationsTotal(counts = {}) {
+  let total = 0
+  let totalBillets = 0
+  let totalPieces = 0
+  for (const item of CFA_DENOMINATIONS) {
+    const qty = Math.max(0, Number(counts?.[item.id]) || 0)
+    const subtotal = qty * item.value
+    total += subtotal
+    if (item.type === 'billet') totalBillets += subtotal
+    else totalPieces += subtotal
+  }
+  return { total, totalBillets, totalPieces }
+}
+
+export function computeCashClosingReconciliation({
+  denominations = {},
+  startingFloat = 0,
+  waveTotal = 0,
+  orangeMoneyTotal = 0,
+  cardTotal = 0,
+  cashExpenses = 0,
+  crmExpectedTotal = 0,
+} = {}) {
+  const { total: countedCash, totalBillets, totalPieces } = computeDenominationsTotal(denominations)
+  const float = Math.max(0, Number(startingFloat) || 0)
+  const wave = Math.max(0, Number(waveTotal) || 0)
+  const om = Math.max(0, Number(orangeMoneyTotal) || 0)
+  const card = Math.max(0, Number(cardTotal) || 0)
+  const expenses = Math.max(0, Number(cashExpenses) || 0)
+
+  // Espèces nettes encaissées au titre des ventes = Espèces physiques - Fond de caisse initial + Dépenses payées de la caisse
+  const netCashSales = countedCash - float + expenses
+  const totalCollected = netCashSales + wave + om + card
+  const expected = Math.max(0, Number(crmExpectedTotal) || 0)
+  const discrepancy = totalCollected - expected
+
+  let status = 'perfect'
+  if (discrepancy > 0) status = 'surplus'
+  else if (discrepancy < 0) status = 'deficit'
+
+  return {
+    countedCash,
+    totalBillets,
+    totalPieces,
+    startingFloat: float,
+    netCashSales,
+    wave,
+    orangeMoney: om,
+    card,
+    cashExpenses: expenses,
+    totalCollected,
+    expectedTotal: expected,
+    discrepancy,
+    status,
+  }
+}
+
+export function filterOrdersForClosingDate(orders = [], targetDateIso = new Date().toISOString().slice(0, 10)) {
+  return (Array.isArray(orders) ? orders : []).filter((order) => {
+    if (!order) return false
+    const d = String(order.date || order.createdAt || '').slice(0, 10)
+    return d === targetDateIso && order.status !== 'annulee'
+  })
+}
+
+export function buildCashClosingWhatsAppReport({
+  reconciliation,
+  agentName = 'Commercial Showroom',
+  boutiqueName = 'MARYLINE',
+  dateFormatted = new Date().toLocaleDateString('fr-FR'),
+  notes = '',
+}) {
+  const r = reconciliation || {}
+  const statusLine =
+    r.discrepancy === 0
+      ? '🟢 CAISSE PARFAITE (Écart 0 CFA)'
+      : r.discrepancy > 0
+        ? `🔵 EXCÉDENT DE CAISSE : +${formatCfa(r.discrepancy)}`
+        : `🔴 MANQUANT EN CAISSE : ${formatCfa(r.discrepancy)}`
+
+  return `CLÔTURE DE CAISSE DU SOIR · ${boutiqueName.toUpperCase()}
+📅 Date : ${dateFormatted}
+👤 Responsable : ${agentName}
+
+📊 CHIFFRE D'AFFAIRES CRM :
+• CA attendu : ${formatCfa(r.expectedTotal || 0)}
+
+💰 ENCAISSEMENTS DU JOUR :
+• Espèces physiques en caisse : ${formatCfa(r.countedCash || 0)}
+• Fond de caisse déduit : -${formatCfa(r.startingFloat || 0)}
+• Sorties / Dépenses caisse : +${formatCfa(r.cashExpenses || 0)}
+➔ Espèces nettes encaissées : ${formatCfa(r.netCashSales || 0)}
+• Wave : ${formatCfa(r.wave || 0)}
+• Orange Money : ${formatCfa(r.orangeMoney || 0)}
+• Carte / Virement : ${formatCfa(r.card || 0)}
+──────────────────
+TOTAL ENCAISSÉ : ${formatCfa(r.totalCollected || 0)}
+
+⚖️ RAPPROCHEMENT :
+${statusLine}
+${notes ? `\n📝 Note du vendeur : ${notes}` : ''}
+
+Rapport certifié et validé par ${agentName}.`
+}
+
 

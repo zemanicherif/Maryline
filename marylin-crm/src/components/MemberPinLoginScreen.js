@@ -48,16 +48,26 @@ export default function MemberPinLoginScreen({
     <div className="min-h-screen flex items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-md liquid-glass-modal rounded-3xl p-6 sm:p-8 border border-white/85 shadow-2xl">
         <div className="flex flex-col items-center text-center">
-          <MarylineHeroMark className="w-11 h-11 mb-3" />
+          <div className="relative mb-3 flex items-center justify-center">
+            <span className="w-16 h-16 rounded-full bg-white flex items-center justify-center shadow-[0_10px_25px_-5px_rgba(16,185,129,0.3)] border-2 border-white/90 overflow-hidden">
+              <img
+                src="/assets/aistudio/ba642935-e668-43db-8e8c-db1e8775f408_5c67b4a8.jpg"
+                alt={resolvedTitle}
+                className="w-full h-full object-cover scale-[1.14]"
+              />
+            </span>
+          </div>
           <h1 className="font-display text-[23px] sm:text-[26px] font-bold tracking-tight text-slate-950 text-balance">
             {resolvedTitle} · Connexion
           </h1>
-          <p className="mt-1.5 text-[13.5px] text-slate-600 max-w-sm leading-relaxed">
-            Votre espace entreprise est déjà configuré. Connectez-vous avec votre prénom et le code PIN à 4 chiffres que le propriétaire vous a attribué.
+          <p className="mt-1.5 text-[13px] text-slate-600 max-w-sm leading-relaxed">
+            Votre espace entreprise est prêt. Connectez-vous avec votre prénom et code PIN à 4 chiffres.
           </p>
+
+
         </div>
 
-        <form onSubmit={submitPin} className="mt-6 space-y-4">
+        <form onSubmit={submitPin} className="mt-5 space-y-4">
           <label className="block text-[12px] font-semibold text-slate-800">
             Votre prénom
             <input
