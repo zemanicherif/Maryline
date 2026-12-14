@@ -34,6 +34,7 @@ import {
   buildTeamNotificationTargetIds,
   filterTeamMessagesByChannel,
   computeTeamUnreadState,
+  computeRecordDayAnalysis,
 } from './crm-metrics.js'
 
 const NOW = Date.parse('2026-11-27T12:00:00Z')
@@ -1479,6 +1480,38 @@ test('Feature #4: Tournée Coursiers COD computation, filtering, WhatsApp dispat
   assert.ok(clientMsg.includes('Aminata'))
   assert.ok(clientMsg.includes('Ouaga 2000'))
   assert.ok(clientMsg.includes('45'))
+})
+
+test('computeRecordDayAnalysis summarizes record day metrics and replication playbook', () => {
+  const testOrders = [
+    {
+      order_number: 'CMD-REC-01',
+      total: 74000,
+      channel: 'whatsapp',
+      created_at: '2026-12-10T10:00:00.000Z',
+      delivery_zone: 'Ouaga 2000',
+      payment_method: 'wave',
+      items: [{ product_name: 'Ensemble lin', qty: 1 }],
+      status: 'livree',
+    },
+    {
+      order_number: 'CMD-REC-02',
+      total: 38000,
+      channel: 'whatsapp',
+      created_at: '2026-12-10T14:00:00.000Z',
+      delivery_zone: 'Ouaga 2000',
+      payment_method: 'especes',
+      items: [{ product_name: 'Chemise lin', qty: 1 }],
+      status: 'livree',
+    },
+  ]
+  const analysis = computeRecordDayAnalysis(testOrders, [], '2026-12-10')
+  assert.equal(analysis.recordDate, '2026-12-10')
+  assert.equal(analysis.totalRevenue, 112000)
+  assert.equal(analysis.orderCount, 2)
+  assert.equal(analysis.averageBasket, 56000)
+  assert.ok(analysis.replicationPlaybook.length > 0)
+  assert.ok(analysis.replicationWhatsAppTemplate.includes('Ensemble lin'))
 })
 
 

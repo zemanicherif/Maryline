@@ -2390,5 +2390,122 @@ export function buildClientCourierNotification(order) {
   return `Bonjour ${firstName} ✨ Votre commande MARYLINE ${order.order_number} est prête pour la livraison vers ${zone} via ${courier}${trackingPart}. ${payPart} Merci pour votre confiance !`
 }
 
+export function computeRecordDayAnalysis(orders = [], leads = [], targetDateIso = null) {
+  const allOrders = Array.isArray(orders) ? orders.filter(o => o && o.status !== 'annulee') : []
+  if (allOrders.length === 0) {
+    return {
+      recordDate: targetDateIso || new Date().toISOString().slice(0, 10),
+      totalRevenue: 0,
+      orderCount: 0,
+      averageBasket: 0,
+      topProducts: [],
+      topSources: [],
+      topZones: [],
+      topPaymentMethods: [],
+      replicationPlaybook: ['Aucune commande enregistrée pour l’instant.'],
+      replicationWhatsAppTemplate: 'Bonjour ! Retrouvez nos nouveautés disponibles en livraison express à Ouagadougou.',
+    }
+  }
+
+  const dateMap = new Map()
+  for (const o of allOrders) {
+    const rawDate = String(o.collected_at || o.delivered_at || o.created_at || o.date || '').slice(0, 10)
+    const d = rawDate || new Date().toISOString().slice(0, 10)
+    if (!dateMap.has(d)) {
+      dateMap.set(d, { date: d, revenue: 0, orders: [] })
+    }
+    const entry = dateMap.get(d)
+    const amount = Number(o.total) || computeOrderTotal(o.items) || 0
+    entry.revenue += amount
+    entry.orders.push(o)
+  }
+
+  let bestEntry = null
+  if (targetDateIso && dateMap.has(targetDateIso)) {
+    bestEntry = dateMap.get(targetDateIso)
+  } else {
+    let maxRev = -1
+    for (const entry of dateMap.values()) {
+      if (entry.revenue > maxRev) {
+        maxRev = entry.revenue
+        bestEntry = entry
+      }
+    }
+  }
+
+  if (!bestEntry) {
+    bestEntry = { date: new Date().toISOString().slice(0, 10), revenue: 0, orders: [] }
+  }
+
+  const dayOrders = bestEntry.orders
+  const totalRevenue = bestEntry.revenue
+  const orderCount = dayOrders.length
+  const averageBasket = orderCount > 0 ? Math.round(totalRevenue / orderCount) : 0
+
+  const productCountMap = new Map()
+  const sourceCountMap = new Map()
+  const zoneCountMap = new Map()
+  const paymentMethodMap = new Map()
+
+  for (const o of dayOrders) {
+    const src = o.channel || 'whatsapp'
+    sourceCountMap.set(src, (sourceCountMap.get(src) || 0) + 1)
+
+    const zone = inferOrderDeliveryZone(o)
+    zoneCountMap.set(zone, (zoneCountMap.get(zone) || 0) + 1)
+
+    const pm = normalizePaymentMethod(o.payment_method || 'especes')
+    paymentMethodMap.set(pm, (paymentMethodMap.get(pm) || 0) + 1)
+
+    for (const item of (o.items || [])) {
+      const name = item.product_name || 'Article'
+      productCountMap.set(name, (productCountMap.get(name) || 0) + (Number(item.qty) || 1))
+    }
+  }
+
+  const topProducts = [...productCountMap.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([name, qty]) => ({ name, qty }))
+
+  const topSources = [...sourceCountMap.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([source, count]) => ({ source, count }))
+
+  const topZones = [...zoneCountMap.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([zone, count]) => ({ zone, count }))
+
+  const topPaymentMethods = [...paymentMethodMap.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([method, count]) => ({ method, count, meta: getPaymentMethodMeta(method) }))
+
+  const topProductNames = topProducts.map(p => p.name).join(', ') || 'nos pièces phares'
+  const topZoneName = topZones[0]?.zone || 'Ouaga 2000'
+  const primarySource = topSources[0]?.source || 'WhatsApp'
+
+  const replicationPlaybook = [
+    `1. Canal déclencheur n°1 : ${primarySource.toUpperCase()} (publier vos statuts et Reels aux heures de pointe constatées).`,
+    `2. Pièces locomotive du succès : ${topProductNames} (prévoir du stock ou lancer une mise en avant prioritaire).`,
+    `3. Zone géographique la plus active : ${topZoneName} (organiser les tournées de livraison en premier sur ce secteur).`,
+    `4. Relance ciblée : relancer immédiatement les prospects en discussion avec le profil d'achat correspondant.`,
+  ]
+
+  const replicationWhatsAppTemplate = `Bonjour ! Suite à notre forte demande récente sur ${topProductNames}, nous relançons une sélection exclusive disponible dès aujourd’hui en livraison rapide vers ${topZoneName} et à l’atelier. Commandez directement en répondant à ce message !`
+
+  return {
+    recordDate: bestEntry.date,
+    totalRevenue,
+    orderCount,
+    averageBasket,
+    topProducts,
+    topSources,
+    topZones,
+    topPaymentMethods,
+    replicationPlaybook,
+    replicationWhatsAppTemplate,
+  }
+}
+
 
 

@@ -6,6 +6,7 @@ import CrmShell from '../components/CrmShell'
 import {
   ArrowRightIcon,
   ArrowUpRightIcon,
+  CloseIcon,
   CurrencyCfaIcon,
   CustomersIcon,
   FolderIcon,
@@ -20,6 +21,7 @@ import {
   applyOptimisticOrderStatus,
   computeDashboardKpis,
   computeFunnelData,
+  computeRecordDayAnalysis,
   computeSourceBreakdown,
   computeTeamPerformance,
   formatCfa,
@@ -418,9 +420,14 @@ export default function DashboardPage() {
   const [chartVariant, setChartVariant] = useState('line')
   const [editorOpen, setEditorOpen] = useState(false)
   const [userPromptInput, setUserPromptInput] = useState('')
-  const [briefMessage, setBriefMessage] = useState(
+  const briefMessageState = useState(
     'Synthèse prête : le pipeline commercial est suivi en continu avec votre équipe.'
   )
+  const briefMessage = briefMessageState[0]
+  const setBriefMessage = briefMessageState[1]
+
+  const recordAnalysis = useMemo(() => computeRecordDayAnalysis(orders, leads), [orders, leads])
+  const [recordModalOpen, setRecordModalOpen] = useState(false)
 
   async function loadDashboard() {
     setError('')
@@ -927,6 +934,47 @@ export default function DashboardPage() {
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, amount: 0.15 }}
                 transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+                className="p-5 rounded-2xl liquid-glass-card border border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 via-white/40 to-teal-500/10"
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-[13.5px] font-semibold text-slate-900 flex items-center gap-1.5">
+                    <SparklesIcon className="w-4 h-4 text-emerald-600" />
+                    <span>Replay Journée Record</span>
+                  </h3>
+                  <span className="text-[10.5px] font-mono-num font-bold text-emerald-800 bg-emerald-100/90 px-2 py-0.5 rounded-full">
+                    {recordAnalysis.recordDate ? new Date(recordAnalysis.recordDate).toLocaleDateString('fr-FR') : 'Record'}
+                  </span>
+                </div>
+                <div className="space-y-2 text-[12.5px] mb-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-600">Chiffre d’affaires record</span>
+                    <span className="font-mono-num font-bold text-slate-900">{formatCfa(recordAnalysis.totalRevenue)}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-slate-500 text-[11.5px]">
+                    <span>Volume / Panier moyen</span>
+                    <span className="font-mono-num">{recordAnalysis.orderCount} cmds · {formatCompactCfa(recordAnalysis.averageBasket)}</span>
+                  </div>
+                  {recordAnalysis.topProducts[0] && (
+                    <div className="text-[11.5px] text-emerald-800 font-medium truncate pt-1">
+                      ⭐ Produit phare : {recordAnalysis.topProducts[0].name} ({recordAnalysis.topProducts[0].qty} ex.)
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRecordModalOpen(true)}
+                  className="w-full h-9 rounded-xl liquid-glass-btn-primary text-white text-[12px] font-semibold flex items-center justify-center gap-1.5 shadow-sm"
+                >
+                  <span>Voir le plan de réplication</span>
+                  <ArrowRightIcon className="w-3.5 h-3.5" />
+                </button>
+              </motion.section>
+
+              <motion.section
+                initial={{ opacity: 0, y: 16 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.15 }}
+                transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
                 className="p-5 rounded-2xl liquid-glass-card"
               >
                 <div className="flex items-center justify-between mb-3">
@@ -1064,6 +1112,91 @@ export default function DashboardPage() {
             loadDashboard()
           }}
         />
+      )}
+
+      {recordModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/30 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Replay Journée Record & Réplication"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setRecordModalOpen(false)
+          }}
+        >
+          <div className="w-full max-w-lg liquid-glass-modal rounded-2xl overflow-hidden p-5 sm:p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/80 pb-3">
+              <div className="flex items-center gap-2">
+                <span className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
+                  <SparklesIcon className="w-4 h-4" />
+                </span>
+                <div>
+                  <h3 className="text-[15px] font-semibold text-slate-900">
+                    Replay & Réplication de la Journée Record
+                  </h3>
+                  <p className="text-[12px] text-slate-500">
+                    Date clé : {recordAnalysis.recordDate ? new Date(recordAnalysis.recordDate).toLocaleDateString('fr-FR') : ''} ({formatCfa(recordAnalysis.totalRevenue)})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRecordModalOpen(false)}
+                aria-label="Fermer"
+                className="w-7 h-7 rounded-lg liquid-glass-pill flex items-center justify-center text-slate-600"
+              >
+                <CloseIcon className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div className="text-[12.5px] font-semibold text-slate-800">
+                Plan d’action pour cloner ce succès :
+              </div>
+              <ul className="space-y-2 text-[12.5px] text-slate-700 bg-white/70 p-3.5 rounded-xl border border-white/90">
+                {recordAnalysis.replicationPlaybook.map((step, idx) => (
+                  <li key={idx} className="flex items-start gap-2">
+                    <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                      {idx + 1}
+                    </span>
+                    <span className="leading-relaxed">{step.replace(/^\d+\.\s*/, '')}</span>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="space-y-1.5 pt-1">
+                <span className="text-[12.5px] font-semibold text-slate-800">
+                  Modèle de message WhatsApp de relance (Réplication) :
+                </span>
+                <pre className="p-3.5 rounded-xl bg-slate-950 text-emerald-400 font-mono text-[12px] leading-relaxed max-h-48 overflow-y-auto whitespace-pre-wrap select-all">
+                  {recordAnalysis.replicationWhatsAppTemplate}
+                </pre>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/80">
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                    navigator.clipboard.writeText(recordAnalysis.replicationWhatsAppTemplate)
+                    alert('Modèle WhatsApp copié dans le presse-papier !')
+                  }
+                }}
+                className="h-9 px-3.5 rounded-lg liquid-glass-pill text-[12.5px] font-medium text-slate-700"
+              >
+                Copier le message WhatsApp
+              </button>
+              <button
+                type="button"
+                onClick={() => setRecordModalOpen(false)}
+                className="h-9 px-4 rounded-lg liquid-glass-btn-primary text-white text-[12.5px] font-semibold"
+              >
+                Fermer
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </CrmShell>
   )
