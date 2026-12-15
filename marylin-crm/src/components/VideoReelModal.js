@@ -12,6 +12,7 @@ import {
   WhatsappIcon,
 } from './Icons'
 import {
+  MARYLINE_BRAND_LOGO_URL,
   VIDEO_STYLE_PRESETS,
   buildSocialCampaignCaption,
   buildSocialVideoCaption,
@@ -114,6 +115,11 @@ export default function VideoReelModal({
   )
   const selectedProductKey = selectedProducts.map((item) => String(item.id)).join('|')
   const activeProduct = selectedProducts[0] || product
+  const resolvedBrandLogoUrl =
+    String(brand?.logoUrl || '').trim() ||
+    (String(brand?.boutiqueName || 'MARYLINE').trim().toUpperCase() === 'MARYLINE'
+      ? MARYLINE_BRAND_LOGO_URL
+      : '')
 
   useEffect(() => {
     if (!product) return undefined
@@ -145,13 +151,14 @@ export default function VideoReelModal({
     let cancelled = false
     setImagesReady(false)
     const urls = Array.from(
-      new Set(
-        selectedProducts.flatMap((item) =>
+      new Set([
+        ...selectedProducts.flatMap((item) =>
           (Array.isArray(item.photos) ? item.photos : [])
             .map((photo) => String(photo?.url || '').trim())
             .filter(Boolean)
-        )
-      )
+        ),
+        ...(resolvedBrandLogoUrl ? [resolvedBrandLogoUrl] : []),
+      ])
     )
 
     Promise.all(urls.map(async (url) => [url, await loadSafeImage(url)])).then((entries) => {
@@ -167,7 +174,7 @@ export default function VideoReelModal({
     return () => {
       cancelled = true
     }
-  }, [selectedProductKey])
+  }, [selectedProductKey, resolvedBrandLogoUrl])
 
   useEffect(() => {
     if (!musicFile) {
@@ -206,12 +213,13 @@ export default function VideoReelModal({
         boutiqueName: brand?.boutiqueName || 'MARYLINE',
         boutiqueSubtitle: brand?.boutiqueSubtitle || 'FP ONLINE STORE',
         businessPhone: brand?.businessPhone || '',
+        brandLogoUrl: resolvedBrandLogoUrl,
       }
       return selectedProducts.length > 1
         ? buildVideoCampaignPlan(selectedProducts, options)
         : buildVideoMarketingPlan(selectedProducts[0], options)
     },
-    [selectedProducts, styleId, hookText, brand?.boutiqueName, brand?.boutiqueSubtitle, brand?.businessPhone]
+    [selectedProducts, styleId, hookText, brand?.boutiqueName, brand?.boutiqueSubtitle, brand?.businessPhone, resolvedBrandLogoUrl]
   )
 
   const socialCaption = useMemo(
@@ -581,6 +589,7 @@ export default function VideoReelModal({
                   ) : (
                     <canvas
                       ref={previewCanvasRef}
+                      data-testid="video-reel-preview-canvas"
                       width={540}
                       height={960}
                       className="w-full h-full object-cover"

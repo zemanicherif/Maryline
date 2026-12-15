@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  MARYLINE_BRAND_LOGO_URL,
   buildSocialCampaignCaption,
   buildVideoCampaignPlan,
+  buildVideoMarketingPlan,
   generateFallbackFashionCampaignHooks,
   pickSupportedVideoMimeType,
+  renderVideoFrame,
 } from './video-studio.js'
 import { formatCfa } from './crm-metrics.js'
 
@@ -40,6 +43,7 @@ test('builds a short campaign plan with one main image and the catalog price per
   assert.deepEqual(plan.slides.map((slide) => slide.url), ['/chemise.jpg', '/mocassins.jpg'])
   assert.deepEqual(plan.slides.map((slide) => slide.priceText), [formatCfa(25000), formatCfa(40000)])
   assert.equal(plan.priceText, `À partir de ${formatCfa(25000)}`)
+  assert.equal(plan.brandLogoUrl, MARYLINE_BRAND_LOGO_URL)
   assert.ok(plan.totalDuration <= 10)
 })
 
@@ -71,4 +75,61 @@ test('prefers audio-capable formats when the campaign includes music', () => {
     mimeType: 'video/webm;codecs=vp9,opus',
     extension: 'webm',
   })
+})
+
+test('renders official MARYLINE green-on-white logo image in header and outro without starburst rays', () => {
+  const plan = buildVideoMarketingPlan(products[0], {
+    boutiqueName: 'MARYLINE',
+    boutiqueSubtitle: 'FP ONLINE STORE',
+  })
+  assert.equal(plan.brandLogoUrl, MARYLINE_BRAND_LOGO_URL)
+
+  const drawnImages = []
+  const strokeColors = []
+  let currentStroke = ''
+  const fakeCtx = {
+    createLinearGradient: () => ({ addColorStop: () => {} }),
+    createRadialGradient: () => ({ addColorStop: () => {} }),
+    save: () => {},
+    restore: () => {},
+    translate: () => {},
+    rotate: () => {},
+    scale: () => {},
+    beginPath: () => {},
+    closePath: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    quadraticCurveTo: () => {},
+    arcTo: () => {},
+    arc: () => {},
+    clip: () => {},
+    fill: () => {},
+    fillRect: () => {},
+    fillText: () => {},
+    setLineDash: () => {},
+    measureText: (str) => ({ width: String(str).length * 14 }),
+    drawImage: (img) => drawnImages.push(img),
+    stroke: () => strokeColors.push(currentStroke),
+    set strokeStyle(val) {
+      currentStroke = val
+    },
+    get strokeStyle() {
+      return currentStroke
+    },
+  }
+
+  const mockLogoImg = { naturalWidth: 256, naturalHeight: 256, tagName: 'LOGO' }
+  const mockProductImg = { naturalWidth: 800, naturalHeight: 1000, tagName: 'PRODUCT' }
+  const outroTime = plan.introDuration + plan.slides.length * plan.perSlideDuration + 0.6
+
+  renderVideoFrame(fakeCtx, 1080, 1920, plan, outroTime, {
+    [MARYLINE_BRAND_LOGO_URL]: mockLogoImg,
+    '/chemise.jpg': mockProductImg,
+  })
+
+  const logoDraws = drawnImages.filter((img) => img === mockLogoImg)
+  assert.equal(logoDraws.length, 2) // 1 in top brand pill + 1 in outro overlay card
+  assert.equal(strokeColors.includes('#EC4899'), false)
+  assert.equal(strokeColors.includes('#6366F1'), false)
+  assert.equal(strokeColors.includes('#F97316'), false)
 })

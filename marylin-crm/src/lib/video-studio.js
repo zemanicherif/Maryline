@@ -1,6 +1,9 @@
 import { formatCfa } from './crm-metrics.js'
 import { extractSizesPart, normalizeProductPhotos } from './product-photos.js'
 
+export const MARYLINE_BRAND_LOGO_URL =
+  '/assets/aistudio/ba642935-e668-43db-8e8c-db1e8775f408_5c67b4a8.jpg'
+
 export const VIDEO_STYLE_PRESETS = [
   {
     id: 'editorial',
@@ -176,6 +179,11 @@ export function buildVideoMarketingPlan(product = {}, options = {}) {
     boutiqueName: String(options.boutiqueName || 'MARYLINE').trim(),
     boutiqueSubtitle: String(options.boutiqueSubtitle || 'FP ONLINE STORE').trim(),
     businessPhone: String(options.businessPhone || '').trim(),
+    brandLogoUrl:
+      String(options.brandLogoUrl || '').trim() ||
+      (String(options.boutiqueName || 'MARYLINE').trim().toUpperCase() === 'MARYLINE'
+        ? MARYLINE_BRAND_LOGO_URL
+        : ''),
   }
 }
 
@@ -225,6 +233,11 @@ export function buildVideoCampaignPlan(products = [], options = {}) {
     boutiqueName: String(options.boutiqueName || 'MARYLINE').trim(),
     boutiqueSubtitle: String(options.boutiqueSubtitle || 'FP ONLINE STORE').trim(),
     businessPhone: String(options.businessPhone || '').trim(),
+    brandLogoUrl:
+      String(options.brandLogoUrl || '').trim() ||
+      (String(options.boutiqueName || 'MARYLINE').trim().toUpperCase() === 'MARYLINE'
+        ? MARYLINE_BRAND_LOGO_URL
+        : ''),
   }
 }
 
@@ -391,27 +404,88 @@ function drawStudioGarmentOnCanvas(ctx, category, colorHex, cx, cy, size) {
   ctx.restore()
 }
 
-function drawMarylineStarburst(ctx, cx, cy, r) {
-  const rays = [
-    { angle: -Math.PI / 2, color: '#EC4899' },
-    { angle: Math.PI / 2, color: '#6366F1' },
-    { angle: Math.PI, color: '#F59E0B' },
-    { angle: 0, color: '#10B981' },
-    { angle: -Math.PI * 0.75, color: '#F97316' },
-    { angle: Math.PI * 0.25, color: '#3B82F6' },
-    { angle: -Math.PI * 0.25, color: '#8B5CF6' },
-    { angle: Math.PI * 0.75, color: '#06B6D4' },
-  ]
+function getBrandInitials(name = 'ML') {
+  const words = String(name || 'ML').trim().split(/\s+/).filter(Boolean)
+  if (words.length >= 2) return `${words[0][0]}${words[1][0]}`.toUpperCase()
+  const clean = String(name || 'ML').replace(/[^A-Za-z0-9]/g, '')
+  if (clean.toUpperCase() === 'MARYLINE') return 'ML'
+  return (clean.slice(0, 2) || 'ML').toUpperCase()
+}
+
+function drawBrandLogoBadge(
+  ctx,
+  cx,
+  cy,
+  r,
+  plan,
+  loadedImages = {},
+  elapsedSec = 0,
+  withHalo = false
+) {
   ctx.save()
-  ctx.lineCap = 'round'
-  ctx.lineWidth = Math.max(2, r * 0.16)
-  for (const ray of rays) {
-    ctx.strokeStyle = ray.color
+
+  if (withHalo) {
+    // Rotating champagne/emerald halo matching LoginSplashReveal
+    ctx.save()
+    ctx.translate(cx, cy)
+    ctx.rotate(elapsedSec * 0.7)
     ctx.beginPath()
-    ctx.moveTo(cx + Math.cos(ray.angle) * r * 0.34, cy + Math.sin(ray.angle) * r * 0.34)
-    ctx.lineTo(cx + Math.cos(ray.angle) * r, cy + Math.sin(ray.angle) * r)
+    ctx.arc(0, 0, r * 1.18, 0, Math.PI * 2)
+    ctx.strokeStyle = 'rgba(197, 155, 67, 0.55)'
+    ctx.lineWidth = Math.max(2, r * 0.045)
+    ctx.setLineDash([r * 0.16, r * 0.18])
     ctx.stroke()
+    ctx.restore()
+
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(cx, cy, r * 1.09, 0, Math.PI * 2)
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.35)'
+    ctx.lineWidth = Math.max(2, r * 0.05)
+    ctx.stroke()
+    ctx.restore()
   }
+
+  // Crisp white circular background medallion
+  ctx.save()
+  ctx.shadowColor = 'rgba(10, 28, 22, 0.16)'
+  ctx.shadowBlur = r * 0.35
+  ctx.shadowOffsetY = r * 0.08
+  ctx.beginPath()
+  ctx.arc(cx, cy, r, 0, Math.PI * 2)
+  ctx.fillStyle = '#FFFFFF'
+  ctx.fill()
+  ctx.restore()
+
+  const logoImg = plan?.brandLogoUrl ? loadedImages?.[plan.brandLogoUrl] : null
+  const hasLoadedLogo = Boolean(logoImg && (logoImg.naturalWidth || logoImg.width))
+
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(cx, cy, r * 0.94, 0, Math.PI * 2)
+  ctx.clip()
+  ctx.fillStyle = '#FFFFFF'
+  ctx.fillRect(cx - r, cy - r, r * 2, r * 2)
+
+  if (hasLoadedLogo) {
+    // Zoom slightly to crop away the dark outer frame of the JPG, preserving pure white disc + green ML monogram
+    drawCoverImage(ctx, logoImg, cx - r, cy - r, r * 2, r * 2, 1.24, 0, 0)
+  } else {
+    ctx.fillStyle = '#059669'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.font = `800 ${Math.round(r * 0.84)}px "Outfit", system-ui, sans-serif`
+    ctx.fillText(getBrandInitials(plan?.boutiqueName), cx, cy + r * 0.04)
+  }
+  ctx.restore()
+
+  // Delicate outer emerald/gold ring border
+  ctx.beginPath()
+  ctx.arc(cx, cy, r, 0, Math.PI * 2)
+  ctx.lineWidth = Math.max(1.5, r * 0.055)
+  ctx.strokeStyle = withHalo ? 'rgba(16, 185, 129, 0.72)' : 'rgba(16, 185, 129, 0.45)'
+  ctx.stroke()
+
   ctx.restore()
 }
 
@@ -472,7 +546,7 @@ export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedIma
   ctx.strokeStyle = style.cardBorder
   ctx.stroke()
 
-  drawMarylineStarburst(ctx, pillX + 54 * S, headerY + pillH / 2, 24 * S)
+  drawBrandLogoBadge(ctx, pillX + 54 * S, headerY + pillH / 2, 27 * S, plan, loadedImages, t, false)
 
   ctx.textBaseline = 'middle'
   ctx.textAlign = 'left'
@@ -777,7 +851,7 @@ export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedIma
     ctx.strokeStyle = style.gold
     ctx.stroke()
 
-    drawMarylineStarburst(ctx, width / 2, modalY + 115 * S, 46 * S)
+    drawBrandLogoBadge(ctx, width / 2, modalY + 112 * S, 52 * S, plan, loadedImages, t, true)
 
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
