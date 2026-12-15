@@ -1,5 +1,8 @@
 import { GoogleGenAI } from '@google/genai'
-import { generateFallbackFashionHooks } from '../../../lib/video-studio'
+import {
+  generateFallbackFashionCampaignHooks,
+  generateFallbackFashionHooks,
+} from '../../../lib/video-studio'
 import { formatCfa } from '../../../lib/crm-metrics'
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash'
@@ -10,8 +13,14 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: `Method ${req.method} Not Allowed` })
   }
 
+  const campaignProducts = Array.isArray(req.body?.products)
+    ? req.body.products.filter((item) => item && typeof item === 'object').slice(0, 20)
+    : []
+  const isCampaign = campaignProducts.length > 1
   const product = req.body?.product || req.body || {}
-  const fallbackHooks = generateFallbackFashionHooks(product)
+  const fallbackHooks = isCampaign
+    ? generateFallbackFashionCampaignHooks(campaignProducts)
+    : generateFallbackFashionHooks(product)
   const apiKey = process.env.GEMINI_API_KEY
 
   if (!apiKey) {
@@ -23,11 +32,17 @@ export default async function handler(req, res) {
     const prompt = [
       `Tu es directeur artistique mode pour la boutique MARYLINE · FP ONLINE STORE.`,
       `Écris exactement 3 phrases d'accroche marketing courtes et élégantes en français pour une vidéo Reel / TikTok / Statut WhatsApp (chacune maximum 52 caractères, sans guillemets ni emojis excessifs).`,
-      `Article : ${product.name || 'Pièce boutique'}`,
-      `Catégorie : ${product.category || 'Mode'}`,
-      `Prix : ${formatCfa(product.price || 0)}`,
-      `Description : ${product.description || ''}`,
-      `Variantes : ${product.variants || ''}`,
+      isCampaign
+        ? `Articles de la sélection :\n${campaignProducts.map((item) => `- ${item.name || 'Article'} · ${item.category || 'Mode'} · ${formatCfa(item.price || 0)} · ${item.description || ''}`).join('\n')}`
+        : `Article : ${product.name || 'Pièce boutique'}`,
+      ...(!isCampaign
+        ? [
+            `Catégorie : ${product.category || 'Mode'}`,
+            `Prix : ${formatCfa(product.price || 0)}`,
+            `Description : ${product.description || ''}`,
+            `Variantes : ${product.variants || ''}`,
+          ]
+        : []),
       `Réponds uniquement par un tableau JSON de 3 chaînes, exemple : ["Accroche 1", "Accroche 2", "Accroche 3"].`,
     ].join('\n')
 

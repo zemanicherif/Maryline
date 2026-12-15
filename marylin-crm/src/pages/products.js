@@ -9,6 +9,7 @@ import ProductPhotoCarousel, {
 } from '../components/ProductPhotoCarousel'
 import ProductPhotoManager from '../components/ProductPhotoManager'
 import WhatsappFollowUpModal from '../components/WhatsappFollowUpModal'
+import VideoReelModal from '../components/VideoReelModal'
 import { ProductCatalogSkeleton } from '../components/LiquidSkeleton'
 import {
   BellIcon,
@@ -21,6 +22,7 @@ import {
   ProductsIcon,
   SearchIcon,
   TrashIcon,
+  VideoReelIcon,
   WhatsappIcon,
 } from '../components/Icons'
 import { LeadEditorModal } from '../components/LeadModal'
@@ -57,6 +59,11 @@ export default function ProductsPage() {
   const [orders, setOrders] = useState([])
   const [leads, setLeads] = useState([])
   const [waitlist, setWaitlist] = useState([])
+  const [videoBrand, setVideoBrand] = useState({
+    boutiqueName: 'MARYLINE',
+    boutiqueSubtitle: 'FP ONLINE STORE',
+    businessPhone: '',
+  })
   const [counts, setCounts] = useState(null)
   const [serverCanViewMargins, setServerCanViewMargins] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -93,6 +100,7 @@ export default function ProductsPage() {
   })
   const [savingWaitlist, setSavingWaitlist] = useState(false)
   const [whatsappTarget, setWhatsappTarget] = useState(null) // { lead, initialMessage }
+  const [videoProduct, setVideoProduct] = useState(null)
   const [lightboxFailedUrls, setLightboxFailedUrls] = useState({})
   const lightboxTouchRef = useRef(null)
   const [leadEditorOpen, setLeadEditorOpen] = useState(false)
@@ -102,11 +110,12 @@ export default function ProductsPage() {
 
   const loadData = useCallback(async () => {
     try {
-      const [pRes, oRes, lRes, wRes] = await Promise.all([
+      const [pRes, oRes, lRes, wRes, settingsRes] = await Promise.all([
         authFetch('/api/products'),
         authFetch('/api/orders'),
         authFetch('/api/leads'),
         authFetch('/api/restock-waitlist'),
+        authFetch('/api/settings'),
       ])
       if (pRes.ok) {
         const data = await pRes.json()
@@ -117,6 +126,14 @@ export default function ProductsPage() {
       if (oRes.ok) setOrders((await oRes.json()).orders || [])
       if (lRes.ok) setLeads((await lRes.json()).leads || [])
       if (wRes.ok) setWaitlist((await wRes.json()).waitlist || [])
+      if (settingsRes?.ok) {
+        const { settings = {} } = await settingsRes.json()
+        setVideoBrand({
+          boutiqueName: settings.boutique_name || 'MARYLINE',
+          boutiqueSubtitle: settings.boutique_subtitle || 'FP ONLINE STORE',
+          businessPhone: settings.business_phone || '',
+        })
+      }
     } finally {
       setLoading(false)
     }
@@ -884,6 +901,15 @@ export default function ProductsPage() {
                         >
                           <CustomersIcon className="w-3.5 h-3.5 text-emerald-700" />
                           <span>Clients ({matches.length})</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVideoProduct(product)}
+                          aria-label={`Créer une vidéo publicitaire pour ${product.name}`}
+                          className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-emerald-700 text-white text-[11.5px] font-medium hover:bg-emerald-800 whitespace-nowrap shrink-0 accordee-transition"
+                        >
+                          <VideoReelIcon className="w-3.5 h-3.5" />
+                          <span>Créer une vidéo</span>
                         </button>
                       </div>
 
@@ -1867,6 +1893,15 @@ export default function ProductsPage() {
           lead={whatsappTarget.lead}
           initialMessage={whatsappTarget.initialMessage}
           onClose={() => setWhatsappTarget(null)}
+        />
+      )}
+
+      {videoProduct && (
+        <VideoReelModal
+          product={videoProduct}
+          catalogProducts={products}
+          brand={videoBrand}
+          onClose={() => setVideoProduct(null)}
         />
       )}
 

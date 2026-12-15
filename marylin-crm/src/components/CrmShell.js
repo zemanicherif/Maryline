@@ -28,6 +28,12 @@ import {
   TasksIcon,
 } from './Icons'
 import { formatCfa, formatRelativeActivity, getAvatarGradient, getInitials, getStageMeta } from '../lib/crm-metrics'
+import {
+  createCrmActivityNotifications,
+  createCrmScheduledNotifications,
+  mergeCrmNotifications,
+} from '../lib/crm-business-notifications'
+import { authFetch } from '../lib/client-auth'
 import { useSidebar } from '../lib/sidebar-context'
 import { useTeamSession } from '../lib/team-session-context'
 import { useTheme } from '../lib/theme-context'
@@ -82,9 +88,163 @@ export default function CrmShell({
   const [cmdQuery, setCmdQuery] = useState('')
   const [autoCounts, setAutoCounts] = useState(null)
   const [notifOpen, setNotifOpen] = useState(false)
+  const [businessNotifications, setBusinessNotifications] = useState([])
+  const [notificationSyncError, setNotificationSyncError] = useState('')
+  const [nativeNotificationPermission, setNativeNotificationPermission] = useState('unsupported')
   const notifRef = useRef(null)
+  const businessNotificationsRef = useRef([])
   const teamSession = useTeamSession()
   const themeCtx = useTheme()
+  const activeMember = teamSession?.activeMember
+  const activeMemberId = activeMember?.id || ''
+  const activeMemberName = activeMember?.name || activeMember?.shortName || activeMember?.firstName || ''
+
+  useEffect(() => {
+    if (!activeMemberId) {
+      businessNotificationsRef.current = []
+      setBusinessNotifications([])
+      return undefined
+    }
+
+    let cancelled = false
+    let polling = false
+    let previousSnapshot = null
+    const storageKey = `maryline_crm_notifications_v1_${String(activeMemberId).toLowerCase()}`
+
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(storageKey) || 'null')
+      if (saved && Array.isArray(saved.items)) {
+        businessNotificationsRef.current = saved.items
+        setBusinessNotifications(saved.items)
+      }
+      if (saved?.snapshot && typeof saved.snapshot === 'object') previousSnapshot = saved.snapshot
+    } catch (error) {
+      console.error('Unable to restore CRM notifications:', error)
+      setNotificationSyncError('Les anciennes alertes n’ont pas pu être restaurées sur cet appareil.')
+    }
+
+    if ('Notification' in window) {
+      setNativeNotificationPermission(window.Notification.permission)
+    } else {
+      setNativeNotificationPermission('unsupported')
+    }
+
+    async function pollNotifications() {
+      if (cancelled || polling) return
+      polling = true
+      try {
+        const response = await authFetch('/api/notifications')
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.error || 'Impossible d’actualiser les alertes.')
+        if (cancelled || !data.snapshot) return
+
+        const now = new Date()
+        const events = createCrmActivityNotifications(previousSnapshot, data.snapshot, now, activeMember)
+        const scheduled = createCrmScheduledNotifications(data.snapshot, activeMember, now)
+        const candidates = [...events, ...scheduled]
+        const current = businessNotificationsRef.current
+        const knownIds = new Set(current.map((item) => item.id))
+        const freshItems = candidates.filter((item) => !knownIds.has(item.id))
+        const updated = mergeCrmNotifications(current, candidates)
+        businessNotificationsRef.current = updated
+        setBusinessNotifications(updated)
+
+        let persistenceFailed = false
+        try {
+          window.localStorage.setItem(storageKey, JSON.stringify({
+            items: updated,
+            snapshot: data.snapshot,
+          }))
+        } catch (error) {
+          console.error('Unable to persist CRM notifications:', error)
+          setNotificationSyncError('Les alertes ne peuvent pas être conservées sur cet appareil.')
+          persistenceFailed = true
+        }
+
+        if (window.Notification?.permission === 'granted' && document.hidden) {
+          for (const item of freshItems) {
+            try {
+              const notification = new window.Notification(item.title, {
+                body: item.body,
+                tag: item.id,
+                icon: '/favicon.ico',
+              })
+              notification.onclick = () => {
+                window.focus()
+                if (item.href) router?.push(item.href)
+              }
+            } catch (error) {
+              console.error('Unable to display browser notification:', error)
+              setNotificationSyncError('Une alerte système n’a pas pu être affichée.')
+            }
+          }
+        }
+
+        previousSnapshot = data.snapshot
+        if (!persistenceFailed) setNotificationSyncError('')
+      } catch (error) {
+        if (!cancelled) {
+          console.error('CRM notification refresh failed:', error)
+          setNotificationSyncError(error.message || 'Impossible d’actualiser les alertes.')
+        }
+      } finally {
+        polling = false
+      }
+    }
+
+    pollNotifications()
+    const intervalId = window.setInterval(pollNotifications, 45000)
+    document.addEventListener('visibilitychange', pollNotifications)
+    return () => {
+      cancelled = true
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', pollNotifications)
+    }
+  }, [activeMemberId, activeMemberName, router])
+
+  async function enableBrowserNotifications() {
+    if (!('Notification' in window)) {
+      setNativeNotificationPermission('unsupported')
+      return
+    }
+    try {
+      const permission = await window.Notification.requestPermission()
+      setNativeNotificationPermission(permission)
+    } catch (error) {
+      console.error('Unable to request browser notification permission:', error)
+      setNotificationSyncError('Impossible d’activer les alertes dans ce navigateur.')
+    }
+  }
+
+  function markBusinessNotificationRead(notification) {
+    const updated = businessNotificationsRef.current.map((item) =>
+      item.id === notification.id ? { ...item, read: true } : item
+    )
+    businessNotificationsRef.current = updated
+    setBusinessNotifications(updated)
+    try {
+      const storageKey = `maryline_crm_notifications_v1_${String(activeMemberId).toLowerCase()}`
+      const saved = JSON.parse(window.localStorage.getItem(storageKey) || '{}')
+      window.localStorage.setItem(storageKey, JSON.stringify({ ...saved, items: updated }))
+    } catch (error) {
+      console.error('Unable to save CRM notification state:', error)
+      setNotificationSyncError('Le statut de lecture ne peut pas être conservé sur cet appareil.')
+    }
+  }
+
+  function markAllBusinessNotificationsRead() {
+    const updated = businessNotificationsRef.current.map((item) => ({ ...item, read: true }))
+    businessNotificationsRef.current = updated
+    setBusinessNotifications(updated)
+    try {
+      const storageKey = `maryline_crm_notifications_v1_${String(activeMemberId).toLowerCase()}`
+      const saved = JSON.parse(window.localStorage.getItem(storageKey) || '{}')
+      window.localStorage.setItem(storageKey, JSON.stringify({ ...saved, items: updated }))
+    } catch (error) {
+      console.error('Unable to save CRM notification state:', error)
+      setNotificationSyncError('Le statut de lecture ne peut pas être conservé sur cet appareil.')
+    }
+  }
 
   useEffect(() => {
     function handleOutsideClick(e) {
@@ -139,6 +299,8 @@ export default function CrmShell({
   const resolvedLeadsCount = leadCount ?? counts.leadCount ?? leads.length ?? 0
   const resolvedOverdue = overdueCount ?? counts.overdueTasks ?? 0
   const teamUnread = teamSession?.unreadState?.totalUnread ?? counts.teamUnread ?? 0
+  const businessUnread = businessNotifications.filter((item) => !item.read).length
+  const totalNotificationUnread = teamUnread + businessUnread
   const inboxUnread = (counts.inboxUnread ?? 0) + teamUnread
   const messagesUnread = counts.messagesUnread ?? 0
   const meetingsUpcoming = counts.meetingsUpcoming ?? 0
@@ -675,16 +837,16 @@ export default function CrmShell({
                   type="button"
                   onClick={() => setNotifOpen((prev) => !prev)}
                   className="relative inline-flex items-center justify-center w-8 h-8 rounded-full liquid-glass-pill text-slate-700 hover:text-slate-950 accordee-transition"
-                  aria-label="Notifications équipe en direct"
+                  aria-label={`Notifications${totalNotificationUnread ? `, ${totalNotificationUnread} non lues` : ''}`}
                   aria-expanded={notifOpen}
                 >
                   <BellIcon className="w-4 h-4" />
-                  {teamUnread > 0 && (
+                  {totalNotificationUnread > 0 && (
                     <span
                       data-testid="shell-team-unread-badge"
                       className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-mono-num font-bold flex items-center justify-center shadow-sm"
                     >
-                      {teamUnread}
+                      {totalNotificationUnread > 99 ? '99+' : totalNotificationUnread}
                     </span>
                   )}
                 </button>
@@ -692,8 +854,8 @@ export default function CrmShell({
                 {notifOpen && (
                   <div
                     role="dialog"
-                    aria-label="Notifications de l’équipe"
-                    className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl liquid-glass-modal p-3 z-50 border border-white/80 shadow-2xl"
+                    aria-label="Notifications"
+                    className="absolute right-0 mt-2 w-80 sm:w-96 max-h-[80vh] overflow-y-auto rounded-2xl liquid-glass-modal p-3 z-50 border border-white/80 shadow-2xl accordee-scroll"
                   >
                     <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-900/[0.07]">
                       <div>
@@ -701,13 +863,18 @@ export default function CrmShell({
                           Notifications · {teamSession?.activeMember?.shortName || 'Équipe'}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          {teamUnread > 0 ? `${teamUnread} message${teamUnread > 1 ? 's' : ''} non lu${teamUnread > 1 ? 's' : ''}` : 'Tout est à jour'}
+                          {totalNotificationUnread > 0
+                            ? `${totalNotificationUnread} notification${totalNotificationUnread > 1 ? 's' : ''} non lue${totalNotificationUnread > 1 ? 's' : ''}`
+                            : 'Tout est à jour'}
                         </div>
                       </div>
-                      {teamUnread > 0 && (
+                      {totalNotificationUnread > 0 && (
                         <button
                           type="button"
-                          onClick={() => teamSession?.markTeamRead({ markAllRead: true })}
+                          onClick={() => {
+                            if (teamUnread > 0) teamSession?.markTeamRead({ markAllRead: true })
+                            markAllBusinessNotificationsRead()
+                          }}
                           className="text-[11px] font-medium text-emerald-700 hover:text-emerald-900 px-2 py-1 rounded-lg hover:bg-emerald-50"
                         >
                           Tout lire
@@ -715,13 +882,13 @@ export default function CrmShell({
                       )}
                     </div>
 
-                    <div className="max-h-72 overflow-y-auto divide-y divide-slate-900/[0.05] my-1 accordee-scroll">
-                      {(teamSession?.notifications || []).length === 0 ? (
-                        <div className="py-6 text-center text-[12px] text-slate-500">
-                          Aucune notification d’équipe pour le moment.
+                    {(teamSession?.notifications || []).length > 0 && (
+                      <section className="pt-2">
+                        <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                          Messages de l’équipe
                         </div>
-                      ) : (
-                        teamSession.notifications.slice(0, 8).map((notif) => (
+                        <div className="max-h-52 overflow-y-auto divide-y divide-slate-900/[0.05] accordee-scroll">
+                          {teamSession.notifications.slice(0, 8).map((notif) => (
                           <button
                             key={notif.id}
                             type="button"
@@ -755,7 +922,80 @@ export default function CrmShell({
                               </p>
                             </div>
                           </button>
-                        ))
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
+                    <section className="pt-2">
+                      <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                        Activité et rappels du CRM
+                      </div>
+                      {businessNotifications.length === 0 ? (
+                        <div className="px-2.5 py-3 text-[11.5px] text-slate-500">
+                          Les nouvelles ventes, messages, rendez-vous et relances apparaîtront ici.
+                        </div>
+                      ) : (
+                        <div className="max-h-60 overflow-y-auto divide-y divide-slate-900/[0.05] accordee-scroll">
+                          {businessNotifications.slice(0, 12).map((notification) => (
+                            <button
+                              key={notification.id}
+                              type="button"
+                              onClick={() => {
+                                markBusinessNotificationRead(notification)
+                                setNotifOpen(false)
+                                if (notification.href) router.push(notification.href)
+                              }}
+                              className={`w-full text-left px-2.5 py-2.5 rounded-xl flex items-start gap-2.5 accordee-transition ${
+                                notification.read ? 'hover:bg-white/60 opacity-75' : 'bg-amber-50/75 hover:bg-amber-50'
+                              }`}
+                            >
+                              <span className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${notification.read ? 'bg-slate-300' : 'bg-amber-500'}`} />
+                              <span className="min-w-0 flex-1">
+                                <span className="flex items-center justify-between gap-2">
+                                  <span className="text-[12px] font-semibold text-slate-900 truncate">
+                                    {notification.title}
+                                  </span>
+                                  <span className="text-[10.5px] text-slate-400 shrink-0">
+                                    {formatRelativeActivity(notification.createdAt)}
+                                  </span>
+                                </span>
+                                <span className="block text-[11.5px] text-slate-600 line-clamp-2 mt-0.5">
+                                  {notification.body}
+                                </span>
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+
+                    <div className="mt-2 pt-2 border-t border-slate-900/[0.07]">
+                      {nativeNotificationPermission === 'default' ? (
+                        <button
+                          type="button"
+                          onClick={enableBrowserNotifications}
+                          className="w-full h-8 rounded-xl liquid-glass-pill text-slate-700 text-[11.5px] font-medium hover:bg-white/70"
+                        >
+                          Activer les alertes sur cet appareil
+                        </button>
+                      ) : nativeNotificationPermission === 'granted' ? (
+                        <p className="px-2 text-[10.5px] text-emerald-700">
+                          Alertes de cet appareil activées
+                        </p>
+                      ) : nativeNotificationPermission === 'denied' ? (
+                        <p className="px-2 text-[10.5px] text-slate-500">
+                          Autorisez les notifications dans les réglages du navigateur pour recevoir les alertes système.
+                        </p>
+                      ) : (
+                        <p className="px-2 text-[10.5px] text-slate-500">
+                          Les alertes apparaissent ici tant que le CRM est ouvert.
+                        </p>
+                      )}
+                      {notificationSyncError && (
+                        <p role="status" className="px-2 mt-1 text-[10.5px] text-rose-700">
+                          {notificationSyncError}
+                        </p>
                       )}
                     </div>
 

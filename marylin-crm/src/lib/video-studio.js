@@ -70,10 +70,20 @@ export function generateFallbackFashionHooks(product = {}) {
   }
   hooks.push(
     `Coupe impeccable · ${category} signature`,
-    `L’élégance du quotidien · Stock limité`,
-    `Pièce phare ${name.split(' ').slice(0, 3).join(' ')} · Dispo maintenant`
+    'L’élégance du quotidien',
+    `Pièce phare ${name.split(' ').slice(0, 3).join(' ')} · À découvrir`
   )
   return Array.from(new Set(hooks)).slice(0, 3)
+}
+
+export function generateFallbackFashionCampaignHooks(products = []) {
+  const count = Array.isArray(products) ? products.length : 0
+  const hooks = [
+    'Découvrez les nouveautés du moment',
+    count > 1 ? `${count} pièces, un seul coup de cœur` : 'Des pièces choisies pour vous',
+    'Trouvez votre prochain look préféré',
+  ]
+  return hooks.slice(0, 3)
 }
 
 export function buildSocialVideoCaption(product = {}, brand = {}, hook = '') {
@@ -100,6 +110,26 @@ export function buildSocialVideoCaption(product = {}, brand = {}, hook = '') {
   ].filter((line) => line !== null)
 
   return lines.join('\n')
+}
+
+export function buildSocialCampaignCaption(products = [], brand = {}, hook = '') {
+  const boutiqueName = String(brand?.boutiqueName || 'MARYLINE').trim()
+  const boutiqueSubtitle = String(brand?.boutiqueSubtitle || 'FP ONLINE STORE').trim()
+  const businessPhone = String(brand?.businessPhone || '').trim()
+  const productLines = (Array.isArray(products) ? products : []).map((product) => (
+    `• ${String(product?.name || 'Article').trim()} — ${formatCfa(product?.price || 0)}`
+  ))
+
+  return [
+    `✨ Notre sélection ${boutiqueName} · ${boutiqueSubtitle}`,
+    hook ? `« ${hook.trim()} »` : null,
+    ...productLines,
+    businessPhone
+      ? `📲 Commandez sur WhatsApp : ${businessPhone}`
+      : '📲 Écrivez-nous sur WhatsApp pour commander.',
+    '',
+    '#Mode #Lookbook #Style #FPOnlineStore #Maryline',
+  ].filter((line) => line !== null).join('\n')
 }
 
 export function buildVideoMarketingPlan(product = {}, options = {}) {
@@ -137,7 +167,9 @@ export function buildVideoMarketingPlan(product = {}, options = {}) {
     category: String(product?.category || 'Collection').trim(),
     sku: String(product?.sku || '').trim(),
     priceText: formatCfa(product?.price || 0),
-    sizesText: extractSizesPart(product?.variants || ''),
+    sizesText: String(product?.variants || '').trim()
+      ? extractSizesPart(product.variants)
+      : '',
     hookText:
       String(options.hookText || '').trim() ||
       generateFallbackFashionHooks(product)[0],
@@ -147,14 +179,74 @@ export function buildVideoMarketingPlan(product = {}, options = {}) {
   }
 }
 
-export function pickSupportedVideoMimeType(mediaRecorderGlobal = globalThis?.MediaRecorder) {
-  const candidates = [
-    { mimeType: 'video/mp4;codecs=avc1.42E01E', extension: 'mp4' },
-    { mimeType: 'video/mp4', extension: 'mp4' },
-    { mimeType: 'video/webm;codecs=vp9', extension: 'webm' },
-    { mimeType: 'video/webm;codecs=vp8', extension: 'webm' },
-    { mimeType: 'video/webm', extension: 'webm' },
-  ]
+export function buildVideoCampaignPlan(products = [], options = {}) {
+  const selectedProducts = Array.isArray(products) ? products.filter(Boolean) : []
+  if (selectedProducts.length === 0) return null
+
+  const style = getVideoStylePreset(options.styleId)
+  const slides = selectedProducts.map((product, index) => {
+    const photo = normalizeProductPhotos(product?.photos, product?.variants)[0]
+    return {
+      id: `campaign-${product.id ?? index}`,
+      url: photo?.url || '',
+      colorName: photo?.colorName || product?.name || 'Sélection boutique',
+      colorHex: photo?.colorHex || '#D6C3A5',
+      productName: String(product?.name || 'Article').trim(),
+      category: String(product?.category || 'Collection').trim(),
+      priceText: formatCfa(product?.price || 0),
+      sizesText: String(product?.variants || '').trim()
+        ? extractSizesPart(product.variants)
+        : '',
+    }
+  })
+
+  const introDuration = style.id === 'drop' ? 0.85 : 1.15
+  const perSlideDuration = style.id === 'drop' ? 2.1 : 2.55
+  const outroDuration = style.id === 'drop' ? 2.2 : 2.5
+  const totalDuration = Number((introDuration + slides.length * perSlideDuration + outroDuration).toFixed(2))
+  const lowestPrice = Math.min(...selectedProducts.map((product) => Number(product.price) || 0))
+
+  return {
+    width: 1080,
+    height: 1920,
+    fps: 30,
+    style,
+    slides,
+    introDuration,
+    perSlideDuration,
+    outroDuration,
+    totalDuration,
+    isCampaign: true,
+    campaignCount: selectedProducts.length,
+    productName: 'Sélection du moment',
+    category: 'Collection',
+    priceText: lowestPrice > 0 ? `À partir de ${formatCfa(lowestPrice)}` : 'Découvrez la sélection',
+    hookText: String(options.hookText || '').trim() || 'Découvrez nos nouveautés',
+    boutiqueName: String(options.boutiqueName || 'MARYLINE').trim(),
+    boutiqueSubtitle: String(options.boutiqueSubtitle || 'FP ONLINE STORE').trim(),
+    businessPhone: String(options.businessPhone || '').trim(),
+  }
+}
+
+export function pickSupportedVideoMimeType(
+  mediaRecorderGlobal = globalThis?.MediaRecorder,
+  hasAudio = false
+) {
+  const candidates = hasAudio
+    ? [
+        { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', extension: 'mp4' },
+        { mimeType: 'video/mp4', extension: 'mp4' },
+        { mimeType: 'video/webm;codecs=vp9,opus', extension: 'webm' },
+        { mimeType: 'video/webm;codecs=vp8,opus', extension: 'webm' },
+        { mimeType: 'video/webm', extension: 'webm' },
+      ]
+    : [
+        { mimeType: 'video/mp4;codecs=avc1.42E01E', extension: 'mp4' },
+        { mimeType: 'video/mp4', extension: 'mp4' },
+        { mimeType: 'video/webm;codecs=vp9', extension: 'webm' },
+        { mimeType: 'video/webm;codecs=vp8', extension: 'webm' },
+        { mimeType: 'video/webm', extension: 'webm' },
+      ]
   if (!mediaRecorderGlobal || typeof mediaRecorderGlobal.isTypeSupported !== 'function') {
     return { mimeType: '', extension: 'webm' }
   }
@@ -410,7 +502,9 @@ export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedIma
     ctx.font = `700 ${Math.round(20 * S)}px "IBM Plex Mono", monospace`
     ctx.textBaseline = 'middle'
     ctx.textAlign = 'left'
-    const tickerStr = `NEW DROP  •  ${plan.boutiqueSubtitle}  •  STOCK LIMITÉ  •  ${plan.priceText}  •  `
+    const tickerStr = plan.isCampaign
+      ? `SÉLECTION  •  ${plan.boutiqueSubtitle}  •  ${plan.campaignCount} ARTICLES  •  `
+      : `NOUVELLE SÉLECTION  •  ${plan.boutiqueSubtitle}  •  ${plan.priceText}  •  `
     const loopW = ctx.measureText(tickerStr).width
     const offset = -((t * 140 * S) % loopW)
     for (let x = offset; x < width + loopW; x += loopW) {
@@ -481,7 +575,7 @@ export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedIma
       const silhouetteScale = 1 + localProgress * 0.06
       drawStudioGarmentOnCanvas(
         ctx,
-        plan.category,
+        slide.category || plan.category,
         slide.colorHex || '#D6C3A5',
         stageX + stageW / 2,
         stageY + stageH * 0.46,
@@ -542,7 +636,8 @@ export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedIma
   }
 
   // Price floating tag at top-right of photo
-  const priceTagW = Math.max(250 * S, ctx.measureText(plan.priceText).width + 76 * S)
+  const activePriceText = plan.isCampaign ? activeSlide?.priceText || plan.priceText : plan.priceText
+  const priceTagW = Math.max(250 * S, ctx.measureText(activePriceText).width + 76 * S)
   const priceTagH = 68 * S
   const priceTagX = stageX + stageW - priceTagW - 28 * S
   const priceTagY = stageY + 28 * S
@@ -552,7 +647,7 @@ export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedIma
   ctx.textAlign = 'center'
   ctx.fillStyle = style.pillText
   ctx.font = `700 ${Math.round(30 * S)}px "IBM Plex Mono", monospace`
-  ctx.fillText(plan.priceText, priceTagX + priceTagW / 2, priceTagY + priceTagH / 2 + 1 * S)
+  ctx.fillText(activePriceText, priceTagX + priceTagW / 2, priceTagY + priceTagH / 2 + 1 * S)
 
   ctx.restore() // end clip
 
@@ -609,7 +704,8 @@ export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedIma
   ctx.textBaseline = 'top'
   ctx.fillStyle = style.textPrimary
   ctx.font = `700 ${Math.round(48 * S)}px "Outfit", system-ui, sans-serif`
-  const nameLines = wrapTextLines(ctx, plan.productName, infoW - 72 * S, 2)
+  const activeProductName = plan.isCampaign ? activeSlide?.productName || plan.productName : plan.productName
+  const nameLines = wrapTextLines(ctx, activeProductName, infoW - 72 * S, 2)
   nameLines.forEach((line, idx) => {
     ctx.fillText(line, width / 2, infoY + (42 + idx * 54) * S)
   })
@@ -627,7 +723,13 @@ export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedIma
   const metaY = infoY + 276 * S
   ctx.fillStyle = style.textSecondary
   ctx.font = `600 ${Math.round(25 * S)}px "Manrope", system-ui, sans-serif`
-  ctx.fillText(`Tailles : ${plan.sizesText}`, width / 2, metaY)
+  const activeSizesText = plan.isCampaign ? activeSlide?.sizesText : plan.sizesText
+  const metaText = activeSizesText
+    ? `Tailles : ${activeSizesText}`
+    : plan.isCampaign
+      ? activeSlide?.category || 'Collection'
+      : 'Collection boutique'
+  ctx.fillText(metaText, width / 2, metaY)
 
   // Bottom CTA pill inside info card
   const ctaW = 540 * S
@@ -641,7 +743,9 @@ export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedIma
   ctx.textBaseline = 'middle'
   ctx.fillStyle = style.pillText
   ctx.font = `700 ${Math.round(26 * S)}px "Manrope", system-ui, sans-serif`
-  const ctaText = plan.businessPhone
+  const ctaText = plan.isCampaign
+    ? 'Écrivez-nous sur WhatsApp'
+    : plan.businessPhone
     ? `Commander sur WhatsApp · ${plan.businessPhone}`
     : `Commander maintenant · ${plan.priceText}`
   ctx.fillText(ctaText, width / 2, ctaY + ctaH / 2)
@@ -687,12 +791,15 @@ export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedIma
 
     // Big Price Highlight
     ctx.fillStyle = style.textPrimary
-    ctx.font = `700 ${Math.round(74 * S)}px "IBM Plex Mono", monospace`
+    ctx.font = `700 ${Math.round((plan.isCampaign ? 48 : 74) * S)}px "IBM Plex Mono", monospace`
     ctx.fillText(plan.priceText, width / 2, modalY + 356 * S)
 
     ctx.fillStyle = style.textSecondary
     ctx.font = `600 ${Math.round(28 * S)}px "Manrope", system-ui, sans-serif`
-    const outroProductLines = wrapTextLines(ctx, `${plan.productName} · ${plan.sizesText}`, modalW - 80 * S, 1)
+    const outroProductText = plan.isCampaign
+      ? `${plan.campaignCount} articles sélectionnés`
+      : `${plan.productName} · ${plan.sizesText}`
+    const outroProductLines = wrapTextLines(ctx, outroProductText, modalW - 80 * S, 1)
     ctx.fillText(outroProductLines[0] || plan.productName, width / 2, modalY + 436 * S)
 
     // WhatsApp CTA Pill

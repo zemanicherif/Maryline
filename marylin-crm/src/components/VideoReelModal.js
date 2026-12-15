@@ -13,8 +13,11 @@ import {
 } from './Icons'
 import {
   VIDEO_STYLE_PRESETS,
+  buildSocialCampaignCaption,
   buildSocialVideoCaption,
+  buildVideoCampaignPlan,
   buildVideoMarketingPlan,
+  generateFallbackFashionCampaignHooks,
   generateFallbackFashionHooks,
   pickSupportedVideoMimeType,
   renderVideoFrame,
@@ -68,6 +71,7 @@ function toSafeSlug(name = '') {
 
 export default function VideoReelModal({
   product,
+  catalogProducts = [],
   brand = {},
   onClose,
 }) {
@@ -77,12 +81,20 @@ export default function VideoReelModal({
   const elapsedRef = useRef(0)
 
   const [styleId, setStyleId] = useState('editorial')
+  const [selectedProductIds, setSelectedProductIds] = useState(
+    product?.id == null ? [] : [String(product.id)]
+  )
   const [hookText, setHookText] = useState('')
   const [hookSuggestions, setHookSuggestions] = useState([])
   const [loadingHooks, setLoadingHooks] = useState(false)
+  const [hookError, setHookError] = useState('')
   const [playing, setPlaying] = useState(true)
   const [loadedImages, setLoadedImages] = useState({})
   const [imagesReady, setImagesReady] = useState(false)
+  const [musicMode, setMusicMode] = useState('studio')
+  const [musicFile, setMusicFile] = useState(null)
+  const [musicFileUrl, setMusicFileUrl] = useState('')
+  const [musicError, setMusicError] = useState('')
 
   const [exporting, setExporting] = useState(false)
   const [exportProgress, setExportProgress] = useState(0)
@@ -90,27 +102,55 @@ export default function VideoReelModal({
   const [exportedVideo, setExportedVideo] = useState(null) // { url, filename, extension }
   const [copiedCaption, setCopiedCaption] = useState(false)
 
+  const availableProducts = useMemo(() => {
+    const items = Array.isArray(catalogProducts) ? catalogProducts : []
+    if (!product || items.some((item) => String(item.id) === String(product.id))) return items
+    return [product, ...items]
+  }, [catalogProducts, product])
+
+  const selectedProducts = useMemo(
+    () => availableProducts.filter((item) => selectedProductIds.includes(String(item.id))),
+    [availableProducts, selectedProductIds]
+  )
+  const selectedProductKey = selectedProducts.map((item) => String(item.id)).join('|')
+  const activeProduct = selectedProducts[0] || product
+
   useEffect(() => {
     if (!product) return undefined
     const defaults = generateFallbackFashionHooks(product)
+    setSelectedProductIds([String(product.id)])
     setHookSuggestions(defaults)
     setHookText(defaults[0] || '')
+    setHookError('')
     setExportError('')
     setExportProgress(0)
     setPlaying(true)
+    setMusicMode('studio')
+    setMusicFile(null)
+    setMusicError('')
     elapsedRef.current = 0
     setExportedVideo((prev) => {
       if (prev?.url) URL.revokeObjectURL(prev.url)
       return null
     })
+  }, [product?.id])
+
+  useEffect(() => {
+    if (selectedProducts.length === 0) {
+      setLoadedImages({})
+      setImagesReady(false)
+      return undefined
+    }
 
     let cancelled = false
     setImagesReady(false)
     const urls = Array.from(
       new Set(
-        (Array.isArray(product.photos) ? product.photos : [])
-          .map((p) => String(p?.url || '').trim())
-          .filter(Boolean)
+        selectedProducts.flatMap((item) =>
+          (Array.isArray(item.photos) ? item.photos : [])
+            .map((photo) => String(photo?.url || '').trim())
+            .filter(Boolean)
+        )
       )
     )
 
@@ -127,7 +167,18 @@ export default function VideoReelModal({
     return () => {
       cancelled = true
     }
-  }, [product?.id])
+  }, [selectedProductKey])
+
+  useEffect(() => {
+    if (!musicFile) {
+      setMusicFileUrl('')
+      return undefined
+    }
+
+    const url = URL.createObjectURL(musicFile)
+    setMusicFileUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [musicFile])
 
   useEffect(() => {
     return () => {
@@ -147,22 +198,31 @@ export default function VideoReelModal({
   }, [product, exporting, onClose])
 
   const plan = useMemo(
-    () =>
-      product
-        ? buildVideoMarketingPlan(product, {
-            styleId,
-            hookText,
-            boutiqueName: brand?.boutiqueName || 'MARYLINE',
-            boutiqueSubtitle: brand?.boutiqueSubtitle || 'FP ONLINE STORE',
-            businessPhone: brand?.businessPhone || '',
-          })
-        : null,
-    [product, styleId, hookText, brand?.boutiqueName, brand?.boutiqueSubtitle, brand?.businessPhone]
+    () => {
+      if (selectedProducts.length === 0) return null
+      const options = {
+        styleId,
+        hookText,
+        boutiqueName: brand?.boutiqueName || 'MARYLINE',
+        boutiqueSubtitle: brand?.boutiqueSubtitle || 'FP ONLINE STORE',
+        businessPhone: brand?.businessPhone || '',
+      }
+      return selectedProducts.length > 1
+        ? buildVideoCampaignPlan(selectedProducts, options)
+        : buildVideoMarketingPlan(selectedProducts[0], options)
+    },
+    [selectedProducts, styleId, hookText, brand?.boutiqueName, brand?.boutiqueSubtitle, brand?.businessPhone]
   )
 
   const socialCaption = useMemo(
-    () => (product ? buildSocialVideoCaption(product, brand, hookText) : ''),
-    [product, brand, hookText]
+    () => (
+      selectedProducts.length > 1
+        ? buildSocialCampaignCaption(selectedProducts, brand, hookText)
+        : activeProduct
+          ? buildSocialVideoCaption(activeProduct, brand, hookText)
+          : ''
+    ),
+    [selectedProducts, activeProduct, brand, hookText]
   )
 
   // Live 9:16 preview loop
@@ -193,31 +253,89 @@ export default function VideoReelModal({
   }, [plan, playing, loadedImages])
 
   async function handleSuggestAiHook() {
-    if (!product || loadingHooks) return
+    if (!activeProduct || loadingHooks) return
     setLoadingHooks(true)
+    setHookError('')
     try {
       const res = await authFetch('/api/ai/video-hook', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ product }),
+        body: JSON.stringify({
+          ...(selectedProducts.length > 1
+            ? {
+                products: selectedProducts.map(({ name, category, price, description, variants }) => ({
+                  name, category, price, description, variants,
+                })),
+              }
+            : { product: activeProduct }),
+        }),
       })
-      if (res.ok) {
-        const data = await res.json()
-        const hooks = Array.isArray(data.hooks) ? data.hooks : []
-        if (hooks.length > 0) {
-          setHookSuggestions(hooks)
-          const next = hooks.find((h) => h !== hookText) || hooks[0]
-          setHookText(next)
-        }
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Impossible de créer une accroche.')
+      const hooks = Array.isArray(data.hooks) ? data.hooks : []
+      if (hooks.length > 0) {
+        setHookSuggestions(hooks)
+        const next = hooks.find((h) => h !== hookText) || hooks[0]
+        setHookText(next)
       }
+    } catch (error) {
+      console.error('Video hook generation failed:', error)
+      setHookError(error.message || 'Impossible de créer une accroche.')
     } finally {
       setLoadingHooks(false)
     }
   }
 
+  function toggleProductSelection(productId) {
+    const id = String(productId)
+    const isSelected = selectedProductIds.includes(id)
+    if (isSelected && selectedProductIds.length === 1) return
+
+    const nextIds = isSelected
+      ? selectedProductIds.filter((selectedId) => selectedId !== id)
+      : [...selectedProductIds, id]
+    const nextProducts = availableProducts.filter((item) => nextIds.includes(String(item.id)))
+    const defaults = nextProducts.length > 1
+      ? generateFallbackFashionCampaignHooks(nextProducts)
+      : generateFallbackFashionHooks(nextProducts[0] || product || {})
+
+    setSelectedProductIds(nextIds)
+    setHookSuggestions(defaults)
+    setHookText(defaults[0] || '')
+    setHookError('')
+    setExportError('')
+    setExportedVideo((previous) => {
+      if (previous?.url) URL.revokeObjectURL(previous.url)
+      return null
+    })
+    setPlaying(true)
+    elapsedRef.current = 0
+  }
+
+  function handleMusicFileChange(event) {
+    const file = event.target.files?.[0] || null
+    setMusicError('')
+    if (!file) {
+      setMusicFile(null)
+      return
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      setMusicError('Le fichier audio doit faire moins de 25 Mo.')
+      setMusicFile(null)
+      return
+    }
+    if (!file.type.startsWith('audio/') && !/\.(mp3|wav|m4a|aac|ogg)$/i.test(file.name)) {
+      setMusicError('Choisis un fichier audio MP3, WAV, M4A, AAC ou OGG.')
+      setMusicFile(null)
+      return
+    }
+    setMusicFile(file)
+  }
+
   async function handleExportVideo() {
     if (!plan || exporting) return
     setExportError('')
+    setMusicError('')
 
     const offscreen = document.createElement('canvas')
     offscreen.width = plan.width // 1080
@@ -231,71 +349,109 @@ export default function VideoReelModal({
       return
     }
 
-    const { mimeType, extension } = pickSupportedVideoMimeType(MediaRecorder)
     const chunks = []
     let recorder
+    let stream
+    let videoStream
+    let audioContext
+    let audioSource
+    let recordingFinished
+    const hasAudio = musicMode !== 'none'
 
-    try {
-      const stream = offscreen.captureStream(plan.fps)
-      const options = {
-        videoBitsPerSecond: 6_500_000,
-        ...(mimeType ? { mimeType } : {}),
-      }
-      recorder = new MediaRecorder(stream, options)
-    } catch (err) {
-      setExportError(`Impossible de démarrer l’export vidéo : ${err?.message || 'erreur navigateur'}`)
+    if (musicMode === 'upload' && !musicFile) {
+      setMusicError('Ajoute un fichier audio avant de créer la vidéo.')
       return
     }
 
     setExporting(true)
     setExportProgress(1)
-
-    recorder.ondataavailable = (event) => {
-      if (event.data && event.data.size > 0) {
-        chunks.push(event.data)
-      }
-    }
-
-    const recordingFinished = new Promise((resolve, reject) => {
-      recorder.onstop = () => {
-        const finalType = mimeType || 'video/webm'
-        const blob = new Blob(chunks, { type: finalType })
-        resolve(blob)
-      }
-      recorder.onerror = (event) => {
-        reject(event?.error || new Error('Erreur pendant l’encodage vidéo.'))
-      }
+    setExportedVideo((previous) => {
+      if (previous?.url) URL.revokeObjectURL(previous.url)
+      return null
     })
-
-    // Draw initial frame before starting recorder
-    renderVideoFrame(ctx, offscreen.width, offscreen.height, plan, 0, loadedImages)
-    recorder.start(250)
-
-    const startTime = performance.now()
-    const totalMs = plan.totalDuration * 1000
-
-    await new Promise((resolve) => {
-      const renderStep = (now) => {
-        const elapsedMs = now - startTime
-        const elapsedSec = Math.min(plan.totalDuration, elapsedMs / 1000)
-        renderVideoFrame(ctx, offscreen.width, offscreen.height, plan, elapsedSec, loadedImages)
-        setExportProgress(Math.min(99, Math.round((elapsedMs / totalMs) * 100)))
-
-        if (elapsedMs < totalMs) {
-          window.requestAnimationFrame(renderStep)
-        } else {
-          // Hold final CTA frame briefly for clean ending
-          window.setTimeout(resolve, 180)
-        }
-      }
-      window.requestAnimationFrame(renderStep)
-    })
-
     try {
+      videoStream = offscreen.captureStream(plan.fps)
+      const audioTracks = []
+      if (hasAudio) {
+        const AudioContextConstructor = window.AudioContext || window.webkitAudioContext
+        if (!AudioContextConstructor) {
+          throw new Error('Ce navigateur ne permet pas de mélanger la musique à la vidéo.')
+        }
+
+        audioContext = new AudioContextConstructor()
+        const audioDestination = audioContext.createMediaStreamDestination()
+        const audioData = musicMode === 'studio'
+          ? await fetch('/assets/studio-music-loop.wav').then(async (response) => {
+              if (!response.ok) throw new Error('La musique du studio n’a pas pu être chargée.')
+              return response.arrayBuffer()
+            })
+          : await musicFile.arrayBuffer()
+        const audioBuffer = await audioContext.decodeAudioData(audioData)
+        audioSource = audioContext.createBufferSource()
+        audioSource.buffer = audioBuffer
+        audioSource.loop = true
+        const volume = audioContext.createGain()
+        volume.gain.value = 0.72
+        audioSource.connect(volume)
+        volume.connect(audioDestination)
+        await audioContext.resume()
+        audioSource.start()
+        audioTracks.push(...audioDestination.stream.getAudioTracks())
+      }
+      stream = new MediaStream([
+        ...videoStream.getVideoTracks(),
+        ...audioTracks,
+      ])
+      const { mimeType, extension } = pickSupportedVideoMimeType(MediaRecorder, hasAudio)
+      const options = {
+        videoBitsPerSecond: 6_500_000,
+        ...(hasAudio ? { audioBitsPerSecond: 128_000 } : {}),
+        ...(mimeType ? { mimeType } : {}),
+      }
+      recorder = new MediaRecorder(stream, options)
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) chunks.push(event.data)
+      }
+
+      recordingFinished = new Promise((resolve, reject) => {
+        recorder.onstop = () => {
+          const finalType = mimeType || recorder.mimeType || 'video/webm'
+          resolve(new Blob(chunks, { type: finalType }))
+        }
+        recorder.onerror = (event) => {
+          reject(event?.error || new Error('Erreur pendant l’encodage vidéo.'))
+        }
+      })
+
+      renderVideoFrame(ctx, offscreen.width, offscreen.height, plan, 0, loadedImages)
+      recorder.start(250)
+
+      const startTime = performance.now()
+      const totalMs = plan.totalDuration * 1000
+
+      await new Promise((resolve) => {
+        const renderStep = (now) => {
+          const elapsedMs = now - startTime
+          const elapsedSec = Math.min(plan.totalDuration, elapsedMs / 1000)
+          renderVideoFrame(ctx, offscreen.width, offscreen.height, plan, elapsedSec, loadedImages)
+          setExportProgress(Math.min(99, Math.round((elapsedMs / totalMs) * 100)))
+
+          if (elapsedMs < totalMs) {
+            window.requestAnimationFrame(renderStep)
+          } else {
+            window.setTimeout(resolve, 180)
+          }
+        }
+        window.requestAnimationFrame(renderStep)
+      })
       recorder.stop()
       const blob = await recordingFinished
+      if (!blob.size) throw new Error('La vidéo créée est vide. Essaie un autre format audio.')
       const url = URL.createObjectURL(blob)
-      const filename = `${toSafeSlug(plan.boutiqueName)}-${toSafeSlug(plan.productName)}-reel.${extension}`
+      const videoLabel = plan.isCampaign
+        ? `${plan.campaignCount}-articles`
+        : toSafeSlug(plan.productName)
+      const filename = `${toSafeSlug(plan.boutiqueName)}-${videoLabel}-reel.${extension}`
 
       setExportedVideo((prev) => {
         if (prev?.url) URL.revokeObjectURL(prev.url)
@@ -311,8 +467,35 @@ export default function VideoReelModal({
       anchor.click()
       document.body.removeChild(anchor)
     } catch (err) {
+      console.error('Video export failed:', err)
       setExportError(err?.message || 'L’export de la vidéo a échoué.')
     } finally {
+      if (recorder && recorder.state !== 'inactive') {
+        try {
+          recorder.stop()
+        } catch (error) {
+          console.error('Unable to stop failed video export:', error)
+        }
+      }
+      if (audioSource) {
+        try {
+          audioSource.stop()
+        } catch (error) {
+          console.error('Unable to stop video soundtrack:', error)
+        }
+      }
+      if (stream) {
+        stream.getTracks().forEach((track) => track.stop())
+      } else {
+        videoStream?.getTracks().forEach((track) => track.stop())
+      }
+      if (audioContext && audioContext.state !== 'closed') {
+        try {
+          await audioContext.close()
+        } catch (error) {
+          console.error('Unable to close video soundtrack context:', error)
+        }
+      }
       setExporting(false)
     }
   }
@@ -332,7 +515,7 @@ export default function VideoReelModal({
 
   return createPortal(
     <AnimatePresence>
-      {product && plan && (
+      {activeProduct && plan && (
         <motion.div
           key="video-reel-backdrop"
           initial={{ opacity: 0 }}
@@ -342,7 +525,9 @@ export default function VideoReelModal({
           className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-5 bg-slate-950/65 backdrop-blur-md"
           role="dialog"
           aria-modal="true"
-          aria-label={`Studio Vidéo 9:16 pour ${product.name}`}
+          aria-label={plan.isCampaign
+            ? `Studio Vidéo 9:16 pour ${selectedProducts.length} produits`
+            : `Studio Vidéo 9:16 pour ${activeProduct.name}`}
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !exporting) onClose?.()
           }}
@@ -363,7 +548,9 @@ export default function VideoReelModal({
                   <span>Studio Vidéo 9:16 · Reels, TikTok & Statut WhatsApp</span>
                 </div>
                 <h2 className="text-[17px] sm:text-[18px] font-semibold text-slate-900 truncate mt-0.5">
-                  {product.name} · {formatCfa(product.price)}
+                  {plan.isCampaign
+                    ? `${selectedProducts.length} produits sélectionnés`
+                    : `${activeProduct.name} · ${formatCfa(activeProduct.price)}`}
                 </h2>
               </div>
 
@@ -447,12 +634,46 @@ export default function VideoReelModal({
                 </div>
               </div>
 
-              {/* Right: Simple 3-step controls */}
+              {/* Right: Campaign controls */}
               <div className="md:col-span-7 space-y-4">
-                {/* 1. Style Picker */}
                 <div className="space-y-2">
                   <div className="text-[12.5px] font-semibold text-slate-900">
-                    1. Choisis l’ambiance visuelle
+                    1. Choisis les produits à présenter
+                  </div>
+                  <p className="text-[11.5px] text-slate-500">
+                    Une image principale et le prix du catalogue seront utilisés pour chaque produit.
+                  </p>
+                  <div className="max-h-36 overflow-y-auto rounded-xl border border-slate-200/80 bg-white/55 divide-y divide-slate-900/[0.05] accordee-scroll">
+                    {availableProducts.map((item) => {
+                      const checked = selectedProductIds.includes(String(item.id))
+                      return (
+                        <label
+                          key={item.id}
+                          className="flex items-center gap-2.5 px-3 py-2 cursor-pointer hover:bg-white/70"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={exporting || (checked && selectedProducts.length === 1)}
+                            onChange={() => toggleProductSelection(item.id)}
+                            className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                          />
+                          <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-slate-800">
+                            {item.name}
+                          </span>
+                          <span className="shrink-0 text-[11px] font-mono-num text-slate-500">
+                            {formatCfa(item.price)}
+                          </span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {/* 2. Style Picker */}
+                <div className="space-y-2">
+                  <div className="text-[12.5px] font-semibold text-slate-900">
+                    2. Choisis l’ambiance visuelle
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {VIDEO_STYLE_PRESETS.map((preset) => {
@@ -489,11 +710,11 @@ export default function VideoReelModal({
                   </div>
                 </div>
 
-                {/* 2. Marketing Hook */}
+                {/* 3. Marketing Hook */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <label htmlFor="video-hook-input" className="text-[12.5px] font-semibold text-slate-900">
-                      2. Accroche marketing affichée
+                      3. Accroche marketing affichée
                     </label>
                     <button
                       type="button"
@@ -511,9 +732,14 @@ export default function VideoReelModal({
                     disabled={exporting}
                     maxLength={70}
                     onChange={(e) => setHookText(e.target.value)}
-                    placeholder="Ex. Lin naturel respirant · Coupe atelier"
+                    placeholder={plan.isCampaign
+                      ? 'Ex. Découvrez nos nouveautés du moment'
+                      : 'Ex. Lin naturel respirant · Coupe atelier'}
                     className="w-full h-9 px-3 rounded-xl liquid-glass-input text-[13px] outline-none"
                   />
+                  {hookError && (
+                    <p role="status" className="text-[11.5px] text-rose-700">{hookError}</p>
+                  )}
                   {hookSuggestions.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       {hookSuggestions.map((suggestion) => (
@@ -535,13 +761,95 @@ export default function VideoReelModal({
                   )}
                 </div>
 
-                {/* 3. Export & Share */}
+                <div className="space-y-2">
+                  <div className="text-[12.5px] font-semibold text-slate-900">
+                    4. Choisis la musique (sans voix off)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {[
+                      { id: 'studio', label: 'Musique du studio' },
+                      { id: 'none', label: 'Sans musique' },
+                      { id: 'upload', label: 'Mon morceau' },
+                    ].map((option) => (
+                      <label
+                        key={option.id}
+                        className={`flex items-center gap-2 rounded-xl border p-2.5 text-[11.5px] font-medium cursor-pointer ${
+                          musicMode === option.id
+                            ? 'border-emerald-600 bg-emerald-50/80 text-emerald-900'
+                            : 'border-slate-200/80 bg-white/55 text-slate-700'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="video-music-mode"
+                          value={option.id}
+                          checked={musicMode === option.id}
+                          disabled={exporting}
+                          onChange={() => {
+                            setMusicMode(option.id)
+                            setMusicError('')
+                          }}
+                          className="text-emerald-600 focus:ring-emerald-500"
+                        />
+                        {option.label}
+                      </label>
+                    ))}
+                  </div>
+                  {musicMode === 'studio' && (
+                    <div className="space-y-1">
+                      <p className="text-[11px] text-slate-500">
+                        Instrumental original du studio. Écoute-le ici avant l’export.
+                      </p>
+                      <audio
+                        controls
+                        loop
+                        preload="metadata"
+                        src="/assets/studio-music-loop.wav"
+                        className="h-9 w-full"
+                      />
+                    </div>
+                  )}
+                  {musicMode === 'upload' && (
+                    <div className="space-y-1.5">
+                      <input
+                        type="file"
+                        accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg"
+                        disabled={exporting}
+                        onChange={handleMusicFileChange}
+                        aria-label="Importer une musique"
+                        className="block w-full text-[11.5px] text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:px-3 file:py-1.5 file:font-medium file:text-emerald-800"
+                      />
+                      {musicFile && musicFileUrl && (
+                        <div className="space-y-1">
+                          <p className="text-[11px] text-slate-500">{musicFile.name}</p>
+                          <audio
+                            controls
+                            loop
+                            preload="metadata"
+                            src={musicFileUrl}
+                            className="h-9 w-full"
+                          />
+                        </div>
+                      )}
+                      <p className="text-[10.5px] text-slate-500">
+                        MP3, WAV, M4A, AAC ou OGG · 25 Mo maximum · utilise un morceau autorisé pour la publicité.
+                      </p>
+                    </div>
+                  )}
+                  {musicError && (
+                    <p role="status" className="text-[11.5px] text-rose-700">{musicError}</p>
+                  )}
+                </div>
+
+                {/* 5. Export & Share */}
                 <div className="p-4 rounded-2xl liquid-glass-card space-y-3">
                   <div className="text-[12.5px] font-semibold text-slate-900">
-                    3. Exporter & publier en 1 clic
+                    5. Créer la vidéo publicitaire
                   </div>
                   <p className="text-[12px] text-slate-600">
-                    Inclut automatiquement vos {plan.slides.length} photo{plan.slides.length > 1 ? 's' : ''}/coloris, le tarif ({plan.priceText}), les tailles et la signature {plan.boutiqueName} · {plan.boutiqueSubtitle}.
+                    {plan.isCampaign
+                      ? `Montage de ${plan.campaignCount} produits, avec leurs prix du catalogue et la signature ${plan.boutiqueName} · ${plan.boutiqueSubtitle}.`
+                      : `Inclut automatiquement vos ${plan.slides.length} photo${plan.slides.length > 1 ? 's' : ''}/coloris, le tarif (${plan.priceText}), les tailles et la signature ${plan.boutiqueName} · ${plan.boutiqueSubtitle}.`}
                   </p>
 
                   {exporting && (
@@ -568,7 +876,7 @@ export default function VideoReelModal({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={exporting}
+                      disabled={exporting || !imagesReady || (musicMode === 'upload' && !musicFile)}
                       onClick={handleExportVideo}
                       data-testid="video-reel-export-btn"
                       className="inline-flex items-center gap-2 h-10 px-4 rounded-xl liquid-glass-btn-primary text-white text-[13px] font-semibold disabled:opacity-60"
