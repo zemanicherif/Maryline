@@ -504,3 +504,12 @@ export function WalletIcon({ className = 'w-4 h-4' }) {
   )
 }
 
+export function VideoReelIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <rect x="3" y="3.5" width="14" height="13" rx="2.5" />
+      <path d="M3 7.5h14M7.5 3.5l1.5 4M12 3.5l1.5 4" />
+      <path d="M8.5 10.2l4 2.3-4 2.3v-4.6Z" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}

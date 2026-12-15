@@ -1,0 +1,724 @@
+import { formatCfa } from './crm-metrics.js'
+import { extractSizesPart, normalizeProductPhotos } from './product-photos.js'
+
+export const VIDEO_STYLE_PRESETS = [
+  {
+    id: 'editorial',
+    name: 'Éditorial Showroom',
+    tagline: 'Lin & ivoire chic, reflets dorés',
+    bgTop: '#F8F5EE',
+    bgBottom: '#EAE2D3',
+    cardBg: 'rgba(255, 255, 255, 0.88)',
+    cardBorder: 'rgba(212, 175, 55, 0.45)',
+    textPrimary: '#0F172A',
+    textSecondary: '#475569',
+    accent: '#059669',
+    accentSoft: 'rgba(5, 150, 105, 0.12)',
+    gold: '#C59B43',
+    pillBg: 'rgba(15, 23, 42, 0.88)',
+    pillText: '#FFFFFF',
+    glowColor: 'rgba(16, 185, 129, 0.16)',
+  },
+  {
+    id: 'obsidian',
+    name: 'Émeraude Obsidienne',
+    tagline: 'Nuit luxe, verre dépoli émeraude',
+    bgTop: '#05120E',
+    bgBottom: '#0B231B',
+    cardBg: 'rgba(13, 33, 26, 0.78)',
+    cardBorder: 'rgba(167, 243, 208, 0.32)',
+    textPrimary: '#F8FAFC',
+    textSecondary: '#CBD5E1',
+    accent: '#34D399',
+    accentSoft: 'rgba(52, 211, 153, 0.16)',
+    gold: '#E5C158',
+    pillBg: 'rgba(16, 185, 129, 0.92)',
+    pillText: '#04140E',
+    glowColor: 'rgba(16, 185, 129, 0.28)',
+  },
+  {
+    id: 'drop',
+    name: 'Drop Dynamique',
+    tagline: 'Rythme Reels & TikTok énergique',
+    bgTop: '#0F172A',
+    bgBottom: '#064E3B',
+    cardBg: 'rgba(255, 255, 255, 0.12)',
+    cardBorder: 'rgba(52, 211, 153, 0.55)',
+    textPrimary: '#FFFFFF',
+    textSecondary: '#D1FAE5',
+    accent: '#10B981',
+    accentSoft: 'rgba(16, 185, 129, 0.22)',
+    gold: '#FBBF24',
+    pillBg: '#FBBF24',
+    pillText: '#0F172A',
+    glowColor: 'rgba(52, 211, 153, 0.30)',
+  },
+]
+
+export function getVideoStylePreset(styleId = 'editorial') {
+  return VIDEO_STYLE_PRESETS.find((s) => s.id === styleId) || VIDEO_STYLE_PRESETS[0]
+}
+
+export function generateFallbackFashionHooks(product = {}) {
+  const name = String(product?.name || 'Pièce signature').trim()
+  const category = String(product?.category || 'Collection').trim()
+  const desc = String(product?.description || '').trim()
+
+  const hooks = []
+  if (desc && desc.length <= 58) {
+    hooks.push(desc)
+  }
+  hooks.push(
+    `Coupe impeccable · ${category} signature`,
+    `L’élégance du quotidien · Stock limité`,
+    `Pièce phare ${name.split(' ').slice(0, 3).join(' ')} · Dispo maintenant`
+  )
+  return Array.from(new Set(hooks)).slice(0, 3)
+}
+
+export function buildSocialVideoCaption(product = {}, brand = {}, hook = '') {
+  const boutiqueName = String(brand?.boutiqueName || 'MARYLINE').trim()
+  const boutiqueSubtitle = String(brand?.boutiqueSubtitle || 'FP ONLINE STORE').trim()
+  const businessPhone = String(brand?.businessPhone || '').trim()
+  const name = String(product?.name || 'Nouvel arrivage').trim()
+  const priceLabel = formatCfa(product?.price || 0)
+  const sizes = extractSizesPart(product?.variants || '')
+  const slides = normalizeProductPhotos(product?.photos, product?.variants)
+  const colors = slides.map((s) => s.colorName).filter(Boolean).join(', ')
+
+  const lines = [
+    `✨ ${name} — ${boutiqueName} · ${boutiqueSubtitle}`,
+    hook ? `« ${hook.trim()} »` : null,
+    `💎 Prix : ${priceLabel}`,
+    sizes ? `📏 Tailles : ${sizes}` : null,
+    colors ? `🎨 Coloris : ${colors}` : null,
+    businessPhone
+      ? `📲 Commandez vite sur WhatsApp : ${businessPhone}`
+      : `📲 Commandez directement par message WhatsApp !`,
+    '',
+    '#ModeHomme #Lookbook #Style #FPOnlineStore #Maryline #OOTD',
+  ].filter((line) => line !== null)
+
+  return lines.join('\n')
+}
+
+export function buildVideoMarketingPlan(product = {}, options = {}) {
+  const style = getVideoStylePreset(options.styleId)
+  const rawSlides = normalizeProductPhotos(product?.photos, product?.variants)
+  const slides =
+    rawSlides.length > 0
+      ? rawSlides
+      : [
+          {
+            id: 'default-1',
+            url: '',
+            colorName: 'Édition Atelier',
+            colorHex: '#D6C3A5',
+          },
+        ]
+
+  const introDuration = style.id === 'drop' ? 0.85 : 1.15
+  const perSlideDuration = style.id === 'drop' ? 1.55 : 2.15
+  const outroDuration = style.id === 'drop' ? 1.85 : 2.25
+  const slidesTotal = slides.length * perSlideDuration
+  const totalDuration = Number((introDuration + slidesTotal + outroDuration).toFixed(2))
+
+  return {
+    width: 1080,
+    height: 1920,
+    fps: 30,
+    style,
+    slides,
+    introDuration,
+    perSlideDuration,
+    outroDuration,
+    totalDuration,
+    productName: String(product?.name || 'Nouvelle pièce').trim(),
+    category: String(product?.category || 'Collection').trim(),
+    sku: String(product?.sku || '').trim(),
+    priceText: formatCfa(product?.price || 0),
+    sizesText: extractSizesPart(product?.variants || ''),
+    hookText:
+      String(options.hookText || '').trim() ||
+      generateFallbackFashionHooks(product)[0],
+    boutiqueName: String(options.boutiqueName || 'MARYLINE').trim(),
+    boutiqueSubtitle: String(options.boutiqueSubtitle || 'FP ONLINE STORE').trim(),
+    businessPhone: String(options.businessPhone || '').trim(),
+  }
+}
+
+export function pickSupportedVideoMimeType(mediaRecorderGlobal = globalThis?.MediaRecorder) {
+  const candidates = [
+    { mimeType: 'video/mp4;codecs=avc1.42E01E', extension: 'mp4' },
+    { mimeType: 'video/mp4', extension: 'mp4' },
+    { mimeType: 'video/webm;codecs=vp9', extension: 'webm' },
+    { mimeType: 'video/webm;codecs=vp8', extension: 'webm' },
+    { mimeType: 'video/webm', extension: 'webm' },
+  ]
+  if (!mediaRecorderGlobal || typeof mediaRecorderGlobal.isTypeSupported !== 'function') {
+    return { mimeType: '', extension: 'webm' }
+  }
+  for (const candidate of candidates) {
+    if (mediaRecorderGlobal.isTypeSupported(candidate.mimeType)) {
+      return candidate
+    }
+  }
+  return { mimeType: '', extension: 'webm' }
+}
+
+function clamp01(value) {
+  return Math.max(0, Math.min(1, Number(value) || 0))
+}
+
+function easeOutCubic(t) {
+  const x = clamp01(t)
+  return 1 - Math.pow(1 - x, 3)
+}
+
+function easeInOutQuart(t) {
+  const x = clamp01(t)
+  return x < 0.5 ? 8 * x * x * x * x : 1 - Math.pow(-2 * x + 2, 4) / 2
+}
+
+function roundRectPath(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2)
+  ctx.beginPath()
+  ctx.moveTo(x + radius, y)
+  ctx.arcTo(x + w, y, x + w, y + h, radius)
+  ctx.arcTo(x + w, y + h, x, y + h, radius)
+  ctx.arcTo(x, y + h, x, y, radius)
+  ctx.arcTo(x, y, x + w, y, radius)
+  ctx.closePath()
+}
+
+function wrapTextLines(ctx, text, maxWidth, maxLines = 2) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return []
+  const lines = []
+  let current = words[0]
+  for (let i = 1; i < words.length; i += 1) {
+    const next = `${current} ${words[i]}`
+    if (ctx.measureText(next).width <= maxWidth) {
+      current = next
+    } else {
+      lines.push(current)
+      current = words[i]
+      if (lines.length >= maxLines - 1) {
+        // Fill remaining line and truncate cleanly if needed
+        const rest = [current, ...words.slice(i + 1)].join(' ')
+        let trimmed = rest
+        while (trimmed.length > 3 && ctx.measureText(`${trimmed}…`).width > maxWidth) {
+          trimmed = trimmed.slice(0, -1).trimEnd()
+        }
+        lines.push(trimmed === rest ? rest : `${trimmed}…`)
+        return lines
+      }
+    }
+  }
+  lines.push(current)
+  return lines
+}
+
+function drawCoverImage(ctx, img, dx, dy, dw, dh, zoom = 1, panX = 0, panY = 0) {
+  const iw = img.naturalWidth || img.width || dw
+  const ih = img.naturalHeight || img.height || dh
+  const scale = Math.max(dw / iw, dh / ih) * zoom
+  const sw = dw / scale
+  const sh = dh / scale
+  const sx = Math.max(0, Math.min(iw - sw, (iw - sw) / 2 + panX * (iw - sw) * 0.45))
+  const sy = Math.max(0, Math.min(ih - sh, (ih - sh) / 2 + panY * (ih - sh) * 0.45))
+  ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh)
+}
+
+function drawStudioGarmentOnCanvas(ctx, category, colorHex, cx, cy, size) {
+  const cat = String(category || '').toLowerCase()
+  ctx.save()
+  ctx.translate(cx, cy)
+  const s = size / 120
+  ctx.scale(s, s)
+  ctx.translate(-60, -55)
+
+  ctx.fillStyle = colorHex || '#D6C3A5'
+  ctx.strokeStyle = '#1E293B'
+  ctx.lineWidth = 2.4
+  ctx.lineJoin = 'round'
+
+  ctx.beginPath()
+  if (cat.includes('chaussure') || cat.includes('mocassin') || cat.includes('sneaker')) {
+    ctx.moveTo(22, 66)
+    ctx.quadraticCurveTo(24, 44, 42, 40)
+    ctx.lineTo(52, 50)
+    ctx.quadraticCurveTo(75, 52, 94, 58)
+    ctx.quadraticCurveTo(102, 61, 102, 74)
+    ctx.lineTo(22, 74)
+    ctx.closePath()
+  } else if (cat.includes('pantalon') || cat.includes('jean')) {
+    ctx.moveTo(36, 16)
+    ctx.lineTo(84, 16)
+    ctx.lineTo(89, 96)
+    ctx.lineTo(66, 96)
+    ctx.lineTo(60, 52)
+    ctx.lineTo(54, 96)
+    ctx.lineTo(31, 96)
+    ctx.closePath()
+  } else if (cat.includes('t-shirt') || cat.includes('polo')) {
+    ctx.moveTo(36, 20)
+    ctx.lineTo(48, 16)
+    ctx.quadraticCurveTo(60, 24, 72, 16)
+    ctx.lineTo(84, 20)
+    ctx.lineTo(98, 40)
+    ctx.lineTo(84, 48)
+    ctx.lineTo(78, 38)
+    ctx.lineTo(78, 90)
+    ctx.lineTo(42, 90)
+    ctx.lineTo(42, 38)
+    ctx.lineTo(36, 48)
+    ctx.lineTo(22, 40)
+    ctx.closePath()
+  } else if (cat.includes('accessoire')) {
+    ctx.arc(60, 52, 24, 0, Math.PI * 2)
+  } else {
+    // Chemise / Ensemble silhouette
+    ctx.moveTo(38, 18)
+    ctx.lineTo(49, 14)
+    ctx.lineTo(60, 22)
+    ctx.lineTo(71, 14)
+    ctx.lineTo(82, 18)
+    ctx.lineTo(94, 74)
+    ctx.lineTo(81, 78)
+    ctx.lineTo(77, 42)
+    ctx.lineTo(77, 92)
+    ctx.lineTo(43, 92)
+    ctx.lineTo(43, 42)
+    ctx.lineTo(39, 78)
+    ctx.lineTo(26, 74)
+    ctx.closePath()
+  }
+  ctx.fill()
+  ctx.stroke()
+  ctx.restore()
+}
+
+function drawMarylineStarburst(ctx, cx, cy, r) {
+  const rays = [
+    { angle: -Math.PI / 2, color: '#EC4899' },
+    { angle: Math.PI / 2, color: '#6366F1' },
+    { angle: Math.PI, color: '#F59E0B' },
+    { angle: 0, color: '#10B981' },
+    { angle: -Math.PI * 0.75, color: '#F97316' },
+    { angle: Math.PI * 0.25, color: '#3B82F6' },
+    { angle: -Math.PI * 0.25, color: '#8B5CF6' },
+    { angle: Math.PI * 0.75, color: '#06B6D4' },
+  ]
+  ctx.save()
+  ctx.lineCap = 'round'
+  ctx.lineWidth = Math.max(2, r * 0.16)
+  for (const ray of rays) {
+    ctx.strokeStyle = ray.color
+    ctx.beginPath()
+    ctx.moveTo(cx + Math.cos(ray.angle) * r * 0.34, cy + Math.sin(ray.angle) * r * 0.34)
+    ctx.lineTo(cx + Math.cos(ray.angle) * r, cy + Math.sin(ray.angle) * r)
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedImages = {}) {
+  const { style, slides, introDuration, perSlideDuration, totalDuration } = plan
+  const t = Math.max(0, Math.min(totalDuration, elapsedSec))
+  const S = width / 1080 // scale factor relative to 1080x1920
+
+  // 1. Background gradient + subtle animated glow orbs
+  const bgGrad = ctx.createLinearGradient(0, 0, width * 0.3, height)
+  bgGrad.addColorStop(0, style.bgTop)
+  bgGrad.addColorStop(1, style.bgBottom)
+  ctx.fillStyle = bgGrad
+  ctx.fillRect(0, 0, width, height)
+
+  const orbPhase = (t / Math.max(1, totalDuration)) * Math.PI * 2
+  const orb1X = width * (0.22 + Math.sin(orbPhase) * 0.08)
+  const orb1Y = height * (0.24 + Math.cos(orbPhase) * 0.05)
+  const rad1 = ctx.createRadialGradient(orb1X, orb1Y, 0, orb1X, orb1Y, width * 0.62)
+  rad1.addColorStop(0, style.glowColor)
+  rad1.addColorStop(1, 'transparent')
+  ctx.fillStyle = rad1
+  ctx.fillRect(0, 0, width, height)
+
+  const orb2X = width * (0.82 - Math.cos(orbPhase) * 0.07)
+  const orb2Y = height * (0.78 + Math.sin(orbPhase) * 0.05)
+  const rad2 = ctx.createRadialGradient(orb2X, orb2Y, 0, orb2X, orb2Y, width * 0.58)
+  rad2.addColorStop(0, style.accentSoft)
+  rad2.addColorStop(1, 'transparent')
+  ctx.fillStyle = rad2
+  ctx.fillRect(0, 0, width, height)
+
+  // Determine current phase
+  const slidesStart = introDuration
+  const slidesEnd = introDuration + slides.length * perSlideDuration
+  const isOutro = t >= slidesEnd
+  const activeSlideIndex = isOutro
+    ? slides.length - 1
+    : Math.max(0, Math.min(slides.length - 1, Math.floor(Math.max(0, t - slidesStart) / perSlideDuration)))
+  const slideLocalT = isOutro
+    ? 1
+    : clamp01((t - (slidesStart + activeSlideIndex * perSlideDuration)) / perSlideDuration)
+
+  // 2. Top Brand Header (always anchored cleanly with safe margin for Reels/TikTok UI)
+  const headerY = 92 * S
+  const headerAlpha = easeOutCubic(Math.min(1, t / 0.45))
+  ctx.save()
+  ctx.globalAlpha = headerAlpha
+
+  // Brand emblem pill
+  const pillW = 660 * S
+  const pillH = 92 * S
+  const pillX = (width - pillW) / 2
+  roundRectPath(ctx, pillX, headerY, pillW, pillH, 46 * S)
+  ctx.fillStyle = style.cardBg
+  ctx.fill()
+  ctx.lineWidth = 2 * S
+  ctx.strokeStyle = style.cardBorder
+  ctx.stroke()
+
+  drawMarylineStarburst(ctx, pillX + 54 * S, headerY + pillH / 2, 24 * S)
+
+  ctx.textBaseline = 'middle'
+  ctx.textAlign = 'left'
+  ctx.fillStyle = style.textPrimary
+  ctx.font = `700 ${Math.round(30 * S)}px "Outfit", system-ui, sans-serif`
+  ctx.fillText(plan.boutiqueName.toUpperCase(), pillX + 98 * S, headerY + 36 * S)
+
+  ctx.fillStyle = style.accent
+  ctx.font = `600 ${Math.round(20 * S)}px "Manrope", system-ui, sans-serif`
+  ctx.fillText(plan.boutiqueSubtitle.toUpperCase(), pillX + 98 * S, headerY + 64 * S)
+
+  // Category tag on right of pill
+  ctx.textAlign = 'right'
+  ctx.fillStyle = style.textSecondary
+  ctx.font = `600 ${Math.round(20 * S)}px "IBM Plex Mono", monospace`
+  ctx.fillText(plan.category.toUpperCase(), pillX + pillW - 34 * S, headerY + pillH / 2)
+  ctx.restore()
+
+  // Drop Ticker Banner for 'drop' style
+  if (style.id === 'drop') {
+    ctx.save()
+    const tickerY = 208 * S
+    const tickerH = 44 * S
+    ctx.fillStyle = style.accentSoft
+    ctx.fillRect(0, tickerY, width, tickerH)
+    ctx.fillStyle = style.textSecondary
+    ctx.font = `700 ${Math.round(20 * S)}px "IBM Plex Mono", monospace`
+    ctx.textBaseline = 'middle'
+    ctx.textAlign = 'left'
+    const tickerStr = `NEW DROP  •  ${plan.boutiqueSubtitle}  •  STOCK LIMITÉ  •  ${plan.priceText}  •  `
+    const loopW = ctx.measureText(tickerStr).width
+    const offset = -((t * 140 * S) % loopW)
+    for (let x = offset; x < width + loopW; x += loopW) {
+      ctx.fillText(tickerStr, x, tickerY + tickerH / 2)
+    }
+    ctx.restore()
+  }
+
+  // 3. Central Editorial Photo Stage (9:16 centerpiece)
+  const stageX = 84 * S
+  const stageY = (style.id === 'drop' ? 278 : 230) * S
+  const stageW = width - stageX * 2
+  const stageH = 1040 * S
+
+  const stageEnter = easeOutCubic(Math.min(1, t / 0.75))
+  const stageScale = isOutro ? 0.96 : 0.94 + stageEnter * 0.06
+  const stageOpacity = isOutro ? 1 - clamp01((t - slidesEnd) / 0.45) * 0.78 : stageEnter
+
+  ctx.save()
+  ctx.globalAlpha = stageOpacity
+  ctx.translate(width / 2, stageY + stageH / 2)
+  ctx.scale(stageScale, stageScale)
+  ctx.translate(-width / 2, -(stageY + stageH / 2))
+
+  // Soft elevation shadow
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.22)'
+  ctx.shadowBlur = 46 * S
+  ctx.shadowOffsetY = 22 * S
+  roundRectPath(ctx, stageX, stageY, stageW, stageH, 44 * S)
+  ctx.fillStyle = '#EAE6DE'
+  ctx.fill()
+  ctx.shadowColor = 'transparent'
+
+  // Clip to rounded editorial frame
+  ctx.save()
+  roundRectPath(ctx, stageX, stageY, stageW, stageH, 44 * S)
+  ctx.clip()
+
+  const activeSlide = slides[activeSlideIndex]
+  const prevSlide = activeSlideIndex > 0 ? slides[activeSlideIndex - 1] : null
+  const crossfadeT = t < slidesStart ? 1 : easeInOutQuart(Math.min(1, slideLocalT / 0.28))
+
+  const drawSlideVisual = (slide, localProgress, alpha) => {
+    if (!slide) return
+    ctx.save()
+    ctx.globalAlpha *= alpha
+    const img = slide.url ? loadedImages[slide.url] : null
+    if (img && (img.naturalWidth || img.width)) {
+      const kenBurnsZoom = 1.03 + localProgress * 0.09
+      const panDir = activeSlideIndex % 2 === 0 ? 1 : -1
+      const panX = (localProgress - 0.5) * 0.25 * panDir
+      drawCoverImage(ctx, img, stageX, stageY, stageW, stageH, kenBurnsZoom, panX, 0)
+    } else {
+      const studioGrad = ctx.createRadialGradient(
+        stageX + stageW * 0.35,
+        stageY + stageH * 0.3,
+        0,
+        stageX + stageW * 0.5,
+        stageY + stageH * 0.5,
+        stageW * 0.85
+      )
+      studioGrad.addColorStop(0, '#FFFFFF')
+      studioGrad.addColorStop(0.58, `${slide.colorHex || '#E5E7EB'}55`)
+      studioGrad.addColorStop(1, '#E5E2DA')
+      ctx.fillStyle = studioGrad
+      ctx.fillRect(stageX, stageY, stageW, stageH)
+
+      const silhouetteScale = 1 + localProgress * 0.06
+      drawStudioGarmentOnCanvas(
+        ctx,
+        plan.category,
+        slide.colorHex || '#D6C3A5',
+        stageX + stageW / 2,
+        stageY + stageH * 0.46,
+        520 * S * silhouetteScale
+      )
+
+      ctx.textAlign = 'center'
+      ctx.fillStyle = '#334155'
+      ctx.font = `600 ${Math.round(30 * S)}px "Manrope", system-ui, sans-serif`
+      ctx.fillText(`Teinte · ${slide.colorName}`, stageX + stageW / 2, stageY + stageH * 0.77)
+    }
+    ctx.restore()
+  }
+
+  if (prevSlide && crossfadeT < 1) {
+    drawSlideVisual(prevSlide, 1, 1)
+  }
+  drawSlideVisual(activeSlide, slideLocalT, crossfadeT)
+
+  // Specular light sweep across garment
+  const sweepProgress = (slideLocalT * 1.3) % 1.3
+  const sweepX = stageX + (sweepProgress - 0.25) * stageW * 1.4
+  const sheenGrad = ctx.createLinearGradient(sweepX - 180 * S, stageY, sweepX + 180 * S, stageY + stageH)
+  sheenGrad.addColorStop(0, 'transparent')
+  sheenGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.14)')
+  sheenGrad.addColorStop(1, 'transparent')
+  ctx.fillStyle = sheenGrad
+  ctx.fillRect(stageX, stageY, stageW, stageH)
+
+  // Bottom contrast gradient on photo
+  const scrim = ctx.createLinearGradient(0, stageY + stageH - 280 * S, 0, stageY + stageH)
+  scrim.addColorStop(0, 'transparent')
+  scrim.addColorStop(1, 'rgba(7, 15, 12, 0.78)')
+  ctx.fillStyle = scrim
+  ctx.fillRect(stageX, stageY + stageH - 280 * S, stageW, 280 * S)
+
+  // Active color & counter badge inside bottom of photo
+  ctx.textBaseline = 'middle'
+  const badgeY = stageY + stageH - 58 * S
+  ctx.beginPath()
+  ctx.arc(stageX + 54 * S, badgeY, 15 * S, 0, Math.PI * 2)
+  ctx.fillStyle = activeSlide?.colorHex || '#E5E7EB'
+  ctx.fill()
+  ctx.lineWidth = 3 * S
+  ctx.strokeStyle = '#FFFFFF'
+  ctx.stroke()
+
+  ctx.textAlign = 'left'
+  ctx.fillStyle = '#FFFFFF'
+  ctx.font = `600 ${Math.round(30 * S)}px "Manrope", system-ui, sans-serif`
+  ctx.fillText(activeSlide?.colorName || 'Édition Atelier', stageX + 86 * S, badgeY)
+
+  if (slides.length > 1) {
+    ctx.textAlign = 'right'
+    ctx.font = `600 ${Math.round(26 * S)}px "IBM Plex Mono", monospace`
+    ctx.fillStyle = 'rgba(255,255,255,0.9)'
+    ctx.fillText(`0${activeSlideIndex + 1} / 0${slides.length}`, stageX + stageW - 42 * S, badgeY)
+  }
+
+  // Price floating tag at top-right of photo
+  const priceTagW = Math.max(250 * S, ctx.measureText(plan.priceText).width + 76 * S)
+  const priceTagH = 68 * S
+  const priceTagX = stageX + stageW - priceTagW - 28 * S
+  const priceTagY = stageY + 28 * S
+  roundRectPath(ctx, priceTagX, priceTagY, priceTagW, priceTagH, 34 * S)
+  ctx.fillStyle = style.pillBg
+  ctx.fill()
+  ctx.textAlign = 'center'
+  ctx.fillStyle = style.pillText
+  ctx.font = `700 ${Math.round(30 * S)}px "IBM Plex Mono", monospace`
+  ctx.fillText(plan.priceText, priceTagX + priceTagW / 2, priceTagY + priceTagH / 2 + 1 * S)
+
+  ctx.restore() // end clip
+
+  // Outer editorial border
+  roundRectPath(ctx, stageX, stageY, stageW, stageH, 44 * S)
+  ctx.lineWidth = 3 * S
+  ctx.strokeStyle = style.cardBorder
+  ctx.stroke()
+  ctx.restore()
+
+  // 4. Color Swatches Palette Strip + Progress Bar
+  const paletteY = stageY + stageH + 42 * S
+  const dotSpacing = 44 * S
+  const totalDotsW = (slides.length - 1) * dotSpacing
+  const dotsStartX = width / 2 - totalDotsW / 2
+
+  for (let i = 0; i < slides.length; i += 1) {
+    const cx = dotsStartX + i * dotSpacing
+    const isCurrent = i === activeSlideIndex
+    ctx.save()
+    if (isCurrent) {
+      ctx.beginPath()
+      ctx.arc(cx, paletteY, 19 * S, 0, Math.PI * 2)
+      ctx.strokeStyle = style.accent
+      ctx.lineWidth = 3.5 * S
+      ctx.stroke()
+    }
+    ctx.beginPath()
+    ctx.arc(cx, paletteY, (isCurrent ? 13 : 10) * S, 0, Math.PI * 2)
+    ctx.fillStyle = slides[i].colorHex || '#D6C3A5'
+    ctx.fill()
+    ctx.lineWidth = 2 * S
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)'
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  // 5. Product Title, Hook & Sizes Card at Bottom
+  const infoY = paletteY + 46 * S
+  const infoH = 420 * S
+  const infoX = 84 * S
+  const infoW = width - infoX * 2
+
+  ctx.save()
+  roundRectPath(ctx, infoX, infoY, infoW, infoH, 36 * S)
+  ctx.fillStyle = style.cardBg
+  ctx.fill()
+  ctx.lineWidth = 2 * S
+  ctx.strokeStyle = style.cardBorder
+  ctx.stroke()
+
+  // Product Name
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'top'
+  ctx.fillStyle = style.textPrimary
+  ctx.font = `700 ${Math.round(48 * S)}px "Outfit", system-ui, sans-serif`
+  const nameLines = wrapTextLines(ctx, plan.productName, infoW - 72 * S, 2)
+  nameLines.forEach((line, idx) => {
+    ctx.fillText(line, width / 2, infoY + (42 + idx * 54) * S)
+  })
+
+  // Marketing Hook
+  const hookY = infoY + (nameLines.length > 1 ? 162 : 114) * S
+  ctx.fillStyle = style.accent
+  ctx.font = `600 ${Math.round(30 * S)}px "Manrope", system-ui, sans-serif`
+  const hookLines = wrapTextLines(ctx, `« ${plan.hookText} »`, infoW - 84 * S, 2)
+  hookLines.forEach((line, idx) => {
+    ctx.fillText(line, width / 2, hookY + idx * 38 * S)
+  })
+
+  // Sizes + Price row
+  const metaY = infoY + 276 * S
+  ctx.fillStyle = style.textSecondary
+  ctx.font = `600 ${Math.round(25 * S)}px "Manrope", system-ui, sans-serif`
+  ctx.fillText(`Tailles : ${plan.sizesText}`, width / 2, metaY)
+
+  // Bottom CTA pill inside info card
+  const ctaW = 540 * S
+  const ctaH = 64 * S
+  const ctaX = (width - ctaW) / 2
+  const ctaY = infoY + infoH - 86 * S
+  roundRectPath(ctx, ctaX, ctaY, ctaW, ctaH, 32 * S)
+  ctx.fillStyle = style.pillBg
+  ctx.fill()
+
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = style.pillText
+  ctx.font = `700 ${Math.round(26 * S)}px "Manrope", system-ui, sans-serif`
+  const ctaText = plan.businessPhone
+    ? `Commander sur WhatsApp · ${plan.businessPhone}`
+    : `Commander maintenant · ${plan.priceText}`
+  ctx.fillText(ctaText, width / 2, ctaY + ctaH / 2)
+  ctx.restore()
+
+  // 6. Cinematic Outro Overlay Card (when t >= slidesEnd)
+  if (isOutro) {
+    const outroProgress = easeOutCubic((t - slidesEnd) / 0.5)
+    ctx.save()
+    ctx.globalAlpha = outroProgress
+
+    const modalW = 880 * S
+    const modalH = 680 * S
+    const modalX = (width - modalW) / 2
+    const modalY = (height - modalH) / 2 - 40 * S
+    const scalePop = 0.9 + outroProgress * 0.1
+
+    ctx.translate(width / 2, modalY + modalH / 2)
+    ctx.scale(scalePop, scalePop)
+    ctx.translate(-width / 2, -(modalY + modalH / 2))
+
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.28)'
+    ctx.shadowBlur = 64 * S
+    roundRectPath(ctx, modalX, modalY, modalW, modalH, 48 * S)
+    ctx.fillStyle = style.cardBg
+    ctx.fill()
+    ctx.shadowColor = 'transparent'
+    ctx.lineWidth = 3 * S
+    ctx.strokeStyle = style.gold
+    ctx.stroke()
+
+    drawMarylineStarburst(ctx, width / 2, modalY + 115 * S, 46 * S)
+
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillStyle = style.textPrimary
+    ctx.font = `700 ${Math.round(44 * S)}px "Outfit", system-ui, sans-serif`
+    ctx.fillText(plan.boutiqueName.toUpperCase(), width / 2, modalY + 206 * S)
+
+    ctx.fillStyle = style.accent
+    ctx.font = `600 ${Math.round(24 * S)}px "IBM Plex Mono", monospace`
+    ctx.fillText(plan.boutiqueSubtitle.toUpperCase(), width / 2, modalY + 252 * S)
+
+    // Big Price Highlight
+    ctx.fillStyle = style.textPrimary
+    ctx.font = `700 ${Math.round(74 * S)}px "IBM Plex Mono", monospace`
+    ctx.fillText(plan.priceText, width / 2, modalY + 356 * S)
+
+    ctx.fillStyle = style.textSecondary
+    ctx.font = `600 ${Math.round(28 * S)}px "Manrope", system-ui, sans-serif`
+    const outroProductLines = wrapTextLines(ctx, `${plan.productName} · ${plan.sizesText}`, modalW - 80 * S, 1)
+    ctx.fillText(outroProductLines[0] || plan.productName, width / 2, modalY + 436 * S)
+
+    // WhatsApp CTA Pill
+    const oCtaW = 640 * S
+    const oCtaH = 92 * S
+    const oCtaX = (width - oCtaW) / 2
+    const oCtaY = modalY + 518 * S
+    roundRectPath(ctx, oCtaX, oCtaY, oCtaW, oCtaH, 46 * S)
+    ctx.fillStyle = style.pillBg
+    ctx.fill()
+    ctx.fillStyle = style.pillText
+    ctx.font = `700 ${Math.round(30 * S)}px "Manrope", system-ui, sans-serif`
+    ctx.fillText(
+      plan.businessPhone ? `WhatsApp : ${plan.businessPhone}` : 'Écrivez-nous sur WhatsApp',
+      width / 2,
+      oCtaY + oCtaH / 2
+    )
+    ctx.restore()
+  }
+
+  // 7. Sleek Bottom Progress Line
+  const overallProgress = clamp01(t / Math.max(0.1, totalDuration))
+  ctx.save()
+  ctx.fillStyle = 'rgba(255,255,255,0.22)'
+  ctx.fillRect(0, height - 8 * S, width, 8 * S)
+  ctx.fillStyle = style.accent
+  ctx.fillRect(0, height - 8 * S, width * overallProgress, 8 * S)
+  ctx.restore()
+}

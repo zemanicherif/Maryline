@@ -871,7 +871,7 @@ export default function ProductsPage() {
                               ? `À prévenir (${prodWaitlist.readyCount})`
                               : prodWaitlist.waitingCount > 0
                                 ? `Attente (${prodWaitlist.waitingCount})`
-                                : 'Réassort'}
+                                : 'Liste d’attente'}
                           </span>
                         </button>
 
@@ -1880,4 +1880,3 @@ export default function ProductsPage() {
     </CrmShell>
   )
 }
-
