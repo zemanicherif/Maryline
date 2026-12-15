@@ -119,7 +119,7 @@ const SUPABASE_AUDIO_BUCKET = 'maryline-team-audio'
 const DEFAULT_BOUTIQUE_SUBTITLE = 'FP ONLINE STORE'
 const LEGACY_BOUTIQUE_SUBTITLES = new Set(['Ouagadougou', 'Atelier & Showroom Dakar', 'FPONLINE STORE'])
 
-const SOURCE_VALUES = ['whatsapp', 'facebook_ads', 'instagram_reels', 'tiktok_reels', 'boutique']
+const SOURCE_VALUES = ['whatsapp', 'facebook_ads', 'facebook_reels', 'instagram_reels', 'tiktok_reels', 'boutique']
 const STAGE_VALUES = [
   'nouveau',
   'a_contacter',
@@ -1209,6 +1209,7 @@ function createInitialStore() {
     nextWorkerId: TEAM_MEMBERS.length + 1,
     mentorThreads: {},
     ...createInitialTeamChatState(),
+    ...createInitialOrganicState(),
   }
 }
 
@@ -1307,6 +1308,166 @@ function createBlankStore() {
     nextTeamMessageId: 1,
     teamNotifications: [],
     nextTeamNotificationId: 1,
+    organicPosts: [],
+    nextOrganicPostId: 1,
+    organicTestimonials: [],
+    nextOrganicTestimonialId: 1,
+    organicAdBenchmark: { metaSpendCfa: 0, metaAvgCpaCfa: 12500, pausedChannels: [] },
+  }
+}
+
+function createInitialOrganicState() {
+  const organicTestimonials = [
+    {
+      id: 1,
+      customerName: 'Aminata Diallo',
+      city: 'Ouagadougou',
+      productId: 1,
+      productName: 'Chemise en lin col Mao',
+      rating: 5,
+      quote: 'Tissu très frais pour la chaleur de Ouaga, coupe droite impeccable dès l’essayage.',
+      sourceChannel: 'whatsapp',
+      verifiedPurchase: true,
+      approvedForSocial: true,
+      createdBy: 'Fatou',
+      createdAt: isoDaysOffset(-4),
+    },
+    {
+      id: 2,
+      customerName: 'Salimata Cissé',
+      city: 'Abidjan',
+      productId: 5,
+      productName: 'Ensemble deux pièces lin homme',
+      rating: 5,
+      quote: 'Commandé en vidéo sur Insta et livré en 48h à Abidjan, finition atelier au top.',
+      sourceChannel: 'instagram_reels',
+      verifiedPurchase: true,
+      approvedForSocial: true,
+      createdBy: 'Aïcha',
+      createdAt: isoDaysOffset(-9),
+    },
+    {
+      id: 3,
+      customerName: 'Moussa Kaboré',
+      city: 'Ouagadougou',
+      productId: 6,
+      productName: 'Mocassins cuir grainé cognac',
+      rating: 5,
+      quote: 'Cuir souple dès le premier jour, zéro ampoule et très classe au bureau.',
+      sourceChannel: 'boutique',
+      verifiedPurchase: true,
+      approvedForSocial: true,
+      createdBy: 'Moussa',
+      createdAt: isoDaysOffset(-2),
+    },
+  ]
+
+  const organicPosts = [
+    {
+      id: 1,
+      title: 'TikTok · Preuve client Chemise en lin col Mao',
+      platform: 'tiktok',
+      angle: 'testimonial_proof',
+      productId: 1,
+      productName: 'Chemise en lin col Mao',
+      productPrice: 38000,
+      testimonialId: 1,
+      testimonialQuote: organicTestimonials[0].quote,
+      testimonialAuthor: 'Aminata Diallo · Ouagadougou',
+      hook: 'Pourquoi tout Ouaga demande cette chemise en lin',
+      scriptBeats: [
+        { time: '0–3s', label: 'Accroche arrêt de scroll', visual: 'Plan serré sur la chemise lin Écru en lumière naturelle', voiceover: '« Attends avant d’acheter ailleurs : regarde cette pièce MARYLINE. »' },
+        { time: '3–9s', label: 'Preuve client vérifiée', visual: 'Incrustation avis Aminata Diallo (Ouagadougou)', voiceover: '« Voici ce qu’Aminata à Ouagadougou nous a écrit : Tissu très frais pour la chaleur de Ouaga. »' },
+        { time: '9–14s', label: 'Offre claire & disponibilité', visual: '38 000 CFA · Tailles S, M, L, XL', voiceover: '« Tarif atelier 38 000 CFA, dispo dès maintenant au showroom Ouaga 2000. »' },
+        { time: '14–18s', label: 'Conversion WhatsApp traçable', visual: 'Carte finale MARYLINE · Code TK-CHM01', voiceover: '« Écris-nous TK-CHM01 sur WhatsApp pour bloquer ta taille. »' },
+      ],
+      caption: 'Pourquoi tout Ouaga demande cette chemise en lin — Chemise en lin col Mao\n💎 Prix : 38 000 CFA · Code WhatsApp : TK-CHM01\n#TikTokBurkina #OuagaMode #MarylineBoutique',
+      hashtags: ['#TikTokBurkina', '#OuagaMode', '#ModeHomme', '#MarylineBoutique'],
+      trackingCode: 'TK-CHM01',
+      styleId: 'drop',
+      status: 'publie',
+      assignedTo: 'Aïcha',
+      scheduledDate: isoDaysOffset(-3).slice(0, 10),
+      viewsCount: 4850,
+      dmCount: 19,
+      ordersCount: 3,
+      revenueCfa: 114000,
+      createdBy: 'Aïcha',
+      createdAt: isoDaysOffset(-4),
+      updatedAt: isoDaysOffset(-1),
+    },
+    {
+      id: 2,
+      title: 'Reels IG · Témoignage Abidjan Ensemble lin',
+      platform: 'instagram_reels',
+      angle: 'testimonial_proof',
+      productId: 5,
+      productName: 'Ensemble deux pièces lin homme',
+      productPrice: 74000,
+      testimonialId: 2,
+      testimonialQuote: organicTestimonials[1].quote,
+      testimonialAuthor: 'Salimata Cissé · Abidjan',
+      hook: 'Commandé en vidéo, livré en 48h à Abidjan',
+      scriptBeats: [
+        { time: '0–3s', label: 'Accroche arrêt de scroll', visual: 'Défilé rapide coloris Beige sable & Vert sauge', voiceover: '« Commandé en vidéo, livré en 48h à Abidjan. »' },
+        { time: '3–9s', label: 'Preuve client vérifiée', visual: 'Avis client vérifié Salimata Cissé (Abidjan)', voiceover: '« Finition atelier au top, prête à porter pour vos cérémonies. »' },
+        { time: '9–14s', label: 'Offre claire & disponibilité', visual: '74 000 CFA · M, L · Stock limité', voiceover: '« 74 000 CFA, plus que quelques ensembles en M et L. »' },
+        { time: '14–18s', label: 'Conversion WhatsApp traçable', visual: 'Code IG-ENS05', voiceover: '« Envoie IG-ENS05 sur WhatsApp. »' },
+      ],
+      caption: 'Commandé en vidéo, livré en 48h à Abidjan — Ensemble deux pièces lin homme\n💎 74 000 CFA · Code WhatsApp : IG-ENS05\n#ReelsMode #AtelierOuaga #Maryline',
+      hashtags: ['#ReelsMode', '#AtelierOuaga', '#StyleAfricain', '#Maryline'],
+      trackingCode: 'IG-ENS05',
+      styleId: 'editorial',
+      status: 'pret',
+      assignedTo: 'Fatou',
+      scheduledDate: isoDaysOffset(1).slice(0, 10),
+      viewsCount: 0,
+      dmCount: 0,
+      ordersCount: 0,
+      revenueCfa: 0,
+      createdBy: 'MARYLINE',
+      createdAt: isoDaysOffset(-1),
+      updatedAt: isoDaysOffset(-1),
+    },
+    {
+      id: 3,
+      title: 'Reels FB · Défilé Veste Saharienne',
+      platform: 'facebook_reels',
+      angle: 'look_outfit',
+      productId: 4,
+      productName: 'Veste saharienne coton kaki',
+      productPrice: 68000,
+      testimonialId: null,
+      testimonialQuote: '',
+      testimonialAuthor: '',
+      hook: 'Nouvelle veste saharienne arrivée au showroom',
+      scriptBeats: [
+        { time: '0–3s', label: 'Accroche', visual: 'Plan large sur portant showroom', voiceover: '« Nouvelle veste saharienne disponible. »' },
+        { time: '3–9s', label: 'Détail matière & coloris', visual: 'Vue d’ensemble coton kaki', voiceover: '« Coupe classique coton. »' },
+      ],
+      caption: 'Nouvelle veste saharienne coton kaki · 68 000 CFA · Code FB-VST04\n#Ouagadougou #ModeMasculine',
+      hashtags: ['#Ouagadougou', '#ModeMasculine', '#Maryline'],
+      trackingCode: 'FB-VST04',
+      styleId: 'obsidian',
+      status: 'publie',
+      assignedTo: 'Moussa',
+      scheduledDate: isoDaysOffset(-5).slice(0, 10),
+      viewsCount: 1840,
+      dmCount: 1,
+      ordersCount: 0,
+      revenueCfa: 0,
+      createdBy: 'Moussa',
+      createdAt: isoDaysOffset(-5),
+      updatedAt: isoDaysOffset(-2),
+    },
+  ]
+
+  return {
+    organicPosts,
+    nextOrganicPostId: organicPosts.length + 1,
+    organicTestimonials,
+    nextOrganicTestimonialId: organicTestimonials.length + 1,
+    organicAdBenchmark: { metaSpendCfa: 45000, metaAvgCpaCfa: 12500, pausedChannels: [] },
   }
 }
 
@@ -1832,6 +1993,35 @@ async function getStore() {
   if (!Array.isArray(store.cashClosings)) {
     store.cashClosings = []
     store.nextCashClosingId = 1
+  }
+
+  if (!Array.isArray(store.organicPosts) || !Array.isArray(store.organicTestimonials)) {
+    const seededOrganic = createInitialOrganicState()
+    if (!Array.isArray(store.organicPosts)) {
+      store.organicPosts = store.settings?.demoMode ? seededOrganic.organicPosts : []
+      store.nextOrganicPostId = store.settings?.demoMode ? seededOrganic.nextOrganicPostId : 1
+    }
+    if (!Array.isArray(store.organicTestimonials)) {
+      store.organicTestimonials = store.settings?.demoMode ? seededOrganic.organicTestimonials : []
+      store.nextOrganicTestimonialId = store.settings?.demoMode ? seededOrganic.nextOrganicTestimonialId : 1
+    }
+    storeMigrated = true
+  }
+  if (!Number.isInteger(store.nextOrganicPostId) || store.nextOrganicPostId < 1) {
+    store.nextOrganicPostId = store.organicPosts.reduce((m, item) => Math.max(m, Number(item.id) || 0), 0) + 1
+  }
+  if (!Number.isInteger(store.nextOrganicTestimonialId) || store.nextOrganicTestimonialId < 1) {
+    store.nextOrganicTestimonialId = store.organicTestimonials.reduce((m, item) => Math.max(m, Number(item.id) || 0), 0) + 1
+  }
+  if (!store.organicAdBenchmark || typeof store.organicAdBenchmark !== 'object') {
+    store.organicAdBenchmark = {
+      metaSpendCfa: store.settings?.demoMode ? 45000 : 0,
+      metaAvgCpaCfa: 12500,
+      pausedChannels: [],
+    }
+    storeMigrated = true
+  } else if (!Array.isArray(store.organicAdBenchmark.pausedChannels)) {
+    store.organicAdBenchmark.pausedChannels = []
   }
 
   const replaceLegacyGeo = (text) => {
@@ -3273,6 +3463,11 @@ export async function clearDemoActivityKeepCatalog() {
   store.nextTeamMessageId = 1
   store.teamNotifications = []
   store.nextTeamNotificationId = 1
+  store.organicPosts = []
+  store.nextOrganicPostId = 1
+  store.organicTestimonials = []
+  store.nextOrganicTestimonialId = 1
+  store.organicAdBenchmark = { metaSpendCfa: 0, metaAvgCpaCfa: 12500 }
   store.settings = {
     ...store.settings,
     initialized: true,
@@ -3864,4 +4059,185 @@ export async function deleteRestockWaitlistEntry(id) {
   store.restockWaitlist = store.restockWaitlist.filter((item) => item.id !== Number(id))
   await saveStore(store)
 }
+
+export async function getOrganicStudioData() {
+  const store = await getStore()
+  return {
+    posts: Array.isArray(store.organicPosts) ? store.organicPosts : [],
+    testimonials: Array.isArray(store.organicTestimonials) ? store.organicTestimonials : [],
+    benchmark: store.organicAdBenchmark || { metaSpendCfa: 0, metaAvgCpaCfa: 12500 },
+  }
+}
+
+export async function createOrganicPost(data = {}, member = null) {
+  const store = await getStore()
+  if (!Array.isArray(store.organicPosts)) store.organicPosts = []
+  if (!Number.isInteger(store.nextOrganicPostId) || store.nextOrganicPostId < 1) {
+    store.nextOrganicPostId = 1
+  }
+
+  const now = new Date().toISOString()
+  const platform = ['tiktok', 'instagram_reels', 'facebook_reels'].includes(data.platform)
+    ? data.platform
+    : 'tiktok'
+  const status = ['brouillon', 'pret', 'publie', 'en_pause'].includes(data.status) ? data.status : 'pret'
+
+  const post = {
+    id: store.nextOrganicPostId++,
+    title: String(data.title || `${platform.toUpperCase()} · ${data.productName || 'Contenu court'}`).trim(),
+    platform,
+    angle: String(data.angle || 'testimonial_proof').trim(),
+    productId: data.productId ? Number(data.productId) : null,
+    productName: String(data.productName || 'Collection MARYLINE').trim(),
+    productPrice: Math.max(0, Number(data.productPrice) || 0),
+    testimonialId: data.testimonialId ? Number(data.testimonialId) : null,
+    testimonialQuote: String(data.testimonialQuote || '').trim(),
+    testimonialAuthor: String(data.testimonialAuthor || '').trim(),
+    hook: String(data.hook || '').trim(),
+    scriptBeats: Array.isArray(data.scriptBeats) ? data.scriptBeats.slice(0, 6) : [],
+    caption: String(data.caption || '').trim(),
+    hashtags: Array.isArray(data.hashtags) ? data.hashtags.map((h) => String(h).trim()).filter(Boolean) : [],
+    trackingCode: String(data.trackingCode || '').trim(),
+    styleId: String(data.styleId || 'editorial').trim(),
+    status,
+    assignedTo: String(data.assignedTo || member?.shortName || member?.name || 'MARYLINE').trim(),
+    scheduledDate: String(data.scheduledDate || now.slice(0, 10)).trim(),
+    viewsCount: Math.max(0, Number(data.viewsCount) || 0),
+    dmCount: Math.max(0, Number(data.dmCount) || 0),
+    ordersCount: Math.max(0, Number(data.ordersCount) || 0),
+    revenueCfa: Math.max(0, Number(data.revenueCfa) || 0),
+    createdBy: member?.shortName || member?.name || String(data.createdBy || 'MARYLINE'),
+    createdAt: now,
+    updatedAt: now,
+  }
+
+  store.organicPosts.unshift(post)
+  await saveStore(store)
+  return post
+}
+
+export async function updateOrganicPost(id, updates = {}) {
+  const store = await getStore()
+  if (!Array.isArray(store.organicPosts)) return null
+  const post = store.organicPosts.find((item) => item.id === Number(id))
+  if (!post) return null
+
+  if (updates.status !== undefined && ['brouillon', 'pret', 'publie', 'en_pause'].includes(updates.status)) {
+    post.status = updates.status
+  }
+  if (updates.title !== undefined) post.title = String(updates.title).trim() || post.title
+  if (updates.hook !== undefined) post.hook = String(updates.hook).trim()
+  if (updates.caption !== undefined) post.caption = String(updates.caption).trim()
+  if (updates.assignedTo !== undefined) post.assignedTo = String(updates.assignedTo).trim()
+  if (updates.scheduledDate !== undefined) post.scheduledDate = String(updates.scheduledDate).trim()
+  if (updates.viewsCount !== undefined) post.viewsCount = Math.max(0, Number(updates.viewsCount) || 0)
+  if (updates.dmCount !== undefined) post.dmCount = Math.max(0, Number(updates.dmCount) || 0)
+  if (updates.ordersCount !== undefined) post.ordersCount = Math.max(0, Number(updates.ordersCount) || 0)
+  if (updates.revenueCfa !== undefined) post.revenueCfa = Math.max(0, Number(updates.revenueCfa) || 0)
+  post.updatedAt = new Date().toISOString()
+
+  await saveStore(store)
+  return post
+}
+
+export async function deleteOrganicPost(id) {
+  const store = await getStore()
+  if (!Array.isArray(store.organicPosts)) return
+  store.organicPosts = store.organicPosts.filter((item) => item.id !== Number(id))
+  await saveStore(store)
+}
+
+export async function createOrganicTestimonial(data = {}, member = null) {
+  const store = await getStore()
+  if (!Array.isArray(store.organicTestimonials)) store.organicTestimonials = []
+  if (!Number.isInteger(store.nextOrganicTestimonialId) || store.nextOrganicTestimonialId < 1) {
+    store.nextOrganicTestimonialId = 1
+  }
+
+  const quote = String(data.quote || '').trim()
+  if (!quote) {
+    throw new Error('Veuillez saisir le témoignage du client.')
+  }
+
+  const product = data.productId
+    ? store.products.find((p) => p.id === Number(data.productId))
+    : null
+
+  const ratingNum = Math.round(Number(data.rating ?? 5))
+  const item = {
+    id: store.nextOrganicTestimonialId++,
+    customerName: String(data.customerName || 'Client vérifié').trim(),
+    city: String(data.city || 'Ouagadougou').trim(),
+    productId: product ? product.id : (data.productId ? Number(data.productId) : null),
+    productName: product?.name || String(data.productName || 'Collection MARYLINE').trim(),
+    rating: Math.min(5, Math.max(1, Number.isFinite(ratingNum) ? ratingNum : 5)),
+    quote,
+    sourceChannel: String(data.sourceChannel || 'whatsapp').trim(),
+    verifiedPurchase: data.verifiedPurchase !== false,
+    approvedForSocial: data.approvedForSocial !== false,
+    createdBy: member?.shortName || member?.name || String(data.createdBy || 'MARYLINE'),
+    createdAt: new Date().toISOString(),
+  }
+
+  store.organicTestimonials.unshift(item)
+  await saveStore(store)
+  return item
+}
+
+export async function updateOrganicTestimonial(id, updates = {}) {
+  const store = await getStore()
+  if (!Array.isArray(store.organicTestimonials)) return null
+  const item = store.organicTestimonials.find((t) => t.id === Number(id))
+  if (!item) return null
+
+  if (updates.customerName !== undefined) item.customerName = String(updates.customerName).trim() || item.customerName
+  if (updates.city !== undefined) item.city = String(updates.city).trim() || item.city
+  if (updates.quote !== undefined && String(updates.quote).trim()) item.quote = String(updates.quote).trim()
+  if (updates.rating !== undefined) {
+    const r = Math.round(Number(updates.rating))
+    if (Number.isFinite(r)) item.rating = Math.min(5, Math.max(1, r))
+  }
+  if (updates.approvedForSocial !== undefined) item.approvedForSocial = Boolean(updates.approvedForSocial)
+
+  await saveStore(store)
+  return item
+}
+
+export async function deleteOrganicTestimonial(id) {
+  const store = await getStore()
+  if (!Array.isArray(store.organicTestimonials)) return
+  store.organicTestimonials = store.organicTestimonials.filter((item) => item.id !== Number(id))
+  await saveStore(store)
+}
+
+export async function updateOrganicBenchmark(updates = {}) {
+  const store = await getStore()
+  const current = store.organicAdBenchmark || { metaSpendCfa: 0, metaAvgCpaCfa: 12500, pausedChannels: [] }
+  const currentPaused = Array.isArray(current.pausedChannels) ? [...current.pausedChannels] : []
+
+  let nextPaused = currentPaused
+  if (Array.isArray(updates.pausedChannels)) {
+    nextPaused = Array.from(new Set(updates.pausedChannels.map((v) => String(v).trim()).filter(Boolean)))
+  } else if (updates.toggleChannelKey) {
+    const chKey = String(updates.toggleChannelKey).trim()
+    if (nextPaused.includes(chKey)) {
+      nextPaused = nextPaused.filter((k) => k !== chKey)
+    } else if (chKey) {
+      nextPaused.push(chKey)
+    }
+  }
+
+  store.organicAdBenchmark = {
+    metaSpendCfa: updates.metaSpendCfa !== undefined
+      ? Math.max(0, Number(updates.metaSpendCfa) || 0)
+      : current.metaSpendCfa,
+    metaAvgCpaCfa: updates.metaAvgCpaCfa !== undefined
+      ? Math.max(1000, Number(updates.metaAvgCpaCfa) || 12500)
+      : current.metaAvgCpaCfa,
+    pausedChannels: nextPaused,
+  }
+  await saveStore(store)
+  return store.organicAdBenchmark
+}
+
 

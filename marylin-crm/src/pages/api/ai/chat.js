@@ -9,6 +9,7 @@ import {
   getMessageThreads,
   getNotes,
   getOrders,
+  getOrganicStudioData,
   getProducts,
   getMentorThread,
   getSettings,
@@ -69,7 +70,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Veuillez saisir une question ou un message pour votre mentor.' })
     }
 
-    const [workers, leads, stats, orders, meetings, messageThreads, inboxItems, notes, products, crmTasks, settings, mentorThread] = await Promise.all([
+    const [workers, leads, stats, orders, meetings, messageThreads, inboxItems, notes, products, crmTasks, settings, mentorThread, organicStudio] = await Promise.all([
       getWorkers(),
       getLeads(),
       getLeadStats(),
@@ -82,6 +83,7 @@ export default async function handler(req, res) {
       getCrmTasks(),
       getSettings(),
       getMentorThread(sessionMember.id),
+      getOrganicStudioData(),
     ])
 
     const boutiqueName = settings?.boutique_name || 'Votre Entreprise'
@@ -97,6 +99,8 @@ export default async function handler(req, res) {
       notes,
       products,
       crmTasks,
+      organicPosts: organicStudio.posts,
+      organicAdBenchmark: organicStudio.benchmark,
       activeSpaceId: sessionMember.id,
       boutiqueName,
     })
@@ -138,6 +142,8 @@ export default async function handler(req, res) {
         products,
         stats,
         workers,
+        organicPosts: organicStudio.posts,
+        organicAdBenchmark: organicStudio.benchmark,
         boutiqueName,
       })
     }

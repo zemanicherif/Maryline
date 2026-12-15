@@ -26,6 +26,7 @@ import {
   SunIcon,
   SupportIcon,
   TasksIcon,
+  VideoReelIcon,
 } from './Icons'
 import { formatCfa, formatRelativeActivity, getAvatarGradient, getInitials, getStageMeta } from '../lib/crm-metrics'
 import {
@@ -323,6 +324,7 @@ export default function CrmShell({
 
   const companyLinks = [
     { href: '/products', label: 'Catalogue produits', icon: ProductsIcon, key: 'products', permKey: 'products', badge: productsCount > 0 ? productsCount : null },
+    { href: '/organic', label: 'Contenus Organiques', icon: VideoReelIcon, key: 'organic', permKey: 'organic' },
     { href: '/orders', label: 'Suivi commandes', icon: OrdersIcon, key: 'orders', permKey: 'orders', badge: ordersActive > 0 ? ordersActive : null, badgeTone: 'emerald' },
     { href: '/caisse', label: 'Caisse & Clôture', icon: CurrencyCfaIcon, key: 'caisse', permKey: 'caisse' },
     { href: '/tasks', label: 'Relances & tâches', icon: TasksIcon, key: 'tasks', permKey: 'tasks', badge: resolvedOverdue > 0 ? resolvedOverdue : null, badgeTone: 'amber' },

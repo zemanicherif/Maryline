@@ -133,3 +133,51 @@ test('renders official MARYLINE green-on-white logo image in header and outro wi
   assert.equal(strokeColors.includes('#6366F1'), false)
   assert.equal(strokeColors.includes('#F97316'), false)
 })
+
+test('renders client testimonial overlay and tracking code on organic video frames', () => {
+  const plan = buildVideoMarketingPlan(products[0], {
+    boutiqueName: 'MARYLINE',
+    trackingCode: 'TK-CHM01',
+    testimonial: {
+      customerName: 'Aminata Diallo',
+      city: 'Ouagadougou',
+      rating: 5,
+      quote: 'Coupe fraîche et élégante pour Ouaga',
+    },
+  })
+
+  assert.equal(plan.trackingCode, 'TK-CHM01')
+  assert.equal(plan.testimonial.customerName, 'Aminata Diallo')
+
+  const texts = []
+  const fakeCtx = {
+    createLinearGradient: () => ({ addColorStop: () => {} }),
+    createRadialGradient: () => ({ addColorStop: () => {} }),
+    save: () => {},
+    restore: () => {},
+    translate: () => {},
+    rotate: () => {},
+    scale: () => {},
+    beginPath: () => {},
+    closePath: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    quadraticCurveTo: () => {},
+    arcTo: () => {},
+    arc: () => {},
+    clip: () => {},
+    fill: () => {},
+    fillRect: () => {},
+    fillText: (str) => texts.push(String(str)),
+    setLineDash: () => {},
+    measureText: (str) => ({ width: String(str).length * 14 }),
+    drawImage: () => {},
+    stroke: () => {},
+  }
+
+  renderVideoFrame(fakeCtx, 1080, 1920, plan, 1.8, {})
+  assert.ok(texts.some((t) => t.includes('CODE TK-CHM01')))
+  assert.ok(texts.some((t) => t.includes('AVIS CLIENT VÉRIFIÉ')))
+  assert.ok(texts.some((t) => t.includes('Aminata Diallo · Ouagadougou')))
+})
+

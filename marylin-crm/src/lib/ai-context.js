@@ -8,6 +8,7 @@ import {
   matchCustomersForProduct,
   normalizeStyleProfile,
 } from './crm-metrics.js'
+import { buildWeeklyAdaptationBrief } from './organic-studio.js'
 import { TEAM_MEMBERS, computeTeamWorkload } from './team-directory.js'
 
 export function matchWorkerResponsable(responsable, worker) {
@@ -30,6 +31,8 @@ export function buildCrmSnapshot({
   notes = [],
   products = [],
   crmTasks = [],
+  organicPosts = [],
+  organicAdBenchmark = {},
   activeSpaceId = 'maryline',
   boutiqueName = 'MARYLINE',
   nowMs = Date.now(),
@@ -42,7 +45,18 @@ export function buildCrmSnapshot({
     const memberLeads = (member.activeLeads || []).map((lead) => {
       const idleDays = daysSince(lead.dernier_contact || lead.date_creation, nowMs) ?? 0
       const isClosed = lead.statut === 'gagne' || lead.statut === 'perdu'
-      return {
+      const weeklyBrief = isOwner
+    ? buildWeeklyAdaptationBrief({
+        posts: organicPosts,
+        leads,
+        orders,
+        products,
+        benchmark: organicAdBenchmark,
+        nowMs,
+      })
+    : null
+
+  return {
         id: lead.id,
         nom: lead.nom || 'Sans nom',
         telephone: lead.telephone || '',
@@ -327,6 +341,7 @@ export function buildCrmSnapshot({
     unreadInbox,
     lowStockProducts,
     recentNotes,
+    weeklyBrief,
     globalTotals: {
       totalWorkers: scopedTeamSummary.length,
       ownersCount: scopedTeamSummary.filter((w) => w.space === 'proprietaire').length,
@@ -359,6 +374,7 @@ export function buildGeminiSystemInstruction(snapshot) {
     catalogProducts = [],
     lowStockProducts,
     recentNotes,
+    weeklyBrief = null,
     globalTotals,
     todayIso,
     boutiqueName,
@@ -527,7 +543,12 @@ ${stockBlock}
 NOTES RÉCENTES :
 ${notesBlock}
 
-CAPACITÉS D'ACTION EXÉCUTIVE CRM :
+${weeklyBrief ? `BILAN HEBDO « CE QUI MARCHE VS BLOQUE » (S'ADAPTER VITE) :
+- Synthèse : ${weeklyBrief.summarySentence}
+- Ce qui cartonne (à cloner) : ${weeklyBrief.winners.map((w) => `${w.kindLabel}: ${w.title} (${w.metricSummary})`).join(' | ') || 'Aucune donnée'}
+- Ce qui bloque (à mettre en pause) : ${weeklyBrief.blockers.map((b) => `${b.kindLabel}: ${b.title} (${b.metricSummary})`).join(' | ') || 'Aucun blocage'}
+
+` : ''}CAPACITÉS D'ACTION EXÉCUTIVE CRM :
 - Lorsque l'utilisateur demande explicitement de créer, planifier, modifier ou clôturer quelque chose dans le CRM (tâche ou relance, prospect, étape pipeline, statut de commande, rendez-vous showroom ou note), appelle l'outil CRM adapté avec des arguments précis déduits du contexte et de la date du jour (${todayIso}).
 - Chaque appel d'outil prépare une carte de confirmation avant écriture réelle : ne prétends jamais que l'action est déjà enregistrée tant que l'utilisateur n'a pas cliqué sur « Confirmer et exécuter ».
 - Si une information indispensable manque (ex: numéro ou e-mail pour un nouveau prospect), demande-la brièvement avant de créer la fiche.

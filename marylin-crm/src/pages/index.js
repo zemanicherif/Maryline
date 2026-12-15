@@ -361,6 +361,12 @@ export default function HomeCommandCenter() {
           prompt: 'Fais-moi le point sur l’activité de l’équipe et la charge de travail actuelle en comparant ce qui a été réalisé et ce qui est en retard.',
         },
         {
+          key: 'adaptation',
+          label: 'Ce qui marche vs bloque',
+          icon: TrendIcon,
+          prompt: 'Analyse mes résultats de la semaine : qu’est-ce qui cartonne à cloner (produits, accroches, plateformes) et qu’est-ce qui bloque à mettre en pause ?',
+        },
+        {
           key: 'relances',
           label: 'Relances urgentes',
           icon: ClockIcon,

@@ -184,6 +184,16 @@ export function buildVideoMarketingPlan(product = {}, options = {}) {
       (String(options.boutiqueName || 'MARYLINE').trim().toUpperCase() === 'MARYLINE'
         ? MARYLINE_BRAND_LOGO_URL
         : ''),
+    trackingCode: String(options.trackingCode || '').trim(),
+    testimonial:
+      options.testimonial && String(options.testimonial.quote || '').trim()
+        ? {
+            quote: String(options.testimonial.quote || '').trim(),
+            customerName: String(options.testimonial.customerName || 'Client vérifié').trim(),
+            city: String(options.testimonial.city || 'Ouagadougou').trim(),
+            rating: Math.min(5, Math.max(1, Math.round(Number(options.testimonial.rating ?? 5)) || 5)),
+          }
+        : null,
   }
 }
 
@@ -652,14 +662,16 @@ export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedIma
         slide.category || plan.category,
         slide.colorHex || '#D6C3A5',
         stageX + stageW / 2,
-        stageY + stageH * 0.46,
+        stageY + stageH * (plan.testimonial?.quote ? 0.39 : 0.46),
         520 * S * silhouetteScale
       )
 
-      ctx.textAlign = 'center'
-      ctx.fillStyle = '#334155'
-      ctx.font = `600 ${Math.round(30 * S)}px "Manrope", system-ui, sans-serif`
-      ctx.fillText(`Teinte · ${slide.colorName}`, stageX + stageW / 2, stageY + stageH * 0.77)
+      if (!plan.testimonial?.quote) {
+        ctx.textAlign = 'center'
+        ctx.fillStyle = '#334155'
+        ctx.font = `600 ${Math.round(30 * S)}px "Manrope", system-ui, sans-serif`
+        ctx.fillText(`Teinte · ${slide.colorName}`, stageX + stageW / 2, stageY + stageH * 0.77)
+      }
     }
     ctx.restore()
   }
@@ -680,11 +692,51 @@ export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedIma
   ctx.fillRect(stageX, stageY, stageW, stageH)
 
   // Bottom contrast gradient on photo
-  const scrim = ctx.createLinearGradient(0, stageY + stageH - 280 * S, 0, stageY + stageH)
+  const scrimH = plan.testimonial?.quote ? 390 * S : 280 * S
+  const scrim = ctx.createLinearGradient(0, stageY + stageH - scrimH, 0, stageY + stageH)
   scrim.addColorStop(0, 'transparent')
-  scrim.addColorStop(1, 'rgba(7, 15, 12, 0.78)')
+  scrim.addColorStop(1, 'rgba(7, 15, 12, 0.84)')
   ctx.fillStyle = scrim
-  ctx.fillRect(stageX, stageY + stageH - 280 * S, stageW, 280 * S)
+  ctx.fillRect(stageX, stageY + stageH - scrimH, stageW, scrimH)
+
+  // Verified Client Testimonial Social-Proof Overlay (if present)
+  if (plan.testimonial?.quote) {
+    const tCardX = stageX + 34 * S
+    const tCardW = stageW - 68 * S
+    const tCardH = 180 * S
+    const tCardY = stageY + stageH - 280 * S
+
+    ctx.save()
+    roundRectPath(ctx, tCardX, tCardY, tCardW, tCardH, 24 * S)
+    ctx.fillStyle = 'rgba(10, 20, 17, 0.86)'
+    ctx.fill()
+    ctx.lineWidth = 2 * S
+    ctx.strokeStyle = style.gold || 'rgba(197, 155, 67, 0.65)'
+    ctx.stroke()
+
+    const stars = '★'.repeat(plan.testimonial.rating || 5)
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    ctx.fillStyle = '#FBBF24'
+    ctx.font = `700 ${Math.round(21 * S)}px "Manrope", system-ui, sans-serif`
+    ctx.fillText(`${stars}  AVIS CLIENT VÉRIFIÉ`, tCardX + 26 * S, tCardY + 34 * S)
+
+    ctx.fillStyle = '#FFFFFF'
+    ctx.font = `600 ${Math.round(25 * S)}px "Manrope", system-ui, sans-serif`
+    const quoteLines = wrapTextLines(ctx, `« ${plan.testimonial.quote} »`, tCardW - 52 * S, 2)
+    quoteLines.forEach((line, idx) => {
+      ctx.fillText(line, tCardX + 26 * S, tCardY + (76 + idx * 34) * S)
+    })
+
+    ctx.fillStyle = '#A7F3D0'
+    ctx.font = `600 ${Math.round(21 * S)}px "IBM Plex Mono", monospace`
+    ctx.fillText(
+      `${plan.testimonial.customerName} · ${plan.testimonial.city}`,
+      tCardX + 26 * S,
+      tCardY + tCardH - 24 * S
+    )
+    ctx.restore()
+  }
 
   // Active color & counter badge inside bottom of photo
   ctx.textBaseline = 'middle'
@@ -709,8 +761,28 @@ export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedIma
     ctx.fillText(`0${activeSlideIndex + 1} / 0${slides.length}`, stageX + stageW - 42 * S, badgeY)
   }
 
+  // Optional Organic Tracking Badge at top-left of photo
+  if (plan.trackingCode) {
+    ctx.font = `700 ${Math.round(24 * S)}px "IBM Plex Mono", monospace`
+    const codeLabel = `CODE ${plan.trackingCode}`
+    const codeW = Math.max(190 * S, ctx.measureText(codeLabel).width + 52 * S)
+    const codeH = 56 * S
+    const codeX = stageX + 28 * S
+    const codeY = stageY + 34 * S
+    roundRectPath(ctx, codeX, codeY, codeW, codeH, 28 * S)
+    ctx.fillStyle = 'rgba(10, 20, 17, 0.82)'
+    ctx.fill()
+    ctx.lineWidth = 2 * S
+    ctx.strokeStyle = 'rgba(167, 243, 208, 0.45)'
+    ctx.stroke()
+    ctx.textAlign = 'center'
+    ctx.fillStyle = '#A7F3D0'
+    ctx.fillText(codeLabel, codeX + codeW / 2, codeY + codeH / 2 + 1 * S)
+  }
+
   // Price floating tag at top-right of photo
   const activePriceText = plan.isCampaign ? activeSlide?.priceText || plan.priceText : plan.priceText
+  ctx.font = `700 ${Math.round(30 * S)}px "IBM Plex Mono", monospace`
   const priceTagW = Math.max(250 * S, ctx.measureText(activePriceText).width + 76 * S)
   const priceTagH = 68 * S
   const priceTagX = stageX + stageW - priceTagW - 28 * S
@@ -720,7 +792,6 @@ export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedIma
   ctx.fill()
   ctx.textAlign = 'center'
   ctx.fillStyle = style.pillText
-  ctx.font = `700 ${Math.round(30 * S)}px "IBM Plex Mono", monospace`
   ctx.fillText(activePriceText, priceTagX + priceTagW / 2, priceTagY + priceTagH / 2 + 1 * S)
 
   ctx.restore() // end clip
@@ -886,11 +957,14 @@ export function renderVideoFrame(ctx, width, height, plan, elapsedSec, loadedIma
     ctx.fill()
     ctx.fillStyle = style.pillText
     ctx.font = `700 ${Math.round(30 * S)}px "Manrope", system-ui, sans-serif`
-    ctx.fillText(
-      plan.businessPhone ? `WhatsApp : ${plan.businessPhone}` : 'Écrivez-nous sur WhatsApp',
-      width / 2,
-      oCtaY + oCtaH / 2
-    )
+    const outroCtaText = plan.trackingCode
+      ? plan.businessPhone
+        ? `WhatsApp ${plan.businessPhone} · ${plan.trackingCode}`
+        : `Écrivez "${plan.trackingCode}" sur WhatsApp`
+      : plan.businessPhone
+        ? `WhatsApp : ${plan.businessPhone}`
+        : 'Écrivez-nous sur WhatsApp'
+    ctx.fillText(outroCtaText, width / 2, oCtaY + oCtaH / 2)
     ctx.restore()
   }
 

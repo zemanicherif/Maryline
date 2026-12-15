@@ -15,6 +15,7 @@ export const STAGE_PROBABILITIES = Object.fromEntries(
 export const SOURCES = [
   { value: 'whatsapp', label: 'WhatsApp', short: 'WhatsApp', color: '#16A34A', desc: 'Conversations directes et commandes rapides' },
   { value: 'facebook_ads', label: 'Publicité Facebook', short: 'Facebook', color: '#2563EB', desc: 'Prospects issus des campagnes Meta Ads' },
+  { value: 'facebook_reels', label: 'Reels Facebook', short: 'FB Reels', color: '#0284C7', desc: 'Demandes organiques issues des Reels Facebook' },
   { value: 'instagram_reels', label: 'Reels Instagram', short: 'Instagram', color: '#DB2777', desc: 'Demandes générées par vos vidéos Reels' },
   { value: 'tiktok_reels', label: 'Reels TikTok', short: 'TikTok', color: '#111827', desc: 'Messages et commentaires sur vos looks' },
   { value: 'boutique', label: 'Boutique', short: 'Boutique', color: '#D97706', desc: 'Visites en showroom et ventes comptoir' },

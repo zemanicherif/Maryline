@@ -6,6 +6,7 @@ import {
   computeLoyaltySummary,
   matchCustomersForProduct,
 } from './crm-metrics.js'
+import { buildWeeklyAdaptationBrief } from './organic-studio.js'
 
 const DISCIPLINE_KEYWORDS = [
   'discipline',
@@ -101,6 +102,12 @@ const CRM_KEYWORDS = [
   'fidélit',
   'style',
   'arrivage',
+  'marche',
+  'bloque',
+  'pub',
+  'organique',
+  'cloner',
+  'pause',
 ]
 
 function matchesAny(text, keywords) {
@@ -125,6 +132,8 @@ export function generatePersonalMentorReply({
   products = [],
   stats = {},
   workers = TEAM_MEMBERS,
+  organicPosts = [],
+  organicAdBenchmark = {},
   boutiqueName = 'MARYLINE',
 }) {
   const activeMember = member || workers[0] || TEAM_MEMBERS[0]
@@ -156,6 +165,32 @@ export function generatePersonalMentorReply({
           .filter(Boolean)
           .includes(resp)
       })
+
+  if (/\b(ce qui marche|ce qui bloque|cartonne|mettre en pause|cloner|organique|pub meta|bilan hebdo|adapter)\b/.test(normalizedQuery)) {
+    const brief = buildWeeklyAdaptationBrief({
+      posts: organicPosts,
+      leads,
+      orders,
+      products,
+      benchmark: organicAdBenchmark,
+    })
+    const lines = [
+      `**Bilan « Ce qui marche vs Ce qui bloque » (${brief.periodLabel})**`,
+      '',
+      '**Ce qui cartonne (à cloner / refaire) :**',
+      ...(brief.winners.length > 0
+        ? brief.winners.map((w) => `• **${w.kindLabel} — ${w.title}** (${w.metricSummary}) : ${w.reason}`)
+        : ['• Enregistrez vos premières vidéos dans **Contenus Organiques** pour dégager vos formats gagnants.']),
+      '',
+      '**Ce qui bloque (à mettre en pause) :**',
+      ...(brief.blockers.length > 0
+        ? brief.blockers.map((b) => `• **${b.kindLabel} — ${b.title}** (${b.metricSummary}) : ${b.reason}`)
+        : ['• Aucun format ou canal bloquant détecté sur la période.']),
+      '',
+      'Ouvre **Contenus Organiques → Ce qui marche vs bloque** pour cloner le format gagnant ou mettre en pause en 1 clic.',
+    ]
+    return lines.join('\n')
+  }
 
   if (/\b(fantome|fantomes|dormant|dormants|disparu|disparus)\b/.test(normalizedQuery)) {
     const ghost = classifyGhostCustomers(scopedLeads, isOwner ? orders : [], products, { preset: 'standard' })
