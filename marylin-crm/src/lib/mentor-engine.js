@@ -152,6 +152,10 @@ export function generatePersonalMentorReply({
       : `Salut ${firstName} ! 😊 Comment tu vas ?`
   }
 
+  if (/\b(comment je m'appelle|comment je m appelle|quel est mon prenom|mon nom)\b/.test(normalizedQuery)) {
+    return `Tu t'appelles **${activeMember.name}** (ou ${firstName}), et tu es connecté(e) sur ton espace professionnel ${resolvedBrand} 😊`
+  }
+
   if (/\b(meteo|quel temps|temperature|temperatures)\b/.test(normalizedQuery)) {
     return `Je ne peux pas consulter la météo en direct pour le moment. Si tu me donnes la ville, je peux au moins t’aider à savoir quoi vérifier ou à prévoir ta journée sans inventer la météo.`
   }
@@ -388,5 +392,18 @@ export function generatePersonalMentorReply({
     return text
   }
 
-  return `Je veux te répondre correctement, ${firstName}, mais mon modèle généraliste n’est pas disponible pour le moment. Je préfère te le dire plutôt que d’inventer une réponse. Je peux quand même t’aider avec les informations du CRM, les relances, les tâches et le catalogue de ${resolvedBrand}.`
+  const activeOrdersCount = orders.filter((o) => o?.status !== 'livree' && o?.status !== 'annulee').length
+  const totalWonRevenue = Number(stats?.chiffre_affaires) || leads.filter(l => l?.statut === 'gagne').reduce((sum, l) => sum + (Number(l?.montant_potentiel) || 0), 0)
+  const openLeadsCount = leads.filter(l => l?.statut !== 'gagne' && l?.statut !== 'perdu').length
+
+  return [
+    `J'ai bien noté ta question, ${firstName}.`,
+    '',
+    `📊 **Résumé contextuel de ${resolvedBrand}** :`,
+    `• **Chiffre d'affaires encaissé** : ${totalWonRevenue.toLocaleString('fr-FR')} CFA`,
+    `• **Prospects / dossiers ouverts** : ${openLeadsCount}`,
+    `• **Commandes en cours de traitement** : ${activeOrdersCount}`,
+    '',
+    `Que souhaitez-vous analyser ou faire avancer en priorité aujourd'hui ?`
+  ].join('\n')
 }
