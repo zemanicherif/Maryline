@@ -28,6 +28,7 @@ import {
 import { LeadEditorModal } from '../components/LeadModal'
 import { canViewMargins } from '../lib/auth-session'
 import { authFetch } from '../lib/client-auth'
+import { safeNavigate } from '../lib/safe-navigation'
 import {
   PRODUCT_CATEGORIES,
   computeCatalogSummary,
@@ -916,7 +917,7 @@ export default function ProductsPage() {
                       <div className="flex items-center gap-1.5 flex-wrap ml-auto">
                         <button
                           type="button"
-                          onClick={() => router.push(`/orders?new=1&productId=${product.id}`)}
+                          onClick={() => safeNavigate(router, `/orders?new=1&productId=${product.id}`)}
                           className="h-8 sm:h-7 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-800 hover:bg-white whitespace-nowrap shrink-0 active:scale-95 transition-transform"
                         >
                           Commander

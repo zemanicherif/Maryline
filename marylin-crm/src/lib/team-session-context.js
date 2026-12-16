@@ -15,6 +15,7 @@ import {
   clearClientSessionToken,
   setClientSessionToken,
 } from './client-auth'
+import { safeNavigate } from './safe-navigation'
 import MemberPinLoginScreen from '../components/MemberPinLoginScreen'
 import OwnerSetupScreen from '../components/OwnerSetupScreen'
 import LoginSplashReveal from '../components/LoginSplashReveal'
@@ -98,8 +99,8 @@ export function TeamSessionProvider({ children }) {
     setAuthenticated(true)
     setLiveToast(null)
     const fallbackRoute = getFirstAllowedRoute(data.member)
-    if (fallbackRoute !== '/' && router.pathname === '/') {
-      router.replace(fallbackRoute)
+    if (fallbackRoute !== '/' && router?.pathname === '/') {
+      safeNavigate(router, fallbackRoute, { replace: true })
     }
     return data.member
   }, [router])
@@ -121,8 +122,8 @@ export function TeamSessionProvider({ children }) {
     setActiveMember(data.member)
     setAuthenticated(true)
     setLiveToast(null)
-    if (router.pathname !== '/') {
-      router.replace('/')
+    if (router && router.pathname !== '/') {
+      safeNavigate(router, '/', { replace: true })
     }
     return data.member
   }, [router])
@@ -140,8 +141,8 @@ export function TeamSessionProvider({ children }) {
     setActiveMember(data.member)
     setAuthenticated(true)
     setLiveToast(null)
-    if (router.pathname !== '/') {
-      router.replace('/')
+    if (router && router.pathname !== '/') {
+      safeNavigate(router, '/', { replace: true })
     }
     return data.member
   }, [router])
@@ -166,8 +167,8 @@ export function TeamSessionProvider({ children }) {
       setMessages([])
       setNotifications([])
       setLiveToast(null)
-      if (router.pathname !== '/') {
-        router.replace('/')
+      if (router && router.pathname !== '/') {
+        safeNavigate(router, '/', { replace: true })
       }
       refreshSession()
     }
@@ -483,7 +484,7 @@ export function TeamSessionProvider({ children }) {
             <div className="flex items-center justify-center gap-2.5 pt-1">
               <button
                 type="button"
-                onClick={() => router.replace(fallbackRoute)}
+                onClick={() => safeNavigate(router, fallbackRoute, { replace: true })}
                 className="h-10 px-4 rounded-xl liquid-glass-btn-primary text-white text-[13px] font-medium"
               >
                 Revenir à mon espace

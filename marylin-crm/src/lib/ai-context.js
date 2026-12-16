@@ -45,18 +45,7 @@ export function buildCrmSnapshot({
     const memberLeads = (member.activeLeads || []).map((lead) => {
       const idleDays = daysSince(lead.dernier_contact || lead.date_creation, nowMs) ?? 0
       const isClosed = lead.statut === 'gagne' || lead.statut === 'perdu'
-      const weeklyBrief = isOwner
-    ? buildWeeklyAdaptationBrief({
-        posts: organicPosts,
-        leads,
-        orders,
-        products,
-        benchmark: organicAdBenchmark,
-        nowMs,
-      })
-    : null
-
-  return {
+      return {
         id: lead.id,
         nom: lead.nom || 'Sans nom',
         telephone: lead.telephone || '',
@@ -308,6 +297,17 @@ export function buildCrmSnapshot({
           reasons: m.reasons,
         }))
     : []
+
+  const weeklyBrief = isOwner
+    ? buildWeeklyAdaptationBrief({
+        posts: organicPosts,
+        leads,
+        orders,
+        products,
+        benchmark: organicAdBenchmark,
+        nowMs,
+      })
+    : null
 
   return {
     todayIso,

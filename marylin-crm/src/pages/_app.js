@@ -1,14 +1,27 @@
+import { useEffect } from 'react'
 import Head from 'next/head'
+import Router from 'next/router'
+import { installRouterCancellationGuard } from '../lib/safe-navigation'
 import { SidebarProvider } from '../lib/sidebar-context'
 import { TeamSessionProvider, useTeamSession } from '../lib/team-session-context'
 import { ThemeProvider } from '../lib/theme-context'
 import '../app/globals.css'
+
+if (typeof window !== 'undefined') {
+  Router.ready(() => {
+    installRouterCancellationGuard(Router)
+  })
+}
 
 function AppFrame({ Component, pageProps }) {
   const teamSession = useTeamSession()
   const brandTitle = teamSession?.boutiqueName
     ? `${teamSession.boutiqueName} · CRM Commercial & Mentor IA`
     : 'CRM Commercial & Mentor IA'
+
+  useEffect(() => {
+    installRouterCancellationGuard(Router)
+  }, [])
 
   return (
     <>

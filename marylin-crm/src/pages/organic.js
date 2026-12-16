@@ -1420,7 +1420,7 @@ export default function OrganicContentPage() {
                             Produits, accroches et réseaux qui ramènent des commandes
                           </p>
                         </div>
-                        <span className="text-[11.5px] font-mono-num font-semibold text-emerald-700 dark:text-emerald-400">
+                        <span className="text-[11.5px] font-mono-num font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0">
                           {weeklyBrief?.winners?.length || 0} levier(s)
                         </span>
                       </div>
@@ -1473,7 +1473,7 @@ export default function OrganicContentPage() {
                             Pubs coûteuses ou formats qui consomment du temps sans convertir
                           </p>
                         </div>
-                        <span className="text-[11.5px] font-mono-num font-semibold text-amber-700 dark:text-amber-300">
+                        <span className="text-[11.5px] font-mono-num font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap shrink-0">
                           {weeklyBrief?.blockers?.length || 0} alerte(s)
                         </span>
                       </div>

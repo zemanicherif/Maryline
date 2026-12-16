@@ -7,6 +7,7 @@ import { PlusIcon, SearchIcon, WhatsappIcon } from '../components/Icons'
 import { LeadDetailDrawer, LeadEditorModal } from '../components/LeadModal'
 import WhatsappFollowUpModal from '../components/WhatsappFollowUpModal'
 import { authFetch } from '../lib/client-auth'
+import { safeNavigate } from '../lib/safe-navigation'
 import { TableWorkspaceSkeleton } from '../components/LiquidSkeleton'
 import {
   classifyGhostCustomers,
@@ -220,10 +221,10 @@ export default function CustomersPage() {
 
   function handleSectionChange(nextSection) {
     setSection(nextSection)
-    router.replace(
+    safeNavigate(
+      router,
       nextSection === 'fantomes' ? '/customers?view=fantomes' : '/customers',
-      undefined,
-      { shallow: true }
+      { replace: true, shallow: true }
     )
   }
 

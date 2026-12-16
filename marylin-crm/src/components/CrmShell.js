@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/router'
+import Router, { useRouter } from 'next/router'
 import { motion, MotionConfig, AnimatePresence } from 'framer-motion'
 import {
   ArrowRightIcon,
@@ -27,6 +27,7 @@ import {
   SupportIcon,
   TasksIcon,
   VideoReelIcon,
+  WhatsappIcon,
 } from './Icons'
 import { formatCfa, formatRelativeActivity, getAvatarGradient, getInitials, getStageMeta } from '../lib/crm-metrics'
 import {
@@ -35,6 +36,7 @@ import {
   mergeCrmNotifications,
 } from '../lib/crm-business-notifications'
 import { authFetch } from '../lib/client-auth'
+import { isSameRouteHref, safeNavigate } from '../lib/safe-navigation'
 import { useSidebar } from '../lib/sidebar-context'
 import { useTeamSession } from '../lib/team-session-context'
 import { useTheme } from '../lib/theme-context'
@@ -92,6 +94,7 @@ export default function CrmShell({
   const [businessNotifications, setBusinessNotifications] = useState([])
   const [notificationSyncError, setNotificationSyncError] = useState('')
   const [nativeNotificationPermission, setNativeNotificationPermission] = useState('unsupported')
+  const [pendingHref, setPendingHref] = useState('')
   const notifRef = useRef(null)
   const businessNotificationsRef = useRef([])
   const teamSession = useTeamSession()
@@ -99,6 +102,28 @@ export default function CrmShell({
   const activeMember = teamSession?.activeMember
   const activeMemberId = activeMember?.id || ''
   const activeMemberName = activeMember?.name || activeMember?.shortName || activeMember?.firstName || ''
+
+  useEffect(() => {
+    const onStart = (url) => setPendingHref(String(url || ''))
+    const onEnd = () => setPendingHref('')
+    Router.events.on('routeChangeStart', onStart)
+    Router.events.on('routeChangeComplete', onEnd)
+    Router.events.on('routeChangeError', onEnd)
+    return () => {
+      Router.events.off('routeChangeStart', onStart)
+      Router.events.off('routeChangeComplete', onEnd)
+      Router.events.off('routeChangeError', onEnd)
+    }
+  }, [])
+
+  function handleGuardedLinkClick(e, targetHref, afterClick) {
+    if (isSameRouteHref(router?.asPath, targetHref) || isSameRouteHref(pendingHref, targetHref)) {
+      e.preventDefault()
+      afterClick?.()
+      return
+    }
+    afterClick?.()
+  }
 
   useEffect(() => {
     if (!activeMemberId) {
@@ -285,7 +310,7 @@ export default function CrmShell({
         toggleCollapsed()
       } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'y') {
         event.preventDefault()
-        router.push('/')
+        safeNavigate(router, '/')
       } else if (event.key === 'Escape') {
         setCmdOpen(false)
         setMobileMenuOpen(false)
@@ -317,8 +342,7 @@ export default function CrmShell({
     { href: '/', label: 'Accueil/IA', icon: HomeSparkIcon, key: 'home', permKey: 'mentor', shortcut: '⌘Y' },
     { href: '/dashboard', label: 'Tableau de bord', icon: DashboardIcon, key: 'dashboard', permKey: 'dashboard' },
     { href: '/inbox', label: 'Boîte de réception', icon: InboxIcon, key: 'inbox', permKey: 'inbox', badge: inboxUnread > 0 ? inboxUnread : null, badgeTone: teamUnread > 0 ? 'emerald' : undefined },
-    { href: '/messages', label: 'Messages', icon: MessagesIcon, key: 'messages', permKey: 'messages', badge: messagesUnread > 0 ? messagesUnread : null },
-    { href: '/whatsapp', label: 'Messages WhatsApp', icon: MessagesIcon, key: 'whatsapp', permKey: 'messages' },
+    { href: '/whatsapp', label: 'Messages WhatsApp', icon: WhatsappIcon, key: 'whatsapp', permKey: 'messages' },
     { href: '/meetings', label: 'Réunions', icon: MeetingsIcon, key: 'meetings', permKey: 'meetings', badge: meetingsUpcoming > 0 ? meetingsUpcoming : null },
   ].filter((item) => canAccess(item.permKey))
 
@@ -432,7 +456,7 @@ export default function CrmShell({
       >
         <Link
           href={item.href}
-          onClick={() => isMobile && setMobileMenuOpen(false)}
+          onClick={(e) => handleGuardedLinkClick(e, item.href, () => isMobile && setMobileMenuOpen(false))}
           className={navLinkClass(isActive, isCollapsedMode)}
           title={isCollapsedMode ? item.label : undefined}
           aria-current={isActive ? 'page' : undefined}
@@ -740,7 +764,11 @@ export default function CrmShell({
                 <SidebarToggleIcon className="w-4 h-4" />
               </button>
               <nav aria-label="Fil d'Ariane" className="flex items-center gap-2 text-[13px] font-medium text-slate-900 whitespace-nowrap min-w-0">
-                <Link href={mainNav[0]?.href || '/'} className="flex items-center gap-2 text-slate-500 hover:text-slate-900 accordee-transition shrink-0">
+                <Link
+                  href={mainNav[0]?.href || '/'}
+                  onClick={(e) => handleGuardedLinkClick(e, mainNav[0]?.href || '/')}
+                  className="flex items-center gap-2 text-slate-500 hover:text-slate-900 accordee-transition shrink-0"
+                >
                   {boutiqueName.toUpperCase() === 'MARYLINE' ? (
                     <span className="w-6 h-6 rounded-full bg-white flex items-center justify-center shrink-0 shadow-sm border border-white/80 overflow-hidden">
                       <img src="/assets/aistudio/ba642935-e668-43db-8e8c-db1e8775f408_5c67b4a8.jpg" alt={`Logo ${boutiqueName}`} className="w-full h-full object-cover scale-[1.12]" />
@@ -763,6 +791,7 @@ export default function CrmShell({
                 <Link
                   key={item.key}
                   href={item.href}
+                  onClick={(e) => handleGuardedLinkClick(e, item.href)}
                   className={`whitespace-nowrap shrink-0 hover:text-slate-900 accordee-transition ${active === item.key ? 'text-slate-900 font-semibold' : ''}`}
                 >
                   {item.label}
@@ -899,7 +928,7 @@ export default function CrmShell({
                               if (!notif.read) {
                                 await teamSession.markTeamRead({ notificationId: notif.id })
                               }
-                              router.push(`/inbox?view=team&channel=${encodeURIComponent(notif.channelId)}`)
+                              safeNavigate(router, `/inbox?view=team&channel=${encodeURIComponent(notif.channelId)}`)
                             }}
                             className={`w-full text-left px-2.5 py-2.5 rounded-xl flex items-start gap-2.5 accordee-transition ${
                               notif.read ? 'hover:bg-white/60 opacity-75' : 'bg-emerald-50/75 hover:bg-emerald-50'
@@ -946,7 +975,7 @@ export default function CrmShell({
                               onClick={() => {
                                 markBusinessNotificationRead(notification)
                                 setNotifOpen(false)
-                                if (notification.href) router.push(notification.href)
+                                if (notification.href) safeNavigate(router, notification.href)
                               }}
                               className={`w-full text-left px-2.5 py-2.5 rounded-xl flex items-start gap-2.5 accordee-transition ${
                                 notification.read ? 'hover:bg-white/60 opacity-75' : 'bg-amber-50/75 hover:bg-amber-50'
@@ -1047,6 +1076,7 @@ export default function CrmShell({
                 <Link
                   key={item.key}
                   href={item.href}
+                  onClick={(e) => handleGuardedLinkClick(e, item.href)}
                   aria-current={isActive ? 'page' : undefined}
                   data-testid={`mobile-thumb-${item.key}`}
                   className={`relative min-h-[44px] min-w-[44px] h-11 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 accordee-transition active:scale-95 ${
@@ -1106,7 +1136,7 @@ export default function CrmShell({
                       const toast = teamSession.liveToast
                       teamSession.dismissLiveToast()
                       await teamSession.markTeamRead({ notificationId: toast.id })
-                      router.push(`/inbox?view=team&channel=${encodeURIComponent(toast.channelId)}`)
+                      safeNavigate(router, `/inbox?view=team&channel=${encodeURIComponent(toast.channelId)}`)
                     }}
                     className="h-7 px-2.5 rounded-lg liquid-glass-btn-primary text-white text-[11px] font-medium"
                   >
@@ -1182,7 +1212,7 @@ export default function CrmShell({
                         type="button"
                         onClick={() => {
                           setCmdOpen(false)
-                          router.push(item.href)
+                          safeNavigate(router, item.href)
                         }}
                         className="flex items-center justify-between px-2.5 py-2 rounded-lg text-[12.5px] text-slate-700 hover:bg-white/85 text-left accordee-transition"
                       >
@@ -1215,7 +1245,7 @@ export default function CrmShell({
                               if (onSelectLead) {
                                 onSelectLead(lead)
                               } else {
-                                router.push(`/leads?lead=${lead.id}`)
+                                safeNavigate(router, `/leads?lead=${lead.id}`)
                               }
                             }}
                             className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg hover:bg-white/85 text-left accordee-transition"
