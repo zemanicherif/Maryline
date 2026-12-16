@@ -552,11 +552,6 @@ export default function HomeCommandCenter() {
                         <div className="text-[11px] font-semibold text-emerald-800 mb-1.5">
                           Mentor IA · Espace privé de {firstName}
                         </div>
-                        {msg.model === 'maryline-mentor-local' && (!Array.isArray(msg.actions) || msg.actions.length === 0) && (
-                          <div className="mb-2 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-2 text-[11px] leading-relaxed text-amber-900">
-                            Mode de secours : le modèle généraliste est indisponible. Les salutations, les actions CRM directes et les données du CRM restent accessibles, mais les questions générales nécessitent la configuration de Gemini.
-                          </div>
-                        )}
                         <FormattedAssistantMessage text={msg.text} />
                         <AiActionCards
                           messageId={msg.id}

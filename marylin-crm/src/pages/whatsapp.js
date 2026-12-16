@@ -91,6 +91,7 @@ export default function WhatsAppPage() {
   const [orderForm, setOrderForm] = useState({ item: '', amount: '' })
   const [scheduleForm, setScheduleForm] = useState({ body: '', scheduledFor: '' })
   const [reminderForm, setReminderForm] = useState({ title: '', remindAt: '' })
+  const [guideModalOpen, setGuideModalOpen] = useState(false)
 
   const updateDemoState = useCallback((updater, customerId) => {
     const nextState = updater(demoStateRef.current)
@@ -1005,7 +1006,16 @@ export default function WhatsAppPage() {
               {demoMode ? 'Démonstration — conversations fictives, aucun message réel.' : 'Conversations réelles, liées à chaque numéro WhatsApp.'}
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setGuideModalOpen(true)}
+              className="h-8 px-3 rounded-lg bg-emerald-50 hover:bg-emerald-100/90 border border-emerald-200 text-emerald-800 text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0"
+              title="Guide pratique : multi-agents, gratuité et étapes de connexion"
+            >
+              <WhatsappIcon className="w-3.5 h-3.5" />
+              <span>Guide Connexion & Multi-agents</span>
+            </button>
             {configured && (
               <span className={`text-[11px] px-2.5 py-1 rounded-full ${realtimeStatus === 'En direct' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
                 {realtimeStatus}
@@ -1565,6 +1575,117 @@ export default function WhatsAppPage() {
               {creatingCustomer ? 'Enregistrement…' : 'Enregistrer le client'}
             </button>
           </form>
+        </div>
+      )}
+      {guideModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/35 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="whatsapp-guide-title"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setGuideModalOpen(false)
+          }}
+        >
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto liquid-glass-modal rounded-2xl p-6 space-y-5">
+            <div className="flex items-start justify-between gap-3 border-b border-emerald-950/[0.08] pb-4">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <WhatsappIcon className="w-5 h-5" />
+                </span>
+                <div>
+                  <h2 id="whatsapp-guide-title" className="text-[17px] font-semibold text-slate-900">
+                    Guide WhatsApp : Multi-Agents, Gratuité & Connexion
+                  </h2>
+                  <p className="text-[12px] text-slate-500">
+                    Tout ce qu’il faut savoir pour votre rendez-vous et la mise en service client.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGuideModalOpen(false)}
+                className="text-[12px] font-medium text-slate-500 hover:text-slate-900 px-2 py-1 rounded-lg hover:bg-slate-100/75"
+              >
+                Fermer
+              </button>
+            </div>
+
+            <div className="space-y-4 text-[13px] text-slate-700 leading-relaxed">
+              {/* Point 1: Multi-agents */}
+              <div className="p-4 rounded-xl bg-white/70 border border-white shadow-sm space-y-2">
+                <div className="flex items-center gap-2 text-emerald-800 font-semibold text-[13.5px]">
+                  <span>1. Plusieurs agents avec chacun son propre numéro WhatsApp</span>
+                </div>
+                <p>
+                  Dans ce CRM, **chaque membre de l’équipe (propriétaire et commerciaux) possède son propre espace privé** sécurisé par un code PIN à 4 chiffres (ex: Maryline, Fatou, Aïcha, Moussa) :
+                </p>
+                <ul className="list-disc pl-5 space-y-1 text-[12.5px] text-slate-600">
+                  <li>
+                    <strong>Numéro WhatsApp de chaque agent :</strong> Vous pouvez renseigner le numéro mobile personnel/pro de chaque agent dans <strong>Paramètres → Équipe & Codes PIN</strong>.
+                  </li>
+                  <li>
+                    <strong>Relances directes :</strong> Quand un agent est sur une cliente dans <em>Prospects</em> ou <em>Relances</em>, il clique sur « Contacter sur WhatsApp » : le message pré-rempli s’ouvre directement depuis <strong>son propre téléphone WhatsApp</strong>.
+                  </li>
+                  <li>
+                    <strong>Boîte de réception centrale :</strong> Cet écran centralise tous les messages de la boutique. Tout le monde peut voir l’historique des clientes et les commandes en cours.
+                  </li>
+                </ul>
+              </div>
+
+              {/* Point 2: Gratuité */}
+              <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-2">
+                <div className="flex items-center gap-2 text-emerald-900 font-semibold text-[13.5px]">
+                  <span>2. Est-ce que c’est payant ou gratuit ?</span>
+                </div>
+                <ul className="list-disc pl-5 space-y-1.5 text-[12.5px] text-emerald-900">
+                  <li>
+                    <strong>Relances directes depuis le CRM (wa.me) : 100% GRATUIT et ILLIMITÉ.</strong> Aucun abonnement, aucun compte développeur, chaque agent utilise son application WhatsApp habituelle.
+                  </li>
+                  <li>
+                    <strong>API Cloud officielle Meta : 1 000 conversations de service GRATUITES chaque mois.</strong> Meta n’exige aucun paiement pour démarrer. Pour une boutique comme MARYLINE, 1 000 discussions par mois suffisent amplement sans débourser un centime.
+                  </li>
+                  <li>
+                    <strong>Démonstration actuelle :</strong> Le CRM intègre un simulateur interactif complet pour tester vocaux, commandes et relances immédiatement devant le propriétaire.
+                  </li>
+                </ul>
+              </div>
+
+              {/* Point 3: Que faire après la signature */}
+              <div className="p-4 rounded-xl bg-white/70 border border-white shadow-sm space-y-2">
+                <div className="flex items-center gap-2 text-slate-900 font-semibold text-[13.5px]">
+                  <span>3. Que faire après avoir signé le contrat ? (Mise en route)</span>
+                </div>
+                <ol className="list-decimal pl-5 space-y-1.5 text-[12.5px] text-slate-600">
+                  <li>
+                    <strong>Collecter les numéros :</strong> Demandez simplement au propriétaire le numéro WhatsApp de la boutique et les numéros de chaque vendeuse/agent.
+                  </li>
+                  <li>
+                    <strong>Les enregistrer dans le CRM :</strong> Allez dans <strong>Paramètres → Équipe commerciale & Codes PIN</strong> pour ajouter les collaborateurs et leurs numéros (ou donnez-les-moi et je les intègre pour vous).
+                  </li>
+                  <li>
+                    <strong>Connexion API Meta (Optionnelle) :</strong> Si l’entreprise souhaite connecter le numéro officiel central au serveur, il suffit de suivre les 4 étapes du guide <code>SETUP_WHATSAPP.md</code> (création gratuite d’un compte Meta Developers).
+                  </li>
+                </ol>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-emerald-950/[0.08]">
+              <a
+                href="/settings"
+                className="h-9 px-4 rounded-xl liquid-glass-btn-primary text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
+              >
+                <span>Gérer les agents & numéros</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => setGuideModalOpen(false)}
+                className="h-9 px-4 rounded-xl liquid-glass-pill text-[12.5px] font-medium text-slate-700 hover:text-slate-900"
+              >
+                J’ai compris
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </CrmShell>

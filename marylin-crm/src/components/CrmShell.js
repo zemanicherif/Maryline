@@ -157,6 +157,8 @@ export default function CrmShell({
 
     async function pollNotifications() {
       if (cancelled || polling) return
+      if (typeof document !== 'undefined' && document.hidden) return
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return
       polling = true
       try {
         const response = await authFetch('/api/notifications')
@@ -182,7 +184,7 @@ export default function CrmShell({
             snapshot: data.snapshot,
           }))
         } catch (error) {
-          console.error('Unable to persist CRM notifications:', error)
+          console.warn('Unable to persist CRM notifications:', error)
           setNotificationSyncError('Les alertes ne peuvent pas être conservées sur cet appareil.')
           persistenceFailed = true
         }
@@ -200,7 +202,7 @@ export default function CrmShell({
                 if (item.href) router?.push(item.href)
               }
             } catch (error) {
-              console.error('Unable to display browser notification:', error)
+              console.warn('Unable to display browser notification:', error)
               setNotificationSyncError('Une alerte système n’a pas pu être affichée.')
             }
           }
@@ -210,8 +212,7 @@ export default function CrmShell({
         if (!persistenceFailed) setNotificationSyncError('')
       } catch (error) {
         if (!cancelled) {
-          console.error('CRM notification refresh failed:', error)
-          setNotificationSyncError(error.message || 'Impossible d’actualiser les alertes.')
+          console.warn('CRM notification refresh skipped:', error?.message || error)
         }
       } finally {
         polling = false
@@ -220,11 +221,16 @@ export default function CrmShell({
 
     pollNotifications()
     const intervalId = window.setInterval(pollNotifications, 45000)
-    document.addEventListener('visibilitychange', pollNotifications)
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        pollNotifications()
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => {
       cancelled = true
       window.clearInterval(intervalId)
-      document.removeEventListener('visibilitychange', pollNotifications)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [activeMemberId, activeMemberName, router])
 

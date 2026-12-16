@@ -268,12 +268,15 @@ export default function TeamDirectoryModal({
                   />
                 </label>
                 <label className="block text-[12px] font-medium text-slate-700">
-                  Téléphone
+                  <div className="flex items-center justify-between">
+                    <span>Numéro WhatsApp direct</span>
+                    <span className="text-[10.5px] font-normal text-emerald-700">Relances clientes & identification</span>
+                  </div>
                   <input
                     type="tel"
                     value={form.phone}
                     onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                    placeholder="+226 70 ..."
+                    placeholder="Ex. +226 70 20 00 01"
                     className="mt-1 w-full h-9 px-3 rounded-lg liquid-glass-input text-[13px] text-slate-900 outline-none"
                   />
                 </label>
@@ -524,8 +527,16 @@ export default function TeamDirectoryModal({
                       </p>
 
                       <div className="mt-2.5 text-[11.5px] text-slate-600 space-y-1">
-                        <div className="truncate">
-                          {[worker.phone, worker.email].filter(Boolean).join(' · ') || 'Coordonnées non renseignées'}
+                        <div className="flex items-center gap-1.5 truncate">
+                          {worker.phone ? (
+                            <span className="inline-flex items-center gap-1 text-emerald-800 font-medium">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                              WhatsApp : {worker.phone}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">Aucun numéro WhatsApp</span>
+                          )}
+                          {worker.email && <span className="text-slate-400">· {worker.email}</span>}
                         </div>
                         <div className="truncate">
                           {[worker.location, worker.workHours || '09:00 – 18:30'].filter(Boolean).join(' · ')}
