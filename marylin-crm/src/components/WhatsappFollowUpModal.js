@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CheckIcon, CloseIcon, CopyIcon, WhatsappIcon } from './Icons'
 import {
   GHOST_FOLLOWUP_ANGLES,
@@ -8,6 +8,13 @@ import {
   formatCfa,
   getStageMeta,
 } from '../lib/crm-metrics'
+import { authFetch } from '../lib/client-auth'
+import { useTeamSession } from '../lib/team-session-context'
+import {
+  buildAgentSignedFollowUpMessage,
+  findMatchingAgent,
+  toPublicAgentSummary,
+} from '../lib/whatsapp-routing'
 
 function resolveDefaultAngle(lead) {
   return lead?.ghostGroup ? (lead.isInStock ? 'stock' : 'reprise') : 'reprise'
@@ -28,13 +35,43 @@ export default function WhatsappFollowUpModal({
   onClose,
   onMarkFollowedUp,
 }) {
+  const teamSession = useTeamSession()
   const isGhost = Boolean(lead?.ghostGroup)
   const [angle, setAngle] = useState(() => resolveDefaultAngle(lead))
   const [message, setMessage] = useState(() =>
     resolveInitialMessage(lead, initialMessage, resolveDefaultAngle(lead))
   )
+  const [agents, setAgents] = useState([])
+  const [selectedAgentId, setSelectedAgentId] = useState('')
+  const [signWithAgent, setSignWithAgent] = useState(true)
   const [copied, setCopied] = useState(false)
   const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!lead || !teamSession?.authenticated) return
+    let cancelled = false
+    authFetch('/api/whatsapp/agents')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && Array.isArray(data?.agents)) {
+          setAgents(data.agents)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [lead, teamSession?.authenticated])
+
+  const fallbackActiveAgent = useMemo(
+    () => (teamSession?.activeMember ? toPublicAgentSummary(teamSession.activeMember) : null),
+    [teamSession?.activeMember]
+  )
+
+  const resolvedAgents = useMemo(() => {
+    if (agents.length > 0) return agents
+    return fallbackActiveAgent ? [fallbackActiveAgent] : []
+  }, [agents, fallbackActiveAgent])
 
   useEffect(() => {
     if (!lead) return
@@ -42,7 +79,15 @@ export default function WhatsappFollowUpModal({
     setAngle(defaultAngle)
     setMessage(resolveInitialMessage(lead, initialMessage, defaultAngle))
     setCopied(false)
-  }, [lead, initialMessage])
+    setSignWithAgent(true)
+
+    const leadOwner = lead.responsable ? findMatchingAgent(resolvedAgents, lead.responsable) : null
+    if (leadOwner?.id) {
+      setSelectedAgentId(leadOwner.id)
+    } else if (teamSession?.activeMemberId) {
+      setSelectedAgentId(teamSession.activeMemberId)
+    }
+  }, [lead, initialMessage, resolvedAgents, teamSession?.activeMemberId])
 
   useEffect(() => {
     if (!lead) return
@@ -56,9 +101,18 @@ export default function WhatsappFollowUpModal({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [lead, onClose])
 
+  const selectedAgent = useMemo(
+    () => findMatchingAgent(resolvedAgents, selectedAgentId) || fallbackActiveAgent,
+    [resolvedAgents, selectedAgentId, fallbackActiveAgent]
+  )
+
   if (!lead) return null
 
-  const whatsappUrl = buildWhatsappFollowUpUrl(lead, message)
+  const boutiqueName = teamSession?.boutiqueName || 'MARYLINE'
+  const outgoingMessage = signWithAgent && selectedAgent
+    ? buildAgentSignedFollowUpMessage(message, selectedAgent, boutiqueName)
+    : message
+  const whatsappUrl = buildWhatsappFollowUpUrl(lead, outgoingMessage)
   const stage = getStageMeta(lead.statut)
 
   function handleAngleChange(nextAngle) {
@@ -69,7 +123,7 @@ export default function WhatsappFollowUpModal({
 
   async function handleCopy() {
     try {
-      await navigator.clipboard.writeText(message)
+      await navigator.clipboard.writeText(outgoingMessage)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 2200)
     } catch {
@@ -110,6 +164,7 @@ export default function WhatsappFollowUpModal({
               </h2>
               <p className="text-[12px] text-slate-600 truncate">
                 {lead.nom || 'Cliente'} · {lead.telephone || 'Numéro non renseigné'}
+                {contextLabel ? ` · ${contextLabel}` : ''}
               </p>
             </div>
           </div>
@@ -137,6 +192,42 @@ export default function WhatsappFollowUpModal({
               {isGhost ? `${lead.ghostGroupLabel} (${lead.idleDays} j)` : stage.label}
             </span>
           </div>
+
+          {resolvedAgents.length > 0 && (
+            <div className="p-3 rounded-xl bg-white/55 border border-white/85 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-[12px] text-slate-700 min-w-0">
+                  <span className="font-medium shrink-0">Vendeuse émettrice :</span>
+                  <select
+                    value={selectedAgent?.id || ''}
+                    onChange={(e) => setSelectedAgentId(e.target.value)}
+                    aria-label="Vendeuse émettrice de la relance"
+                    className="h-8 px-2 rounded-lg liquid-glass-input text-[12px] font-medium text-slate-900 outline-none"
+                  >
+                    {resolvedAgents.map((agent) => (
+                      <option key={agent.id} value={agent.id}>
+                        {agent.shortName || agent.firstName}{agent.phone ? ` · ${agent.phone}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={signWithAgent}
+                    onChange={(e) => setSignWithAgent(e.target.checked)}
+                    className="accent-emerald-600"
+                  />
+                  <span>Signer ({selectedAgent?.shortName || selectedAgent?.firstName})</span>
+                </label>
+              </div>
+              <div className="text-[11px] text-slate-500">
+                {selectedAgent?.phone
+                  ? `Ligne directe de ${selectedAgent.shortName || selectedAgent.firstName} : ${selectedAgent.phone} (envoi gratuit depuis son téléphone).`
+                  : `Numéro WhatsApp non renseigné pour ${selectedAgent?.shortName || 'cet agent'} (complétable dans Paramètres).`}
+              </div>
+            </div>
+          )}
 
           {isGhost && (
             <div className="space-y-1.5">

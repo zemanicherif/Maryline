@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import CrmShell from '../components/CrmShell'
-import { CheckIcon, CustomersIcon } from '../components/Icons'
+import { CheckIcon, CustomersIcon, SparklesIcon } from '../components/Icons'
 import { LeadEditorModal } from '../components/LeadModal'
+import LaunchAssistantModal from '../components/LaunchAssistantModal'
 import TeamDirectoryModal from '../components/TeamDirectoryModal'
 import { CardsWorkspaceSkeleton } from '../components/LiquidSkeleton'
 import { authFetch } from '../lib/client-auth'
+import { evaluateLaunchReadiness } from '../lib/launch-checklist'
 import { useTeamSession } from '../lib/team-session-context'
 
 export default function SettingsPage() {
@@ -15,20 +17,24 @@ export default function SettingsPage() {
   const [counts, setCounts] = useState(null)
   const [leads, setLeads] = useState([])
   const [workers, setWorkers] = useState([])
+  const [whatsappSetup, setWhatsappSetup] = useState({})
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
   const [leadEditorOpen, setLeadEditorOpen] = useState(false)
   const [teamModalOpen, setTeamModalOpen] = useState(false)
+  const [launchModalOpen, setLaunchModalOpen] = useState(false)
   const [confirmReset, setConfirmReset] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [seedingDemo, setSeedingDemo] = useState(false)
+  const settingsFormRef = useRef(null)
 
   const loadData = useCallback(async () => {
     const requests = [fetch('/api/settings'), fetch('/api/leads')]
     if (isOwner) {
       requests.push(authFetch('/api/workers'))
+      requests.push(authFetch('/api/whatsapp/conversations'))
     }
-    const [sRes, lRes, wRes] = await Promise.all(requests)
+    const [sRes, lRes, wRes, waRes] = await Promise.all(requests)
     if (sRes.ok) {
       const data = await sRes.json()
       setSettings(data.settings)
@@ -39,11 +45,26 @@ export default function SettingsPage() {
       const wData = await wRes.json()
       setWorkers(Array.isArray(wData.workers) ? wData.workers : [])
     }
+    if (waRes && waRes.ok) {
+      const waData = await waRes.json().catch(() => ({}))
+      setWhatsappSetup(waData.setup || {})
+    }
   }, [isOwner])
 
   useEffect(() => {
     loadData()
   }, [loadData])
+
+  const readiness = useMemo(
+    () =>
+      evaluateLaunchReadiness({
+        settings: settings || {},
+        workers,
+        counts: counts || {},
+        whatsappSetup,
+      }),
+    [settings, workers, counts, whatsappSetup]
+  )
 
   const ownerOptions = useMemo(() => {
     const names = workers
@@ -132,6 +153,33 @@ export default function SettingsPage() {
         </div>
 
         {isOwner && (
+          <section className="p-5 rounded-2xl liquid-glass-card flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-emerald-200/70">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-[14px] font-semibold text-slate-900">
+                  Assistant de lancement boutique (sans code)
+                </h2>
+                <span className={`text-[11.5px] font-mono-num font-bold ${readiness.readyForLaunch ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  {readiness.completedCount}/{readiness.totalCount} prêtes ({readiness.percent}%)
+                </span>
+              </div>
+              <p className="text-[12.5px] text-slate-600">
+                Préparez votre boutique propre sans données fictives et vérifiez les numéros WhatsApp de chaque vendeuse.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLaunchModalOpen(true)}
+              data-testid="open-launch-assistant-btn"
+              className="inline-flex items-center gap-2 h-9 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[12.5px] font-medium whitespace-nowrap shrink-0"
+            >
+              <SparklesIcon className="w-4 h-4" />
+              <span>Ouvrir l’assistant de lancement</span>
+            </button>
+          </section>
+        )}
+
+        {isOwner && (
           <section className="p-5 rounded-2xl liquid-glass-card flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <h2 className="text-[14px] font-semibold text-slate-900">
@@ -156,7 +204,7 @@ export default function SettingsPage() {
         {!settings ? (
           <CardsWorkspaceSkeleton count={2} columnsClass="grid-cols-1 gap-5" label="Chargement des paramètres" />
         ) : (
-          <form onSubmit={handleSave} className="space-y-5">
+          <form ref={settingsFormRef} onSubmit={handleSave} className="space-y-5">
             <section className="p-5 rounded-2xl liquid-glass-card space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
@@ -352,6 +400,26 @@ export default function SettingsPage() {
             await loadData()
             if (teamSession?.refreshSession) await teamSession.refreshSession()
             if (teamSession?.refreshTeamChat) await teamSession.refreshTeamChat()
+          }}
+        />
+      )}
+
+      {isOwner && (
+        <LaunchAssistantModal
+          open={launchModalOpen}
+          settings={settings}
+          workers={workers}
+          counts={counts}
+          whatsappSetup={whatsappSetup}
+          onClose={() => setLaunchModalOpen(false)}
+          onResetDemo={handleResetWorkspace}
+          onOpenTeam={() => setTeamModalOpen(true)}
+          onFocusSettings={() => {
+            settingsFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }}
+          onWorkersUpdated={async () => {
+            await loadData()
+            if (teamSession?.refreshSession) await teamSession.refreshSession()
           }}
         />
       )}

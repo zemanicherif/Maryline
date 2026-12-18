@@ -9,12 +9,14 @@ const DEMO_PHONE_NUMBER_ID = 'demo-phone-number'
 const DEMO_CUSTOMER_IDS = [
   '00000000-0000-4000-8000-000000000001',
   '00000000-0000-4000-8000-000000000002',
+  '00000000-0000-4000-8000-000000000003',
 ]
 const DEMO_MESSAGE_IDS = [
   '00000000-0000-4000-8000-000000000101',
   '00000000-0000-4000-8000-000000000102',
   '00000000-0000-4000-8000-000000000103',
   '00000000-0000-4000-8000-000000000104',
+  '00000000-0000-4000-8000-000000000105',
 ]
 
 export function isWhatsAppDemoMode(env = process.env) {
@@ -35,7 +37,7 @@ export function isWhatsAppDemoMode(env = process.env) {
   return !integrationVariables.every((name) => String(env[name] || '').trim())
 }
 
-function makeCustomer(name, phone, lastInboundAt, id = randomUUID()) {
+function makeCustomer(name, phone, lastInboundAt, id = randomUUID(), extra = {}) {
   const timestamp = new Date().toISOString()
   return {
     id,
@@ -45,6 +47,9 @@ function makeCustomer(name, phone, lastInboundAt, id = randomUUID()) {
     whatsapp_opted_in: true,
     opted_in_at: timestamp,
     last_inbound_at: lastInboundAt,
+    assigned_agent_id: extra.assigned_agent_id || null,
+    assigned_agent_name: extra.assigned_agent_name || null,
+    assigned_at: extra.assigned_agent_id ? timestamp : null,
     created_at: timestamp,
     updated_at: timestamp,
   }
@@ -103,14 +108,24 @@ function createInitialState(now) {
     'Awa Traoré (démo)',
     '2250700000011',
     new Date(currentTime - 5 * 60 * 1000).toISOString(),
-    DEMO_CUSTOMER_IDS[0]
+    DEMO_CUSTOMER_IDS[0],
+    { assigned_agent_id: 'fatou', assigned_agent_name: 'Fatou' }
   )
+  const ownerAssignedCustomer = makeCustomer(
+    'Sonia Kouassi (démo)',
+    '2250500000010',
+    new Date(currentTime - 18 * 60 * 1000).toISOString(),
+    DEMO_CUSTOMER_IDS[2],
+    { assigned_agent_id: 'maryline', assigned_agent_name: 'Maryline' }
+  )
+  ownerAssignedCustomer.updated_at = new Date(currentTime - 10 * 60 * 1000).toISOString()
   const expiredCustomer = makeCustomer(
     'Mariam Koné (fenêtre fermée)',
     '2250700000022',
     new Date(currentTime - 25 * 60 * 60 * 1000).toISOString(),
     DEMO_CUSTOMER_IDS[1]
   )
+  expiredCustomer.updated_at = new Date(currentTime - 24 * 60 * 60 * 1000).toISOString()
   const firstInboundAt = recentCustomer.last_inbound_at
   const messages = [
     makeMessage(
@@ -125,7 +140,14 @@ function createInitialState(now) {
       'outbound',
       'Bonjour Awa, oui ! Je vérifie les tailles et je reviens vers vous.',
       new Date(currentTime - 3 * 60 * 1000).toISOString(),
-      { id: DEMO_MESSAGE_IDS[1] }
+      { id: DEMO_MESSAGE_IDS[1], sent_by: 'fatou', sent_by_name: 'Fatou' }
+    ),
+    makeMessage(
+      ownerAssignedCustomer.id,
+      'inbound',
+      'Bonsoir Maryline, est-ce que le caftan vert sauge taille L est prêt pour Abidjan ?',
+      ownerAssignedCustomer.last_inbound_at,
+      { id: DEMO_MESSAGE_IDS[4] }
     ),
     makeMessage(
       expiredCustomer.id,
@@ -152,7 +174,7 @@ function createInitialState(now) {
   media.set(sampleVoice.id, { bytes: makeDemoAudio(), mimeType: 'audio/wav' })
 
   return {
-    customers: [recentCustomer, expiredCustomer],
+    customers: [recentCustomer, ownerAssignedCustomer, expiredCustomer],
     messages,
     orders: [],
     scheduledMessages: [],
@@ -186,7 +208,7 @@ export function createWhatsAppDemoStore(now = () => Date.now()) {
     return customer
   }
 
-  function sendMessage({ customerId, memberId, body, audio = null }) {
+  function sendMessage({ customerId, memberId, memberName = '', body, audio = null }) {
     const customer = requireCustomer(customerId)
     if (!getWhatsAppCustomerServiceWindow(customer.last_inbound_at, now()).open) {
       const error = new Error('Fenêtre de démonstration fermée : aucun message ne sera transmis à WhatsApp.')
@@ -214,6 +236,7 @@ export function createWhatsAppDemoStore(now = () => Date.now()) {
         mime_type: audio?.mimeType || null,
         media_bytes: audio?.bytes?.length || null,
         sent_by: String(memberId || 'demo-member'),
+        sent_by_name: String(memberName || '').trim() || undefined,
       }
     )
     if (audio && mediaPath) state.media.set(message.id, { bytes: audio.bytes, mimeType: audio.mimeType })
@@ -235,7 +258,7 @@ export function createWhatsAppDemoStore(now = () => Date.now()) {
     return message
   }
 
-  function addCustomer({ name, phoneNumber, optedIn }) {
+  function addCustomer({ name, phoneNumber, optedIn, assignedAgentId = null, assignedAgentName = null }) {
     const cleanPhone = String(phoneNumber || '').replace(/[^\d]/g, '')
     if (!/^[1-9]\d{6,14}$/.test(cleanPhone)) {
       throw new Error('Saisis un numéro international valide pour la démonstration.')
@@ -244,9 +267,24 @@ export function createWhatsAppDemoStore(now = () => Date.now()) {
     if (state.customers.some((customer) => customer.phone_number === cleanPhone)) {
       throw new Error('Ce numéro existe déjà dans les clients de démonstration.')
     }
-    const customer = makeCustomer(String(name || '').trim() || cleanPhone, cleanPhone, null)
+    const cleanAgentId = String(assignedAgentId || '').trim().toLowerCase() || null
+    const cleanAgentName = cleanAgentId ? (String(assignedAgentName || '').trim() || cleanAgentId) : null
+    const customer = makeCustomer(String(name || '').trim() || cleanPhone, cleanPhone, null, randomUUID(), {
+      assigned_agent_id: cleanAgentId,
+      assigned_agent_name: cleanAgentName,
+    })
     customer.whatsapp_opted_in = true
     state.customers.push(customer)
+    return customer
+  }
+
+  function assignCustomer({ customerId, agentId = null, agentName = null }) {
+    const customer = requireCustomer(customerId)
+    const cleanAgentId = String(agentId || '').trim().toLowerCase() || null
+    const timestamp = new Date(now()).toISOString()
+    customer.assigned_agent_id = cleanAgentId
+    customer.assigned_agent_name = cleanAgentId ? (String(agentName || '').trim() || cleanAgentId) : null
+    customer.assigned_at = cleanAgentId ? timestamp : null
     return customer
   }
 
@@ -381,6 +419,7 @@ export function createWhatsAppDemoStore(now = () => Date.now()) {
 
   return {
     addCustomer,
+    assignCustomer,
     cancelScheduledMessage,
     createOrder,
     createScheduledMessage,

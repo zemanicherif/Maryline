@@ -119,3 +119,26 @@ test('demo team reminders support a future date, appear in tasks, and can be com
     /date et une heure futures/
   )
 })
+
+test('demo conversations support multi-agent assignment and unassignment', () => {
+  const store = createWhatsAppDemoStore()
+  const unassigned = store.getCustomers().find((item) => !item.assigned_agent_id)
+  assert.ok(unassigned)
+
+  const assigned = store.assignCustomer({
+    customerId: unassigned.id,
+    agentId: 'fatou',
+    agentName: 'Fatou',
+  })
+  assert.equal(assigned.assigned_agent_id, 'fatou')
+  assert.equal(assigned.assigned_agent_name, 'Fatou')
+  assert.ok(assigned.assigned_at)
+
+  const cleared = store.assignCustomer({
+    customerId: unassigned.id,
+    agentId: null,
+    agentName: null,
+  })
+  assert.equal(cleared.assigned_agent_id, null)
+  assert.equal(cleared.assigned_agent_name, null)
+})

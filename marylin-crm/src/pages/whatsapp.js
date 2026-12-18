@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import CrmShell from '../components/CrmShell'
 import WhatsAppAudioPlayer from '../components/WhatsAppAudioPlayer'
-import { MicIcon, WhatsappIcon } from '../components/Icons'
+import { ChevronIcon, MicIcon, WhatsappIcon } from '../components/Icons'
 import { buildWhatsappFollowUpUrl, getInitials, getAvatarGradient } from '../lib/crm-metrics'
 import {
   getWhatsAppCustomerServiceWindow,
   getWhatsAppQuotaState,
 } from '../lib/whatsapp-rules'
+import {
+  computeWhatsAppRoutingSummary,
+  filterWhatsAppConversations,
+  findMatchingAgent,
+  resolveOutboundSenderLabel,
+} from '../lib/whatsapp-routing'
 import { subscribeToWhatsAppChanges } from '../lib/whatsapp-realtime'
 import { encodePcmWav } from '../lib/audio-utils'
 import { authFetch } from '../lib/client-auth'
@@ -92,6 +98,11 @@ export default function WhatsAppPage() {
   const [scheduleForm, setScheduleForm] = useState({ body: '', scheduledFor: '' })
   const [reminderForm, setReminderForm] = useState({ title: '', remindAt: '' })
   const [guideModalOpen, setGuideModalOpen] = useState(false)
+  const [agents, setAgents] = useState([])
+  const [agentFilterMode, setAgentFilterMode] = useState('all')
+  const [selectedAgentFilter, setSelectedAgentFilter] = useState('')
+  const [assigning, setAssigning] = useState(false)
+  const [mobileShowThread, setMobileShowThread] = useState(false)
 
   const updateDemoState = useCallback((updater, customerId) => {
     const nextState = updater(demoStateRef.current)
@@ -122,7 +133,7 @@ export default function WhatsAppPage() {
     return { response, data }
   }, [refreshSession])
 
-  const loadConversation = useCallback(async (customerId) => {
+  const loadConversation = useCallback(async (customerId, { forceDemo = false } = {}) => {
     if (demoStateRef.current) {
       const state = demoStateRef.current
       const selectedCustomer = customerId
@@ -142,8 +153,11 @@ export default function WhatsAppPage() {
     }
 
     const requestId = ++loadVersionRef.current
-    const url = customerId
-      ? `/api/whatsapp/conversations?customerId=${encodeURIComponent(customerId)}`
+    const query = new URLSearchParams()
+    if (customerId) query.set('customerId', customerId)
+    if (forceDemo) query.set('demo', '1')
+    const url = query.toString()
+      ? `/api/whatsapp/conversations?${query.toString()}`
       : '/api/whatsapp/conversations'
     const { response, data } = await fetchWhatsAppJson(url)
     if (!response.ok) throw new Error(data.error || 'Impossible de charger la conversation WhatsApp.')
@@ -151,9 +165,11 @@ export default function WhatsAppPage() {
       const messagesByCustomer = {}
       const seedCustomers = data.customers || []
       for (const customer of seedCustomers) {
+        const seedQuery = new URLSearchParams({ customerId: customer.id })
+        if (forceDemo) seedQuery.set('demo', '1')
         const seedResult = customerId === customer.id
           ? { response, data }
-          : await fetchWhatsAppJson(`/api/whatsapp/conversations?customerId=${encodeURIComponent(customer.id)}`)
+          : await fetchWhatsAppJson(`/api/whatsapp/conversations?${seedQuery.toString()}`)
         if (!seedResult.response.ok) {
           throw new Error(seedResult.data.error || 'Impossible de charger les exemples de conversation.')
         }
@@ -250,6 +266,21 @@ export default function WhatsAppPage() {
   useEffect(() => {
     if (!isSessionReady) return undefined
     let cancelled = false
+    fetchWhatsAppJson('/api/whatsapp/agents')
+      .then(({ response, data }) => {
+        if (!cancelled && response.ok && Array.isArray(data.agents)) {
+          setAgents(data.agents)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [fetchWhatsAppJson, isSessionReady])
+
+  useEffect(() => {
+    if (!isSessionReady) return undefined
+    let cancelled = false
     setLoading(true)
     async function initialize() {
       try {
@@ -306,14 +337,28 @@ export default function WhatsAppPage() {
     return () => window.clearInterval(timer)
   }, [])
 
-  const visibleCustomers = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase('fr')
-    if (!query) return customers
-    return customers.filter((customer) =>
-      [customer.name, customer.phone_number]
-        .some((value) => String(value || '').toLocaleLowerCase('fr').includes(query))
-    )
-  }, [customers, search])
+  const currentMemberId = teamSession?.activeMemberId || ''
+  const currentMemberName =
+    teamSession?.activeMember?.shortName ||
+    teamSession?.activeMember?.firstName ||
+    teamSession?.activeMember?.name ||
+    ''
+
+  const routingSummary = useMemo(
+    () => computeWhatsAppRoutingSummary(customers, agents, currentMemberId),
+    [customers, agents, currentMemberId]
+  )
+
+  const visibleCustomers = useMemo(
+    () =>
+      filterWhatsAppConversations(customers, {
+        filterMode: agentFilterMode,
+        agentId: selectedAgentFilter,
+        currentMemberId,
+        search,
+      }),
+    [customers, agentFilterMode, selectedAgentFilter, currentMemberId, search]
+  )
 
   const serviceWindow = getWhatsAppCustomerServiceWindow(selectedCustomer?.last_inbound_at, now)
   const quota = usage ? getWhatsAppQuotaState(usage.sent) : null
@@ -330,6 +375,7 @@ export default function WhatsAppPage() {
   async function selectCustomer(customer) {
     setActiveCustomerId(customer.id)
     setSelectedCustomer(customer)
+    setMobileShowThread(true)
     setMessages([])
     setError('')
     try {
@@ -340,6 +386,71 @@ export default function WhatsAppPage() {
     }
   }
 
+  async function startDemoSimulator() {
+    setLoading(true)
+    setError('')
+    try {
+      const data = await loadConversation(undefined, { forceDemo: true })
+      if (data?.customers?.length) {
+        setActiveCustomerId(data.customers[0].id)
+        await loadConversation(data.customers[0].id, { forceDemo: true })
+      }
+    } catch (demoErr) {
+      setError(demoErr.message || 'Impossible d’ouvrir le simulateur WhatsApp.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function assignConversation(customerId, rawAgentId) {
+    if (!customerId || assigning) return
+    setAssigning(true)
+    setError('')
+    try {
+      const targetAgent = rawAgentId ? findMatchingAgent(agents, rawAgentId) : null
+      const agentId = targetAgent ? targetAgent.id : null
+      const agentName = targetAgent
+        ? (targetAgent.shortName || targetAgent.firstName || targetAgent.name)
+        : null
+
+      if (demoMode && demoStateRef.current) {
+        const assignedAt = agentId ? new Date().toISOString() : null
+        updateDemoState((state) => ({
+          ...state,
+          customers: state.customers.map((customer) =>
+            customer.id === customerId
+              ? {
+                  ...customer,
+                  assigned_agent_id: agentId,
+                  assigned_agent_name: agentName,
+                  assigned_at: assignedAt,
+                }
+              : customer
+          ),
+        }), customerId)
+        fetchWhatsAppJson('/api/whatsapp/conversations?demo=1', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ customerId, agentId: agentId || '', demo: true }),
+        }).catch(() => {})
+        return
+      }
+
+      const { response, data } = await fetchWhatsAppJson('/api/whatsapp/conversations', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customerId, agentId: agentId || '' }),
+      })
+      if (!response.ok) throw new Error(data.error || 'Impossible d’assigner cette conversation.')
+      await loadConversation(customerId)
+    } catch (assignError) {
+      console.error('WhatsApp assign error:', assignError)
+      setError(assignError.message || 'Impossible d’assigner cette conversation.')
+    } finally {
+      setAssigning(false)
+    }
+  }
+
   async function sendMessage(event) {
     event.preventDefault()
     if (!selectedCustomer || !composerText.trim() || sending || !serviceWindow.open || quota?.blocked) return
@@ -347,7 +458,10 @@ export default function WhatsAppPage() {
     setError('')
     try {
       if (demoMode) {
-        const message = createDemoMessage(selectedCustomer.id, 'outbound', composerText.trim())
+        const message = createDemoMessage(selectedCustomer.id, 'outbound', composerText.trim(), {
+          sent_by: currentMemberId || 'demo-member',
+          sent_by_name: currentMemberName || undefined,
+        })
         updateDemoState((state) => ({
           ...state,
           messagesByCustomer: {
@@ -1075,63 +1189,222 @@ export default function WhatsAppPage() {
         )}
 
         {configured === false ? (
-          <div className="m-4 p-6 rounded-2xl liquid-glass-card space-y-2">
-            <h2 className="text-[15px] font-semibold text-slate-900">WhatsApp n’est pas encore configuré</h2>
-            <p className="text-[13px] text-slate-600">
-              Ajoute les variables Meta et Supabase dans Vercel, puis exécute les migrations SQL. Consulte SETUP_WHATSAPP.md à la racine du dépôt pour les étapes détaillées.
-            </p>
+          <div className="m-4 md:m-6 p-6 rounded-3xl liquid-glass-card max-w-2xl space-y-4">
+            <div className="space-y-1.5">
+              <h2 className="text-[16px] font-display font-bold text-slate-950">
+                Boîte WhatsApp multi-agents prête à connecter
+              </h2>
+              <p className="text-[13px] text-slate-600 leading-relaxed">
+                Vos relances directes gratuites par vendeuse fonctionnent déjà depuis les fiches clients. Pour recevoir et centraliser les messages entrants dans cette boîte, testez le simulateur multi-agents ou reliez votre ligne WhatsApp Cloud API.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={startDemoSimulator}
+                data-testid="wa-enable-demo-btn"
+                className="h-9 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <WhatsappIcon className="w-4 h-4" />
+                <span>Tester la boîte multi-agents (Démo)</span>
+              </button>
+              <a
+                href="/settings"
+                className="h-9 px-4 rounded-xl liquid-glass-pill text-[12.5px] font-medium text-slate-800 inline-flex items-center whitespace-nowrap shrink-0"
+              >
+                Configurer les numéros des vendeuses
+              </a>
+            </div>
           </div>
         ) : (
           <div className="flex-1 min-h-[520px] grid grid-cols-1 lg:grid-cols-12">
-            <aside className="lg:col-span-4 xl:col-span-3 border-b lg:border-b-0 lg:border-r border-slate-900/[0.06] flex flex-col min-h-0">
-              <div className="p-3 border-b border-slate-900/[0.05]">
+            <aside
+              className={`${
+                mobileShowThread && selectedCustomer ? 'hidden lg:flex' : 'flex'
+              } lg:col-span-4 xl:col-span-3 border-b lg:border-b-0 lg:border-r border-slate-900/[0.06] flex-col min-h-0`}
+            >
+              <div className="p-3 border-b border-slate-900/[0.05] space-y-2.5">
                 <input
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Chercher un client…"
+                  placeholder="Chercher un client ou une vendeuse…"
                   aria-label="Chercher un client WhatsApp"
                   className="w-full h-9 px-3 rounded-lg liquid-glass-input text-[12.5px] outline-none"
                 />
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/55 border border-white/80" role="tablist" aria-label="Filtre des discussions par attribution">
+                  {[
+                    { id: 'all', label: 'Toutes', count: routingSummary.total },
+                    { id: 'mine', label: 'Mes clients', count: routingSummary.mine },
+                    { id: 'unassigned', label: 'À traiter', count: routingSummary.unassigned },
+                  ].map((tab) => {
+                    const activeTab = agentFilterMode === tab.id
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab}
+                        data-testid={`wa-filter-${tab.id}`}
+                        onClick={() => {
+                          setAgentFilterMode(tab.id)
+                          if (tab.id !== 'all') setSelectedAgentFilter('')
+                        }}
+                        className={`min-h-[34px] px-1.5 rounded-lg text-[11px] font-medium whitespace-nowrap shrink-0 flex items-center justify-center gap-1 transition-colors ${
+                          activeTab
+                            ? 'bg-slate-900 text-white shadow-sm'
+                            : 'text-slate-600 hover:text-slate-950 hover:bg-white/75'
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        <span className={`font-mono-num text-[10px] ${activeTab ? 'text-emerald-300' : 'text-slate-400'}`}>
+                          {tab.count}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+                {agents.length > 0 && (
+                  <select
+                    value={selectedAgentFilter}
+                    onChange={(event) => {
+                      const nextVal = event.target.value
+                      setSelectedAgentFilter(nextVal)
+                      if (nextVal) setAgentFilterMode('all')
+                    }}
+                    aria-label="Filtrer par vendeuse"
+                    data-testid="wa-agent-filter-select"
+                    className="w-full h-8 px-2.5 rounded-lg liquid-glass-input text-[12px] text-slate-800 outline-none"
+                  >
+                    <option value="">Toutes les vendeuses ({routingSummary.total})</option>
+                    <option value="__unassigned__">Non assignées ({routingSummary.unassigned})</option>
+                    {agents.map((agent) => (
+                      <option key={agent.id} value={agent.id}>
+                        {agent.shortName || agent.firstName} ({routingSummary.byAgent[agent.id] || 0})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               <div className="flex-1 overflow-y-auto divide-y divide-slate-900/[0.04]">
                 {loading ? (
                   <ListSkeleton rows={5} label="Chargement des conversations WhatsApp" />
                 ) : visibleCustomers.length === 0 ? (
-                  <p className="p-5 text-[12px] text-slate-500">Aucune conversation reçue pour le moment.</p>
-                ) : visibleCustomers.map((customer) => (
-                  <button
-                    type="button"
-                    key={customer.id}
-                    onClick={() => selectCustomer(customer)}
-                    className={`w-full px-3.5 py-3 text-left flex gap-2.5 ${activeCustomerId === customer.id ? 'bg-white/80' : 'hover:bg-white/45'}`}
-                  >
-                    <span
-                      className="w-9 h-9 rounded-xl flex items-center justify-center text-[11px] font-semibold text-gray-900 shrink-0"
-                      style={{ background: getAvatarGradient(customer.name) }}
+                  <div className="p-5 space-y-2">
+                    <p className="text-[12px] text-slate-500">
+                      Aucune conversation dans cette vue pour le moment.
+                    </p>
+                    {(agentFilterMode !== 'all' || selectedAgentFilter || search) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAgentFilterMode('all')
+                          setSelectedAgentFilter('')
+                          setSearch('')
+                        }}
+                        className="text-[12px] font-medium text-emerald-700 hover:underline"
+                      >
+                        Afficher toutes les discussions
+                      </button>
+                    )}
+                  </div>
+                ) : visibleCustomers.map((customer) => {
+                  const customerWindow = getWhatsAppCustomerServiceWindow(customer.last_inbound_at, now)
+                  return (
+                    <button
+                      type="button"
+                      key={customer.id}
+                      onClick={() => selectCustomer(customer)}
+                      data-testid={`wa-customer-row-${customer.id}`}
+                      className={`w-full px-3.5 py-3 text-left flex gap-2.5 min-h-[56px] ${activeCustomerId === customer.id ? 'bg-white/80' : 'hover:bg-white/45'}`}
                     >
-                      {getInitials(customer.name)}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="flex justify-between gap-2">
-                        <span className="text-[13px] font-semibold text-slate-900 truncate">{customer.name}</span>
-                        <span className="text-[10.5px] text-slate-400 shrink-0">{formatTime(customer.updated_at)}</span>
+                      <span
+                        className="w-9 h-9 rounded-xl flex items-center justify-center text-[11px] font-semibold text-gray-900 shrink-0"
+                        style={{ background: getAvatarGradient(customer.name) }}
+                      >
+                        {getInitials(customer.name)}
                       </span>
-                      <span className="block text-[11px] text-slate-500 truncate">{customer.phone_number || customer.whatsapp_user_id}</span>
-                    </span>
-                  </button>
-                ))}
+                      <span className="min-w-0 flex-1">
+                        <span className="flex justify-between gap-2">
+                          <span className="text-[13px] font-semibold text-slate-900 truncate">{customer.name}</span>
+                          <span className="text-[10.5px] font-mono-num text-slate-400 shrink-0">{formatTime(customer.updated_at)}</span>
+                        </span>
+                        <span className="block text-[11px] text-slate-500 truncate">
+                          {customer.phone_number || customer.whatsapp_user_id}
+                        </span>
+                        <span className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px]">
+                          <span className={customer.assigned_agent_name ? 'text-emerald-800 font-medium truncate' : 'text-amber-700 font-medium truncate'}>
+                            {customer.assigned_agent_name ? `Agent : ${customer.assigned_agent_name}` : 'Non assignée'}
+                          </span>
+                          <span className={`shrink-0 ${customerWindow.open ? 'text-emerald-700' : 'text-slate-400'}`}>
+                            {customerWindow.open ? '24 h ouverte' : 'Fermée'}
+                          </span>
+                        </span>
+                      </span>
+                    </button>
+                  )
+                })}
               </div>
             </aside>
 
-            <section className="lg:col-span-8 xl:col-span-6 flex flex-col min-h-[420px] bg-white/20" aria-label="Conversation WhatsApp">
+            <section
+              className={`${
+                !mobileShowThread && selectedCustomer ? 'hidden lg:flex' : 'flex'
+              } lg:col-span-8 xl:col-span-6 flex-col min-h-[420px] bg-white/75 backdrop-blur-xl`}
+              aria-label="Conversation WhatsApp"
+            >
               {selectedCustomer ? (
                 <>
-                  <header className="px-4 md:px-5 py-3 border-b border-slate-900/[0.06] bg-white/35 flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-[14px] font-semibold text-slate-900 truncate">{selectedCustomer.name}</div>
-                      <div className="text-[11.5px] text-slate-500 truncate">{selectedCustomer.phone_number || selectedCustomer.whatsapp_user_id}</div>
+                  <header className="px-4 md:px-5 py-3 border-b border-slate-900/[0.06] bg-white/80 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setMobileShowThread(false)}
+                        aria-label="Retour à la liste des discussions"
+                        data-testid="wa-mobile-back-btn"
+                        className="lg:hidden min-w-[44px] min-h-[44px] -ml-2 px-2 rounded-xl text-slate-700 hover:bg-white/70 inline-flex items-center justify-center shrink-0"
+                      >
+                        <ChevronIcon direction="left" className="w-4 h-4" />
+                      </button>
+                      <div className="min-w-0">
+                        <div className="text-[14px] font-semibold text-slate-900 truncate">{selectedCustomer.name}</div>
+                        <div className="text-[11.5px] text-slate-500 truncate">
+                          {selectedCustomer.phone_number || selectedCustomer.whatsapp_user_id}
+                          {' · '}
+                          <span className={selectedCustomer.assigned_agent_name ? 'text-emerald-800 font-medium' : 'text-amber-700 font-medium'}>
+                            {selectedCustomer.assigned_agent_name ? `Suivi : ${selectedCustomer.assigned_agent_name}` : 'Non assignée'}
+                          </span>
+                        </div>
+                      </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {currentMemberId && selectedCustomer.assigned_agent_id !== currentMemberId && (
+                        <button
+                          type="button"
+                          disabled={assigning}
+                          onClick={() => assignConversation(selectedCustomer.id, currentMemberId)}
+                          data-testid="wa-take-over-btn"
+                          className="h-8 px-3 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[12px] font-medium whitespace-nowrap shrink-0 disabled:opacity-50"
+                        >
+                          Prendre en charge
+                        </button>
+                      )}
+                      {agents.length > 0 && (
+                        <select
+                          value={selectedCustomer.assigned_agent_id || ''}
+                          disabled={assigning}
+                          onChange={(event) => assignConversation(selectedCustomer.id, event.target.value)}
+                          aria-label="Assigner cette conversation à un agent"
+                          data-testid="wa-assign-select"
+                          className="h-8 px-2.5 rounded-lg liquid-glass-input text-[12px] text-slate-800 outline-none shrink-0"
+                        >
+                          <option value="">Non assignée</option>
+                          {agents.map((agent) => (
+                            <option key={agent.id} value={agent.id}>
+                              Agent : {agent.shortName || agent.firstName}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -1144,7 +1417,7 @@ export default function WhatsAppPage() {
                           : !serviceWindow.open
                             ? 'La fenêtre WhatsApp de 24 h est fermée.'
                             : 'Choisir la date et l’heure de la relance.'}
-                        className="h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-slate-800 disabled:opacity-40"
+                        className="h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-slate-800 whitespace-nowrap shrink-0 disabled:opacity-40"
                       >
                         Programmer une relance
                       </button>
@@ -1154,39 +1427,42 @@ export default function WhatsAppPage() {
                           target="_blank"
                           rel="noopener noreferrer"
                           title="Ouvre WhatsApp avec ce contact et le texte préparé. Appuie ensuite sur Envoyer dans WhatsApp."
-                          className="h-8 px-3 rounded-lg bg-emerald-700 text-white text-[12px] font-medium inline-flex items-center gap-1.5"
+                          className="h-8 px-3 rounded-lg bg-emerald-700 text-white text-[12px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                         >
                           <WhatsappIcon className="w-3.5 h-3.5" />
                           Continuer sur WhatsApp
                         </a>
                       ) : (
-                        <span
-                          title={demoMode
-                            ? 'Les numéros de démonstration sont fictifs.'
-                            : !selectedCustomer.whatsapp_opted_in
-                              ? 'Le consentement du client est requis.'
-                              : !serviceWindow.open
-                                ? 'La fenêtre WhatsApp de 24 h est fermée.'
-                                : 'Numéro WhatsApp manquant.'}
-                          className="h-8 px-3 rounded-lg bg-slate-100 text-slate-500 text-[12px] inline-flex items-center"
-                        >
-                          {demoMode ? 'WhatsApp indisponible en démo' : 'WhatsApp indisponible'}
-                        </span>
+                          <span
+                            title={demoMode
+                              ? 'Les numéros de démonstration sont fictifs.'
+                              : !selectedCustomer.whatsapp_opted_in
+                                ? 'Le consentement du client est requis.'
+                                : !serviceWindow.open
+                                  ? 'La fenêtre WhatsApp de 24 h est fermée.'
+                                  : 'Numéro WhatsApp manquant.'}
+                            className="h-8 px-3 rounded-lg bg-slate-100 text-slate-600 text-[12px] inline-flex items-center whitespace-nowrap shrink-0"
+                          >
+                            {demoMode ? 'Démo · numéro fictif' : 'WhatsApp indisponible'}
+                          </span>
+                        )}
+                      </div>
+                    </header>
+                    <div className="px-4 py-2 border-b border-slate-900/[0.06] bg-white/60 text-[11.5px]">
+                      {serviceWindow.open ? (
+                        <span className="text-emerald-800 font-medium">Réponse libre ouverte · expire dans {formatWindowRemaining(serviceWindow.remainingMs)}</span>
+                      ) : (
+                        <span className="text-amber-800 font-medium">Fenêtre de 24 h fermée · attends un nouveau message du client pour répondre sans modèle.</span>
                       )}
                     </div>
-                  </header>
-                  <div className="px-4 py-2 border-b border-slate-900/[0.06] text-[11.5px]">
-                    {serviceWindow.open ? (
-                      <span className="text-emerald-800">Réponse libre ouverte · expire dans {formatWindowRemaining(serviceWindow.remainingMs)}</span>
-                    ) : (
-                      <span className="text-amber-800">Fenêtre de 24 h fermée · attends un nouveau message du client pour répondre sans modèle.</span>
-                    )}
-                  </div>
-                  <div className="flex-1 overflow-y-auto p-5 space-y-3.5">
+                    <div className="flex-1 overflow-y-auto p-5 space-y-3.5 bg-white/45">
                     {messages.length === 0 ? (
                       <p className="text-center text-[12px] text-slate-500">Aucun message dans cette conversation.</p>
                     ) : messages.map((message) => {
                       const own = message.direction === 'outbound'
+                      const senderLabel = own
+                        ? resolveOutboundSenderLabel(message, agents, teamSession?.boutiqueName || 'MARYLINE')
+                        : selectedCustomer.name
                       return (
                         <div key={message.id} className={`flex flex-col ${own ? 'items-end' : 'items-start'}`}>
                           <div className={`max-w-[85%] px-3.5 py-2.5 rounded-2xl text-[13px] leading-relaxed ${own ? 'bg-[#111827] text-white' : 'liquid-glass-card text-slate-800'}`}>
@@ -1199,15 +1475,15 @@ export default function WhatsAppPage() {
                               />
                             ) : message.body}
                           </div>
-                          <span className="mt-1 px-1 text-[10.5px] text-slate-400">
-                            {own ? (teamSession?.boutiqueName || 'MARYLINE') : selectedCustomer.name} · {formatTime(message.created_at)}
+                          <span className="mt-1 px-1 text-[10.5px] font-medium text-slate-600">
+                            {senderLabel} · {formatTime(message.created_at)}
                             {own && message.status ? ` · ${message.status}` : ''}
                           </span>
                         </div>
                       )
                     })}
                   </div>
-                  <div className="p-3.5 border-t border-slate-900/[0.06] bg-white/40">
+                  <div className="p-3.5 border-t border-slate-900/[0.06] bg-white/75">
                     <form onSubmit={sendMessage} className="flex items-end gap-2">
                     <textarea
                       value={composerText}
@@ -1301,6 +1577,12 @@ export default function WhatsAppPage() {
                   <div className="text-[11px] text-slate-500">Fiche client WhatsApp</div>
                   <div className="text-[14px] font-semibold text-slate-900">{selectedCustomer.name}</div>
                   <div className="text-[12px] text-slate-600">{selectedCustomer.phone_number || selectedCustomer.whatsapp_user_id}</div>
+                  <div className="text-[11px] text-slate-600">
+                    Responsable :{' '}
+                    <strong className="text-slate-900">
+                      {selectedCustomer.assigned_agent_name || 'Non assignée'}
+                    </strong>
+                  </div>
                   <div className="text-[11px] text-slate-500">
                     Dernier message client : {selectedCustomer.last_inbound_at ? new Date(selectedCustomer.last_inbound_at).toLocaleString('fr-FR') : 'aucun'}
                   </div>

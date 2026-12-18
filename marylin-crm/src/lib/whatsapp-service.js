@@ -258,7 +258,13 @@ export async function getWhatsAppCustomer(customerId) {
   return rows[0] || null
 }
 
-export async function createWhatsAppCustomer({ name, phoneNumber, optedIn }) {
+export async function createWhatsAppCustomer({
+  name,
+  phoneNumber,
+  optedIn,
+  assignedAgentId = null,
+  assignedAgentName = null,
+}) {
   const cleanPhone = String(phoneNumber || '').replace(/[^\d]/g, '')
   if (!/^[1-9]\d{6,14}$/.test(cleanPhone)) {
     throw new Error('Saisis un numéro WhatsApp international avec son indicatif, par exemple 2250700000000.')
@@ -266,6 +272,10 @@ export async function createWhatsAppCustomer({ name, phoneNumber, optedIn }) {
   if (optedIn !== true) {
     throw new Error('Confirme que cette personne a accepté de recevoir des messages WhatsApp.')
   }
+
+  const nowIso = new Date().toISOString()
+  const cleanAgentId = String(assignedAgentId || '').trim().toLowerCase() || null
+  const cleanAgentName = cleanAgentId ? (String(assignedAgentName || '').trim() || cleanAgentId) : null
 
   const rows = await supabaseTableRequest(
     'whatsapp_customers',
@@ -276,12 +286,41 @@ export async function createWhatsAppCustomer({ name, phoneNumber, optedIn }) {
       phone_number: cleanPhone,
       name: String(name || '').trim() || cleanPhone,
       whatsapp_opted_in: true,
-      opted_in_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      opted_in_at: nowIso,
+      assigned_agent_id: cleanAgentId,
+      assigned_agent_name: cleanAgentName,
+      assigned_at: cleanAgentId ? nowIso : null,
+      updated_at: nowIso,
     },
     'resolution=merge-duplicates,return=representation'
   )
   if (!rows[0]) throw new Error('Supabase n’a pas retourné le contact créé ou actualisé.')
+  return rows[0]
+}
+
+export async function assignWhatsAppCustomer({ customerId, agentId = null, agentName = null }) {
+  const cleanCustomerId = String(customerId || '').trim()
+  if (!cleanCustomerId) throw new Error('Identifiant client WhatsApp requis.')
+  const cleanAgentId = String(agentId || '').trim().toLowerCase() || null
+  const cleanAgentName = cleanAgentId ? (String(agentName || '').trim() || cleanAgentId) : null
+  const nowIso = new Date().toISOString()
+
+  const rows = await supabaseTableRequest(
+    'whatsapp_customers',
+    'PATCH',
+    { id: `eq.${cleanCustomerId}`, select: '*' },
+    {
+      assigned_agent_id: cleanAgentId,
+      assigned_agent_name: cleanAgentName,
+      assigned_at: cleanAgentId ? nowIso : null,
+    },
+    'return=representation'
+  )
+  if (!rows[0]) {
+    const error = new Error('Le client WhatsApp sélectionné est introuvable.')
+    error.status = 404
+    throw error
+  }
   return rows[0]
 }
 

@@ -1,4 +1,5 @@
 import {
+  assignWhatsAppCustomer,
   createWhatsAppCustomer,
   getWhatsAppCustomer,
   getWhatsAppCustomers,
@@ -8,6 +9,8 @@ import {
 import { getWhatsAppSetupStatus } from '../../../lib/whatsapp-config'
 import { isWhatsAppDemoMode, whatsAppDemoStore } from '../../../lib/whatsapp-demo'
 import { getWhatsAppMemberFromRequest } from '../../../lib/whatsapp-auth'
+import { getWorkers } from '../../../lib/database'
+import { findMatchingAgent } from '../../../lib/whatsapp-routing'
 
 export default async function handler(req, res) {
   try {
@@ -16,7 +19,8 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       const setup = getWhatsAppSetupStatus()
-      if (isWhatsAppDemoMode()) {
+      const useDemoStore = isWhatsAppDemoMode() || (!setup.ready && String(req.query.demo || '') === '1')
+      if (useDemoStore) {
         const customers = whatsAppDemoStore.getCustomers()
         const customerId = String(req.query.customerId || '')
         const selectedCustomer = customerId ? whatsAppDemoStore.getCustomer(customerId) : null
@@ -73,7 +77,18 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      if (isWhatsAppDemoMode()) {
+      const setup = getWhatsAppSetupStatus()
+      const useDemoStore = isWhatsAppDemoMode() || (!setup.ready && (req.body?.demo === true || String(req.query.demo || '') === '1'))
+      const workers = await getWorkers()
+      const requestedAgent = req.body?.assignedAgentId
+        ? findMatchingAgent(workers, req.body.assignedAgentId)
+        : null
+      const assignedAgentId = requestedAgent ? requestedAgent.id : (req.body?.assignedAgentId === '' ? null : member.id)
+      const assignedAgentName = requestedAgent
+        ? (requestedAgent.shortName || requestedAgent.firstName || requestedAgent.name)
+        : (req.body?.assignedAgentId === '' ? null : (member.shortName || member.firstName || member.name))
+
+      if (useDemoStore) {
         if (req.body?.demoAction === 'receive') {
           const message = whatsAppDemoStore.receiveMessage({
             customerId: String(req.body.customerId || ''),
@@ -81,14 +96,55 @@ export default async function handler(req, res) {
           })
           return res.status(201).json({ message, demo: true })
         }
-        const customer = whatsAppDemoStore.addCustomer(req.body || {})
+        const customer = whatsAppDemoStore.addCustomer({
+          ...(req.body || {}),
+          assignedAgentId,
+          assignedAgentName,
+        })
         return res.status(201).json({ customer, demo: true })
       }
-      const customer = await createWhatsAppCustomer(req.body || {})
+      const customer = await createWhatsAppCustomer({
+        ...(req.body || {}),
+        assignedAgentId,
+        assignedAgentName,
+      })
       return res.status(201).json({ customer })
     }
 
-    res.setHeader('Allow', ['GET', 'POST'])
+    if (req.method === 'PATCH') {
+      const customerId = String(req.body?.customerId || '').trim()
+      if (!customerId) {
+        return res.status(400).json({ error: 'Sélectionne un client WhatsApp à assigner.' })
+      }
+      const rawAgentId = String(req.body?.agentId || '').trim()
+      let resolvedAgent = null
+      if (rawAgentId) {
+        const workers = await getWorkers()
+        resolvedAgent = findMatchingAgent(workers.filter((w) => w.active !== false), rawAgentId)
+        if (!resolvedAgent) {
+          return res.status(404).json({ error: 'L’agent sélectionné est introuvable.' })
+        }
+      }
+
+      const payload = {
+        customerId,
+        agentId: resolvedAgent ? resolvedAgent.id : null,
+        agentName: resolvedAgent
+          ? (resolvedAgent.shortName || resolvedAgent.firstName || resolvedAgent.name)
+          : null,
+      }
+
+      const setup = getWhatsAppSetupStatus()
+      const useDemoStore = isWhatsAppDemoMode() || (!setup.ready && (req.body?.demo === true || String(req.query.demo || '') === '1'))
+      if (useDemoStore) {
+        const customer = whatsAppDemoStore.assignCustomer(payload)
+        return res.status(200).json({ customer, demo: true })
+      }
+      const customer = await assignWhatsAppCustomer(payload)
+      return res.status(200).json({ customer })
+    }
+
+    res.setHeader('Allow', ['GET', 'POST', 'PATCH'])
     return res.status(405).end(`Method ${req.method} Not Allowed`)
   } catch (error) {
     console.error('WhatsApp conversations API error:', error)

@@ -72,6 +72,7 @@ export default async function handler(req, res) {
       ? whatsAppDemoStore.sendMessage({
           customerId,
           memberId: member.id,
+          memberName: member.shortName || member.firstName || member.name,
           body: String(req.body?.text || ''),
           audio,
         })

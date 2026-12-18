@@ -16,6 +16,8 @@ export default function OwnerSetupScreen({
   const [pin, setPin] = useState('')
   const [pinConfirm, setPinConfirm] = useState('')
   const [confirmReplaceDemo, setConfirmReplaceDemo] = useState(false)
+  const [showInitialTeam, setShowInitialTeam] = useState(false)
+  const [initialAgents, setInitialAgents] = useState([{ firstName: '', phone: '', pin: '1234' }])
   const [submitting, setSubmitting] = useState(false)
   const [demoLoading, setDemoLoading] = useState(false)
   const [error, setError] = useState('')
@@ -49,14 +51,25 @@ export default function OwnerSetupScreen({
 
     setSubmitting(true)
     try {
+      const cleanedAgents = showInitialTeam
+        ? initialAgents
+            .map((a) => ({
+              firstName: String(a.firstName || '').trim(),
+              phone: String(a.phone || '').trim(),
+              pin: String(a.pin || '1234').replace(/[^\d]/g, '').slice(0, 4) || '1234',
+            }))
+            .filter((a) => a.firstName.length > 0)
+        : []
       await onSetup({
         boutiqueName: boutiqueName.trim(),
         boutiqueSubtitle: boutiqueSubtitle.trim(),
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         phone: phone.trim(),
+        businessPhone: phone.trim(),
         role: role.trim() || 'Propriétaire & Gérant(e)',
         pin,
+        initialAgents: cleanedAgents,
         replaceDemo,
         confirmReplaceDemo,
       })
@@ -91,10 +104,10 @@ export default function OwnerSetupScreen({
             </div>
           )}
           <h1 className="font-display text-[24px] sm:text-[28px] font-bold tracking-tight text-slate-950 text-balance">
-            Configurer votre espace entreprise
+            Lancer votre espace boutique (sans code)
           </h1>
           <p className="mt-1.5 text-[13.5px] text-slate-600 max-w-lg leading-relaxed">
-            Cette configuration se fait une seule fois. Après sa création, vous entrerez dans votre espace propriétaire ; lors de vos prochaines visites, vous vous connecterez avec votre prénom et votre PIN. Vous pourrez ensuite créer les accès de vos employés.
+            Configurez votre enseigne en une fois, sans données fictives. Lors de vos prochaines visites, vous vous connecterez avec votre prénom et votre code PIN.
           </p>
         </div>
 
@@ -238,6 +251,99 @@ export default function OwnerSetupScreen({
                 className="mt-1.5 w-full h-11 px-4 rounded-xl liquid-glass-input text-[18px] tracking-[0.35em] font-mono-num text-center text-slate-950 outline-none"
               />
             </label>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-white/50 border border-white/85 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[12.5px] font-semibold text-slate-900">
+                  Équipe & numéros WhatsApp dès le démarrage (optionnel)
+                </div>
+                <div className="text-[11.5px] text-slate-500">
+                  Ajoutez 1 ou plusieurs vendeuses maintenant, ou complétez plus tard dans Paramètres.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowInitialTeam((prev) => !prev)}
+                className="h-8 px-3 rounded-lg liquid-glass-pill text-[12px] font-medium text-emerald-800 whitespace-nowrap shrink-0"
+              >
+                {showInitialTeam ? 'Masquer' : '+ Ajouter des vendeuses'}
+              </button>
+            </div>
+            {showInitialTeam && (
+              <div className="space-y-2.5 pt-1">
+                {initialAgents.map((agent, idx) => (
+                  <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                    <input
+                      type="text"
+                      value={agent.firstName}
+                      onChange={(e) =>
+                        setInitialAgents((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, firstName: e.target.value } : row))
+                        )
+                      }
+                      placeholder="Prénom (ex. Fatou)"
+                      aria-label={`Prénom vendeuse ${idx + 1}`}
+                      className="sm:col-span-4 h-9 px-3 rounded-lg liquid-glass-input text-[12.5px] outline-none"
+                    />
+                    <input
+                      type="tel"
+                      value={agent.phone}
+                      onChange={(e) =>
+                        setInitialAgents((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, phone: e.target.value } : row))
+                        )
+                      }
+                      placeholder="WhatsApp (+226…)"
+                      aria-label={`Numéro WhatsApp vendeuse ${idx + 1}`}
+                      className="sm:col-span-5 h-9 px-3 rounded-lg liquid-glass-input text-[12.5px] font-mono-num outline-none"
+                    />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={agent.pin}
+                      onChange={(e) =>
+                        setInitialAgents((prev) =>
+                          prev.map((row, i) =>
+                            i === idx
+                              ? { ...row, pin: e.target.value.replace(/[^\d]/g, '').slice(0, 4) }
+                              : row
+                          )
+                        )
+                      }
+                      placeholder="PIN (1234)"
+                      aria-label={`Code PIN vendeuse ${idx + 1}`}
+                      className="sm:col-span-2 h-9 px-2.5 rounded-lg liquid-glass-input text-[12.5px] font-mono-num text-center outline-none"
+                    />
+                    {initialAgents.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setInitialAgents((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="sm:col-span-1 h-9 px-2 rounded-lg text-[12px] text-red-700 hover:bg-red-50"
+                        aria-label={`Supprimer vendeuse ${idx + 1}`}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {initialAgents.length < 5 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setInitialAgents((prev) => [...prev, { firstName: '', phone: '', pin: '1234' }])
+                    }
+                    className="text-[12px] font-medium text-emerald-800 hover:underline"
+                  >
+                    + Ajouter une autre vendeuse
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {error && (

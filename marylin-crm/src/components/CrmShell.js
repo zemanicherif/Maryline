@@ -19,6 +19,7 @@ import {
   MessagesIcon,
   MoonIcon,
   OrdersIcon,
+  PlusIcon,
   ProductsIcon,
   SearchIcon,
   SettingsIcon,
@@ -71,6 +72,7 @@ export default function CrmShell({
   workspaceCounts: externalCounts,
   leads = [],
   onSelectLead,
+  onNewLead,
 }) {
   let router = null
   try {
@@ -85,6 +87,7 @@ export default function CrmShell({
     ? sidebarContext.toggleCollapsed
     : () => setLocalCollapsed((prev) => !prev)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [mobileQuickActionsOpen, setMobileQuickActionsOpen] = useState(false)
   const [companyOpen, setCompanyOpen] = useState(true)
   const [supportOpen, setSupportOpen] = useState(true)
   const [cmdOpen, setCmdOpen] = useState(false)
@@ -320,6 +323,7 @@ export default function CrmShell({
       } else if (event.key === 'Escape') {
         setCmdOpen(false)
         setMobileMenuOpen(false)
+        setMobileQuickActionsOpen(false)
         setNotifOpen(false)
       }
     }
@@ -377,6 +381,7 @@ export default function CrmShell({
   ].filter((item) => canAccess(item.permKey))
 
   const mobileThumbLinks = [
+    { href: '/whatsapp', label: 'WhatsApp', icon: WhatsappIcon, key: 'whatsapp', permKey: 'messages' },
     { href: '/products', label: 'Catalogue', icon: ProductsIcon, key: 'products', permKey: 'products' },
     {
       href: '/orders',
@@ -405,7 +410,8 @@ export default function CrmShell({
       2: 'grid-cols-2',
       3: 'grid-cols-3',
       4: 'grid-cols-4',
-    }[mobileThumbLinks.length] || 'grid-cols-4'
+      5: 'grid-cols-5',
+    }[mobileThumbLinks.length] || 'grid-cols-5'
 
   const matchingLeads = useMemo(() => {
     const q = cmdQuery.trim().toLocaleLowerCase('fr')
@@ -807,6 +813,16 @@ export default function CrmShell({
 
             {/* Zone 3: Signed-in Member Badge, Notifications & Logout */}
             <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMobileQuickActionsOpen(true)}
+                data-testid="mobile-quick-actions-btn"
+                aria-label="Ouvrir les actions rapides"
+                className="md:hidden inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-emerald-700 text-white text-[11.5px] font-semibold shadow-sm whitespace-nowrap shrink-0 active:scale-95"
+              >
+                <PlusIcon className="w-3.5 h-3.5" />
+                <span>Rapide</span>
+              </button>
               {teamSession?.activeMember && (
                 <div
                   data-testid="active-member-badge"
@@ -1074,7 +1090,7 @@ export default function CrmShell({
           data-testid="mobile-thumb-bar"
           className="md:hidden fixed bottom-0 inset-x-0 z-40 liquid-glass-bottom-bar pb-[env(safe-area-inset-bottom)]"
         >
-          <div className={`h-14 px-2 grid ${mobileThumbGridClass} gap-1 items-center max-w-md mx-auto`}>
+          <div className={`h-14 px-1.5 grid ${mobileThumbGridClass} gap-1 items-center max-w-md mx-auto`}>
             {mobileThumbLinks.map((item) => {
               const Icon = item.icon
               const isActive = active === item.key
@@ -1105,7 +1121,7 @@ export default function CrmShell({
                       </span>
                     )}
                   </span>
-                  <span className="text-[10.5px] leading-none truncate max-w-full">
+                  <span className="text-[10px] leading-none truncate max-w-full">
                     {item.label}
                   </span>
                 </Link>
@@ -1114,6 +1130,136 @@ export default function CrmShell({
           </div>
         </nav>
       )}
+
+      {/* Mobile Thumb-Zone Quick Actions Bottom Sheet */}
+      <AnimatePresence>
+        {mobileQuickActionsOpen && (
+          <div
+            className="fixed inset-0 z-50 md:hidden flex items-end justify-center bg-slate-900/30 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Actions rapides boutique"
+            data-testid="mobile-quick-actions-sheet"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setMobileQuickActionsOpen(false)
+            }}
+          >
+            <motion.div
+              initial={{ y: 120, opacity: 0.7 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 120, opacity: 0.7 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+              className="w-full max-w-md liquid-glass-modal rounded-t-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 border-t border-white/90 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-[15px] font-display font-bold text-slate-950">Actions rapides vendeuse</h2>
+                  <p className="text-[12px] text-slate-500">Accès direct au pouce depuis le showroom.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileQuickActionsOpen(false)}
+                  aria-label="Fermer les actions rapides"
+                  className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-white/70"
+                >
+                  <CloseIcon className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                {[
+                  {
+                    id: 'new-lead',
+                    label: 'Nouveau client',
+                    hint: 'Créer une fiche',
+                    icon: PlusIcon,
+                    permKey: 'leads',
+                    action: () => {
+                      setMobileQuickActionsOpen(false)
+                      if (onNewLead) onNewLead()
+                      else safeNavigate(router, '/leads')
+                    },
+                  },
+                  {
+                    id: 'open-whatsapp',
+                    label: 'WhatsApp',
+                    hint: 'Ouvrir les chats',
+                    icon: WhatsappIcon,
+                    permKey: 'messages',
+                    action: () => {
+                      setMobileQuickActionsOpen(false)
+                      safeNavigate(router, '/whatsapp')
+                    },
+                  },
+                  {
+                    id: 'open-caisse',
+                    label: 'Encaisser',
+                    hint: 'Caisse du jour',
+                    icon: CurrencyCfaIcon,
+                    permKey: 'caisse',
+                    action: () => {
+                      setMobileQuickActionsOpen(false)
+                      safeNavigate(router, '/caisse')
+                    },
+                  },
+                  {
+                    id: 'open-tasks',
+                    label: 'Relances',
+                    hint: resolvedOverdue > 0 ? `${resolvedOverdue} à relancer` : 'Suivi client',
+                    icon: TasksIcon,
+                    permKey: 'tasks',
+                    action: () => {
+                      setMobileQuickActionsOpen(false)
+                      safeNavigate(router, '/tasks')
+                    },
+                  },
+                  {
+                    id: 'open-orders',
+                    label: 'Commandes',
+                    hint: ordersActive > 0 ? `${ordersActive} en cours` : 'Suivi colis',
+                    icon: OrdersIcon,
+                    permKey: 'orders',
+                    action: () => {
+                      setMobileQuickActionsOpen(false)
+                      safeNavigate(router, '/orders')
+                    },
+                  },
+                  {
+                    id: 'open-settings',
+                    label: 'Équipe & PIN',
+                    hint: 'Lancement CRM',
+                    icon: SettingsIcon,
+                    permKey: 'settings',
+                    action: () => {
+                      setMobileQuickActionsOpen(false)
+                      safeNavigate(router, '/settings')
+                    },
+                  },
+                ]
+                  .filter((item) => canAccess(item.permKey))
+                  .map((item) => {
+                    const Icon = item.icon
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={item.action}
+                        className="min-h-[56px] p-2.5 rounded-2xl liquid-glass-card text-left flex items-center gap-2 active:scale-[0.98]"
+                      >
+                        <span className="w-8 h-8 rounded-xl bg-emerald-50 border border-emerald-200/80 text-emerald-700 flex items-center justify-center shrink-0">
+                          <Icon className="w-4 h-4" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-[12px] font-semibold text-slate-900 leading-tight">{item.label}</span>
+                          <span className="block text-[10.5px] text-slate-500 leading-tight mt-0.5">{item.hint}</span>
+                        </span>
+                      </button>
+                    )
+                  })}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Real-time In-Site Team Notification Toast */}
       {teamSession?.liveToast && (

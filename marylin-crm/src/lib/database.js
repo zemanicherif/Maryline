@@ -2589,6 +2589,8 @@ export async function getWorkspaceCounts() {
     whiteboardsCount: store.whiteboards.length,
     overdueTasks,
     leadCount: store.crmLeads.length,
+    demoLeadsCount: store.crmLeads.filter((l) => l.demo === 1).length,
+    isDemoWorkspace: Boolean(store.settings?.demoMode) || store.crmLeads.some((l) => l.demo === 1),
     productsCount: store.products.length,
     lowStockCount: store.products.filter((p) => (Number(p.stock) || 0) <= 3).length,
     restockReadyCount: waitlistEval.summary.readyToNotifyCount,
@@ -3374,6 +3376,7 @@ export async function setupOwnerWorkspace(data = {}, { replaceDemo = false } = {
   const fullName = `${firstName}${lastName ? ` ${lastName}` : ''}`.trim()
   const domainSlug = normalizeFirstNameKey(boutiqueName).replace(/[^a-z0-9]+/g, '') || 'entreprise'
 
+  const ownerPhone = String(data.phone || '').trim()
   store.settings = {
     ...store.settings,
     initialized: true,
@@ -3381,6 +3384,7 @@ export async function setupOwnerWorkspace(data = {}, { replaceDemo = false } = {
     setupCompleted: true,
     boutique_name: boutiqueName,
     boutique_subtitle: boutiqueSubtitle,
+    business_phone: String(data.businessPhone || ownerPhone || store.settings?.business_phone || '').trim(),
     default_owner: firstName,
     email_signature: `${boutiqueName} · ${boutiqueSubtitle}`,
   }
@@ -3396,7 +3400,7 @@ export async function setupOwnerWorkspace(data = {}, { replaceDemo = false } = {
     spaceLabel: 'Espace Propriétaire',
     title: `Direction · ${boutiqueName}`,
     email: `${slugBase}@${domainSlug}.local`,
-    phone: String(data.phone || '').trim() || '',
+    phone: ownerPhone,
     location: boutiqueSubtitle,
     workHours: '09:00 – 19:00',
     monthlyTargetCfa: 0,
@@ -3411,8 +3415,58 @@ export async function setupOwnerWorkspace(data = {}, { replaceDemo = false } = {
     active: true,
   }
 
-  store.workers = [owner]
-  store.nextWorkerId = 2
+  const createdWorkers = [owner]
+  let nextWorkerSeq = 2
+
+  const initialAgents = Array.isArray(data.initialAgents) ? data.initialAgents : []
+  for (const rawAgent of initialAgents) {
+    const agentFirstName = String(rawAgent?.firstName || '').trim()
+    if (!agentFirstName) continue
+    const agentPhone = String(rawAgent?.phone || '').trim()
+    const agentRole = String(rawAgent?.role || '').trim() || 'Conseillère Vente'
+    const rawAgentPin = normalizePin(rawAgent?.pin || '1234')
+    const agentPin = isValidPin(rawAgentPin, { exactFour: true }) ? rawAgentPin : '1234'
+    const agentSlugBase = agentFirstName
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || `agent-${nextWorkerSeq}`
+    let agentId = agentSlugBase
+    let suffix = 2
+    while (createdWorkers.some((w) => w.id === agentId)) {
+      agentId = `${agentSlugBase}-${suffix++}`
+    }
+    createdWorkers.push({
+      id: agentId,
+      firstName: agentFirstName,
+      lastName: '',
+      name: agentFirstName,
+      shortName: agentFirstName,
+      role: agentRole,
+      space: 'commercial',
+      spaceLabel: 'Espace Commercial',
+      title: 'Suivi commercial & relation client',
+      email: `${agentId}@${domainSlug}.local`,
+      phone: agentPhone,
+      location: boutiqueSubtitle,
+      workHours: '09:00 – 18:30',
+      monthlyTargetCfa: 700000,
+      bio: `Collaborateur commercial rattaché à ${boutiqueName}.`,
+      specialties: ['Suivi clients', 'Relances WhatsApp'],
+      assignedLeadNames: [],
+      permissions: normalizeMemberPermissions(undefined, 'commercial'),
+      avatarColor: '#059669',
+      gradient: WORKER_GRADIENTS[(nextWorkerSeq - 1) % WORKER_GRADIENTS.length],
+      badge: 'Agent Commercial',
+      pin: agentPin,
+      active: true,
+    })
+    nextWorkerSeq += 1
+  }
+
+  store.workers = createdWorkers
+  store.nextWorkerId = nextWorkerSeq
   await saveStore(store)
   globalThis.__marylinCrmStore = store
   return sanitizeWorkerPublic(owner)
@@ -3471,6 +3525,7 @@ export async function clearDemoActivityKeepCatalog() {
   store.settings = {
     ...store.settings,
     initialized: true,
+    demoMode: false,
     boutique_name: store.settings?.boutique_name || 'MARYLINE',
     boutique_subtitle: store.settings?.boutique_subtitle || DEFAULT_BOUTIQUE_SUBTITLE,
     default_owner: store.settings?.default_owner || owner.firstName || 'MARYLINE',
