@@ -26,18 +26,27 @@ export default async function handler(req, res) {
         const messages = whatsAppDemoStore.processDueMessages({ force: true })
         return res.status(200).json({ processed: messages.length, scheduledMessages: messages, demo: true })
       }
+      const audio = req.body?.audioBase64 ? {
+        bytes: Buffer.from(req.body.audioBase64, 'base64'),
+        mimeType: req.body.mimeType || 'audio/wav',
+        duration: Number(req.body.duration || 0),
+        fileName: 'vocal.wav',
+      } : null
+
       const scheduledMessage = isWhatsAppDemoMode()
         ? whatsAppDemoStore.createScheduledMessage({
             customerId: String(req.body?.customerId || ''),
             body: req.body?.body,
             scheduledFor: req.body?.scheduledFor,
             memberId: member.id,
+            audio: audio ? { ...audio, demoAudioUrl: req.body.demoAudioUrl } : null,
           })
         : await createWhatsAppScheduledMessage({
             customerId: String(req.body?.customerId || ''),
             body: req.body?.body,
             scheduledFor: req.body?.scheduledFor,
             memberId: member.id,
+            audio,
           })
       return res.status(201).json({ scheduledMessage, demo: isWhatsAppDemoMode() })
     }

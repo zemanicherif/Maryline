@@ -120,7 +120,9 @@ export default function CrmShell({
   }, [])
 
   function handleGuardedLinkClick(e, targetHref, afterClick) {
-    if (isSameRouteHref(router?.asPath, targetHref) || isSameRouteHref(pendingHref, targetHref)) {
+    const matchesCurrent = Boolean(router?.asPath) && isSameRouteHref(router.asPath, targetHref)
+    const matchesPending = Boolean(pendingHref) && isSameRouteHref(pendingHref, targetHref)
+    if (matchesCurrent || matchesPending) {
       e.preventDefault()
       afterClick?.()
       return

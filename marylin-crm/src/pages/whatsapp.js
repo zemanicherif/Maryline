@@ -96,6 +96,12 @@ export default function WhatsAppPage() {
   const demoAudioUrlsRef = useRef(new Set())
   const [orderForm, setOrderForm] = useState({ item: '', amount: '' })
   const [scheduleForm, setScheduleForm] = useState({ body: '', scheduledFor: '' })
+  const [scheduleRecording, setScheduleRecording] = useState(false)
+  const [scheduleAudioBlob, setScheduleAudioBlob] = useState(null)
+  const [scheduleAudioUrl, setScheduleAudioUrl] = useState('')
+  const [scheduleAudioDuration, setScheduleAudioDuration] = useState(0)
+  const scheduleStreamRef = useRef(null)
+  const scheduleAudioCaptureRef = useRef(null)
   const [reminderForm, setReminderForm] = useState({ title: '', remindAt: '' })
   const [guideModalOpen, setGuideModalOpen] = useState(false)
   const [agents, setAgents] = useState([])
@@ -616,24 +622,113 @@ export default function WhatsAppPage() {
     }
   }
 
+  async function startScheduleRecording() {
+    if (scheduleRecording) return
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError('Ce navigateur ne permet pas l’enregistrement de vocaux.')
+      return
+    }
+    try {
+      setScheduleRecording(true)
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      scheduleStreamRef.current = stream
+      const AudioContext = window.AudioContext || window.webkitAudioContext
+      const audioContext = new AudioContext({ sampleRate: 16000 })
+      await audioContext.resume()
+      const source = audioContext.createMediaStreamSource(stream)
+      const processor = audioContext.createScriptProcessor(4096, 1, 1)
+      const silentGain = audioContext.createGain()
+      silentGain.gain.value = 0
+      const capture = {
+        audioContext,
+        sampleRate: audioContext.sampleRate,
+        stream,
+        source,
+        processor,
+        silentGain,
+        chunks: [],
+        sampleCount: 0,
+      }
+      processor.onaudioprocess = (event) => {
+        const samples = event.inputBuffer.getChannelData(0).slice()
+        capture.chunks.push(samples)
+        capture.sampleCount += samples.length
+      }
+      source.connect(processor)
+      processor.connect(silentGain)
+      silentGain.connect(audioContext.destination)
+      scheduleAudioCaptureRef.current = capture
+    } catch (err) {
+      setScheduleRecording(false)
+      const isDenied = err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError' || err.message?.includes('Permission') || err.message?.includes('denied')
+      setError(isDenied
+        ? 'Accès au micro refusé. Autorise le microphone dans les paramètres de ton navigateur ou écris ton message en texte.'
+        : 'Impossible d’accéder au micro pour le vocal programmé.')
+    }
+  }
+
+  async function stopScheduleRecording(cancel = false) {
+    const capture = scheduleAudioCaptureRef.current
+    if (!capture) {
+      setScheduleRecording(false)
+      scheduleStreamRef.current?.getTracks().forEach((t) => t.stop())
+      return
+    }
+    scheduleAudioCaptureRef.current = null
+    capture.processor.onaudioprocess = null
+    capture.source.disconnect()
+    capture.processor.disconnect()
+    capture.silentGain.disconnect()
+    capture.stream.getTracks().forEach((t) => t.stop())
+    scheduleStreamRef.current = null
+    if (capture.audioContext.state !== 'closed') await capture.audioContext.close()
+    setScheduleRecording(false)
+
+    if (cancel || !capture.sampleCount) return
+
+    const blob = encodePcmWav(capture.chunks, capture.sampleRate)
+    const duration = Math.max(1, Math.round(capture.sampleCount / capture.sampleRate))
+    const audioUrl = URL.createObjectURL(blob)
+    demoAudioUrlsRef.current.add(audioUrl)
+    setScheduleAudioBlob(blob)
+    setScheduleAudioUrl(audioUrl)
+    setScheduleAudioDuration(duration)
+  }
+
   async function createScheduledMessage(event) {
     event.preventDefault()
     if (!selectedCustomer) return
     try {
+      let audioBase64 = ''
+      let mimeType = ''
+      if (scheduleAudioBlob) {
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result || ''))
+          reader.onerror = () => reject(new Error('Impossible de lire le vocal programmé.'))
+          reader.readAsDataURL(scheduleAudioBlob)
+        })
+        audioBase64 = dataUrl.split(',')[1] || ''
+        mimeType = scheduleAudioBlob.type || 'audio/wav'
+      }
+
+      const scheduledFor = new Date(scheduleForm.scheduledFor).getTime()
+      const hasBody = Boolean(scheduleForm.body.trim())
+      const hasAudio = Boolean(scheduleAudioBlob)
+      if ((!hasBody && !hasAudio) || (hasBody && scheduleForm.body.trim().length > 4096)) {
+        throw new Error('Le message programmé doit contenir du texte ou un vocal valide.')
+      }
+      if (!serviceWindow.open || !Number.isFinite(scheduledFor) || scheduledFor <= Date.now()
+        || scheduledFor >= new Date(serviceWindow.closesAt).getTime()) {
+        throw new Error('Choisis une heure future pendant la fenêtre client de 24 h.')
+      }
+
       if (demoMode) {
-        const scheduledFor = new Date(scheduleForm.scheduledFor).getTime()
-        if (!scheduleForm.body.trim() || scheduleForm.body.trim().length > 4096) {
-          throw new Error('Le message programmé doit contenir entre 1 et 4 096 caractères.')
-        }
-        if (!serviceWindow.open || !Number.isFinite(scheduledFor) || scheduledFor <= Date.now()
-          || scheduledFor >= new Date(serviceWindow.closesAt).getTime()) {
-          throw new Error('Choisis une heure future pendant la fenêtre client de 24 h.')
-        }
         const timestamp = new Date().toISOString()
         const message = {
           id: createDemoId(),
           customer_id: selectedCustomer.id,
-          body: scheduleForm.body.trim(),
+          body: scheduleForm.body.trim() || `Message vocal programmé (${scheduleAudioDuration}s)`,
           scheduled_for: new Date(scheduledFor).toISOString(),
           status: 'pending',
           sent_at: null,
@@ -641,9 +736,22 @@ export default function WhatsAppPage() {
           created_by: 'demo-member',
           created_at: timestamp,
           updated_at: timestamp,
+          audio: scheduleAudioBlob ? {
+            bytes: scheduleAudioBlob,
+            mimeType: mimeType || 'audio/wav',
+            duration: scheduleAudioDuration,
+            demoAudioUrl: scheduleAudioUrl,
+          } : null,
+          media_path: scheduleAudioBlob ? 'demo-audio' : null,
+          mime_type: mimeType || null,
+          duration: scheduleAudioDuration,
         }
         updateDemoState((state) => ({ ...state, scheduledMessages: [...state.scheduledMessages, message] }), selectedCustomer.id)
         setScheduleForm({ body: '', scheduledFor: '' })
+        setScheduleAudioBlob(null)
+        setScheduleAudioUrl('')
+        setScheduleAudioDuration(0)
+        setScheduleOpen(false)
         return
       }
       const { response, data } = await fetchWhatsAppJson('/api/whatsapp/scheduled', {
@@ -653,10 +761,17 @@ export default function WhatsAppPage() {
           customerId: selectedCustomer.id,
           body: scheduleForm.body,
           scheduledFor: new Date(scheduleForm.scheduledFor).toISOString(),
+          audioBase64,
+          mimeType,
+          duration: scheduleAudioDuration,
         }),
       })
       if (!response.ok) throw new Error(data.error || 'Impossible de programmer ce message.')
       setScheduleForm({ body: '', scheduledFor: '' })
+      setScheduleAudioBlob(null)
+      setScheduleAudioUrl('')
+      setScheduleAudioDuration(0)
+      setScheduleOpen(false)
       await loadConversation(selectedCustomer.id)
     } catch (scheduleError) {
       console.error('WhatsApp scheduled message error:', scheduleError)
@@ -1015,7 +1130,10 @@ export default function WhatsAppPage() {
       setRecording(false)
       setRecordingLocked(false)
       console.error('WhatsApp microphone error:', recordError)
-      setError(recordError.message || 'Autorise l’accès au micro puis réessaie.')
+      const isDenied = recordError.name === 'NotAllowedError' || recordError.name === 'PermissionDeniedError' || recordError.message?.includes('Permission') || recordError.message?.includes('denied')
+      setError(isDenied
+        ? 'Accès au micro refusé. Autorise le microphone dans les paramètres de ton navigateur pour envoyer des vocaux.'
+        : recordError.message || 'Autorise l’accès au micro puis réessaie.')
     }
   }
 
@@ -1751,18 +1869,59 @@ export default function WhatsAppPage() {
             )}
             <form onSubmit={createScheduledMessage} className="space-y-3">
               <label className="block space-y-1">
-                <span className="text-[12px] font-medium text-slate-700">Message à envoyer</span>
+                <span className="text-[12px] font-medium text-slate-700">Message texte (optionnel si vocal)</span>
                 <textarea
-                  required
                   maxLength={4096}
                   value={scheduleForm.body}
                   onChange={(event) => setScheduleForm((current) => ({ ...current, body: event.target.value }))}
                   placeholder="Écris ta relance…"
-                  className="w-full min-h-24 px-3 py-2 rounded-lg liquid-glass-input text-[13px] resize-y"
+                  className="w-full min-h-20 px-3 py-2 rounded-lg liquid-glass-input text-[13px] resize-y"
                 />
               </label>
+
+              <div className="space-y-1.5">
+                <span className="text-[12px] font-medium text-slate-700">Section vocale (optionnelle)</span>
+                {scheduleAudioBlob ? (
+                  <div className="flex items-center justify-between gap-2 p-2 rounded-xl liquid-glass-card">
+                    <WhatsAppAudioPlayer
+                      audioUrl={scheduleAudioUrl}
+                      duration={scheduleAudioDuration}
+                      label="Vocal programmé"
+                      isOwn={true}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScheduleAudioBlob(null)
+                        setScheduleAudioUrl('')
+                        setScheduleAudioDuration(0)
+                      }}
+                      className="text-[11px] text-red-700 hover:underline shrink-0"
+                    >
+                      Supprimer
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={scheduleRecording ? () => stopScheduleRecording() : startScheduleRecording}
+                      className={`h-9 px-3 rounded-xl text-[12px] font-medium inline-flex items-center gap-1.5 ${
+                        scheduleRecording ? 'bg-red-600 text-white animate-pulse' : 'liquid-glass-pill text-slate-800 hover:bg-white'
+                      }`}
+                    >
+                      <MicIcon className="w-4 h-4" />
+                      <span>{scheduleRecording ? 'Arrêter l’enregistrement' : 'Enregistrer un vocal'}</span>
+                    </button>
+                    {scheduleRecording && (
+                      <span className="text-[11px] text-red-700 font-medium animate-pulse">Enregistrement en cours…</span>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <label className="block space-y-1">
-                <span className="text-[12px] font-medium text-slate-700">Date et heure</span>
+                <span className="text-[12px] font-medium text-slate-700">Date et heure *</span>
                 <input
                   required
                   type="datetime-local"
@@ -1776,7 +1935,7 @@ export default function WhatsAppPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="submit"
-                  disabled={!serviceWindow.open || !selectedCustomer.whatsapp_opted_in || !scheduleForm.body.trim() || !scheduleForm.scheduledFor}
+                  disabled={!serviceWindow.open || !selectedCustomer.whatsapp_opted_in || (!scheduleForm.body.trim() && !scheduleAudioBlob) || !scheduleForm.scheduledFor}
                   className="h-9 px-4 rounded-lg bg-emerald-700 text-white text-[12px] font-medium disabled:opacity-40"
                 >
                   Programmer le message
@@ -1803,9 +1962,18 @@ export default function WhatsAppPage() {
               {scheduledMessages.length === 0 ? (
                 <p className="text-[11px] text-slate-500">Aucune relance programmée pour ce client.</p>
               ) : scheduledMessages.map((message) => (
-                <div key={message.id} className="border-t border-slate-900/[0.06] pt-2 text-[11px]">
+                <div key={message.id} className="border-t border-slate-900/[0.06] pt-2 text-[11px] space-y-1">
                   <div className="text-slate-600">{new Date(message.scheduled_for).toLocaleString('fr-FR')} · {message.status}</div>
-                  <div className="text-slate-800 break-words">{message.body}</div>
+                  {message.media_path || message.audio ? (
+                    <WhatsAppAudioPlayer
+                      audioUrl={message.demo_audio_url || message.audio?.demoAudioUrl || `/api/whatsapp/media?id=${encodeURIComponent(message.id)}`}
+                      duration={message.duration || message.audio?.duration || 0}
+                      label="Vocal programmé"
+                      isOwn={true}
+                    />
+                  ) : (
+                    <div className="text-slate-800 break-words">{message.body}</div>
+                  )}
                   {message.status === 'pending' && (
                     <button type="button" onClick={() => cancelScheduledMessage(message.id)} className="mt-1 text-red-700">Annuler</button>
                   )}

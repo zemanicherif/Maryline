@@ -1,12 +1,15 @@
 export function normalizeRouteHref(href = '') {
   const raw = String(href || '').trim()
-  if (!raw) return '/'
+  if (!raw) return ''
   if (raw === '/') return '/'
   return raw.replace(/\/+$/, '') || '/'
 }
 
 export function isSameRouteHref(currentAsPath, targetHref) {
-  return normalizeRouteHref(currentAsPath) === normalizeRouteHref(targetHref)
+  const current = normalizeRouteHref(currentAsPath)
+  const target = normalizeRouteHref(targetHref)
+  if (!current || !target) return false
+  return current === target
 }
 
 export function safeNavigate(router, href, options = {}) {

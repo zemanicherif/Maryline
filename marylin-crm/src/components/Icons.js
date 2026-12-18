@@ -513,3 +513,25 @@ export function VideoReelIcon({ className = 'w-4 h-4' }) {
     </svg>
   )
 }
+
+export function PrinterIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M5.5 7V3.5h9V7" />
+      <path d="M5 14H3.5a1.5 1.5 0 0 1-1.5-1.5V9a1.5 1.5 0 0 1 1.5-1.5h13A1.5 1.5 0 0 1 18 9v3.5a1.5 1.5 0 0 1-1.5 1.5H15" />
+      <rect x="5" y="11" width="10" height="5.5" rx="1" />
+      <circle cx="15.5" cy="10" r="0.75" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+export function DocumentTextIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M4 3.5a1.5 1.5 0 0 1 1.5-1.5h6l5 5V16.5a1.5 1.5 0 0 1-1.5 1.5h-9.5A1.5 1.5 0 0 1 4 16.5v-13Z" />
+      <path d="M11.5 2v5h5" />
+      <path d="M7 11h6M7 14h4" />
+    </svg>
+  )
+}
+

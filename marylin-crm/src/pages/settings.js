@@ -157,7 +157,7 @@ export default function SettingsPage() {
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-[14px] font-semibold text-slate-900">
-                  Assistant de lancement boutique (sans code)
+                  Assistant de lancement boutique
                 </h2>
                 <span className={`text-[11.5px] font-mono-num font-bold ${readiness.readyForLaunch ? 'text-emerald-700' : 'text-amber-700'}`}>
                   {readiness.completedCount}/{readiness.totalCount} prêtes ({readiness.percent}%)

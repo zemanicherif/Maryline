@@ -524,73 +524,73 @@ function createInitialStore() {
     meetings: [
       {
         id: 1,
-        title: 'Essayage privé · Robe en lin',
+        title: 'Point d’équipe · Stratégie & Ventes',
         lead_id: 1,
-        lead_name: 'Aminata Diallo',
-        type: 'Essayage showroom',
-        location: 'Showroom Ouaga 2000, Ouagadougou',
+        lead_name: 'Équipe MARYLINE',
+        type: 'Groupe WhatsApp',
+        location: 'Groupe WhatsApp équipe',
         date: isoDaysOffset(0).slice(0, 10),
-        start_time: '16:30',
-        end_time: '17:15',
-        owner: 'Fatou',
+        start_time: '10:00',
+        end_time: '11:00',
+        owner: 'MARYLINE',
         status: 'confirmé',
-        notes: 'Préparer les coloris bleu et écru en taille M.',
+        notes: 'Point sur le groupe WhatsApp équipe : relances du jour et objectifs CA.',
       },
       {
         id: 2,
-        title: 'Appel vidéo mensurations · Caftan brodé',
+        title: 'Rencontre équipe & essayages',
         lead_id: 10,
-        lead_name: 'Sonia Kouassi',
-        type: 'Appel vidéo',
-        location: 'WhatsApp Vidéo',
+        lead_name: 'Fatou, Aïcha, Moussa',
+        type: 'À la boutique',
+        location: 'À la boutique',
         date: isoDaysOffset(0).slice(0, 10),
-        start_time: '11:00',
-        end_time: '11:30',
-        owner: 'MARYLINE',
-        status: 'planifié',
-        notes: 'Vérifier longueur manche et adresse de livraison Abidjan.',
+        start_time: '16:00',
+        end_time: '17:00',
+        owner: 'Fatou',
+        status: 'confirmé',
+        notes: 'Rencontre physique à la boutique pour vérifier les arrivages.',
       },
       {
         id: 3,
-        title: 'Présentation Capsule Lin VIP',
+        title: 'Coordination stock & arrivages',
         lead_id: 9,
-        lead_name: 'Khady Ndiaye',
-        type: 'Essayage showroom',
-        location: 'Showroom Ouaga 2000, Ouagadougou',
+        lead_name: 'Moussa',
+        type: 'À la boutique',
+        location: 'À la boutique',
         date: isoDaysOffset(1).slice(0, 10),
-        start_time: '16:00',
-        end_time: '17:00',
+        start_time: '15:00',
+        end_time: '16:00',
         owner: 'MARYLINE',
-        status: 'confirmé',
-        notes: 'Cliente VIP · prévoir accueil café et nouvelle sélection tailleurs.',
+        status: 'planifié',
+        notes: 'Point physique à la boutique avec Moussa sur les réassorts.',
       },
       {
         id: 4,
-        title: 'Validation livraison internationale',
+        title: 'Point visio partenariats & logistique',
         lead_id: 5,
         lead_name: 'Clara Martin',
-        type: 'Appel client',
-        location: 'Téléphone / WhatsApp',
+        type: 'Google Meet',
+        location: 'https://meet.google.com/abc-maryline',
         date: isoDaysOffset(2).slice(0, 10),
         start_time: '10:30',
         end_time: '11:00',
         owner: 'Aïcha',
         status: 'planifié',
-        notes: 'Confirmer expédition DHL vers Paris avant le 12 décembre.',
+        notes: 'Confirmer expéditions DHL et partenariats.',
       },
       {
         id: 5,
-        title: 'Essayage Ensemble deux pièces',
+        title: 'Session physique équipe ventes',
         lead_id: 3,
-        lead_name: 'Mariam Sarr',
-        type: 'Essayage showroom',
-        location: 'Showroom Ouaga 2000, Ouagadougou',
+        lead_name: 'Équipe commerciale',
+        type: 'À la boutique',
+        location: 'À la boutique',
         date: isoDaysOffset(3).slice(0, 10),
         start_time: '14:30',
         end_time: '15:15',
         owner: 'Fatou',
         status: 'planifié',
-        notes: 'Taille L beige mise de côté.',
+        notes: 'Rencontre physique à la boutique : organisation des portants.',
       },
     ],
     nextMeetingId: 6,
@@ -2768,7 +2768,14 @@ export async function updateEmailItem(id, updates) {
 // --- Meetings ---
 export async function getMeetings() {
   const store = await getStore()
-  return store.meetings
+  return (store.meetings || [])
+    .map((m) => {
+      let type = m.type || 'À la boutique'
+      let location = m.location || 'À la boutique'
+      if (/showroom/i.test(type)) type = 'À la boutique'
+      if (/showroom/i.test(location)) location = 'À la boutique'
+      return { ...m, type, location }
+    })
     .slice()
     .sort((a, b) => `${a.date} ${a.start_time}`.localeCompare(`${b.date} ${b.start_time}`))
 }
@@ -2777,13 +2784,21 @@ export async function createMeeting(data) {
   const store = await getStore()
   const title = String(data.title || '').trim()
   if (!title) throw new Error('Titre du rendez-vous requis')
+  const type = data.type || 'À la boutique'
+  const defaultLocation =
+    type === 'Groupe WhatsApp'
+      ? 'Groupe WhatsApp équipe'
+      : type === 'Google Meet'
+      ? 'https://meet.google.com/new'
+      : 'À la boutique'
+  const location = String(data.location || '').trim() || defaultLocation
   const meeting = {
     id: store.nextMeetingId++,
     title,
     lead_id: data.lead_id ? Number(data.lead_id) : null,
     lead_name: String(data.lead_name || '').trim(),
-    type: data.type || 'Essayage showroom',
-    location: String(data.location || '').trim() || 'Showroom Ouaga 2000, Ouagadougou',
+    type,
+    location: location.replace(/showroom/gi, 'À la boutique'),
     date: data.date || isoDaysOffset(0).slice(0, 10),
     start_time: data.start_time || '15:00',
     end_time: data.end_time || '15:45',

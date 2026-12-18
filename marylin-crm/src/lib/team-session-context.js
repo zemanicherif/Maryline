@@ -29,6 +29,7 @@ export function TeamSessionProvider({ children }) {
   } catch {
     router = null
   }
+  const [mounted, setMounted] = useState(false)
   const [authLoading, setAuthLoading] = useState(true)
   const [initialized, setInitialized] = useState(true)
   const [boutiqueName, setBoutiqueName] = useState('MARYLINE')
@@ -76,6 +77,7 @@ export function TeamSessionProvider({ children }) {
   }, [])
 
   useEffect(() => {
+    setMounted(true)
     refreshSession()
   }, [refreshSession])
 
@@ -440,6 +442,16 @@ export function TeamSessionProvider({ children }) {
       refreshTeamChat,
     ]
   )
+
+  if (!mounted) {
+    return (
+      <TeamSessionContext.Provider value={value}>
+        <div className="min-h-screen flex items-center justify-center p-6 text-[13.5px] text-slate-600">
+          Chargement de l’application…
+        </div>
+      </TeamSessionContext.Provider>
+    )
+  }
 
   return (
     <TeamSessionContext.Provider value={value}>

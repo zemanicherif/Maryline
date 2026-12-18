@@ -10,8 +10,11 @@ import {
 test('normalizeRouteHref and isSameRouteHref compare route paths cleanly', () => {
   assert.equal(normalizeRouteHref('/dashboard/'), '/dashboard')
   assert.equal(normalizeRouteHref('/'), '/')
+  assert.equal(normalizeRouteHref(''), '')
   assert.equal(isSameRouteHref('/dashboard', '/dashboard/'), true)
   assert.equal(isSameRouteHref('/leads?source=tiktok', '/leads'), false)
+  assert.equal(isSameRouteHref('', '/'), false)
+  assert.equal(isSameRouteHref(undefined, '/'), false)
 })
 
 test('safeNavigate skips redundant push to the active route and swallows err.cancelled', async () => {

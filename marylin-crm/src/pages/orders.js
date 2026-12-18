@@ -7,15 +7,23 @@ import {
   CheckIcon,
   CloseIcon,
   CopyIcon,
+  DocumentTextIcon,
   MapPinIcon,
   OrdersIcon,
   PlusIcon,
+  PrinterIcon,
   SearchIcon,
   TrashIcon,
   TruckIcon,
   WalletIcon,
   WhatsappIcon,
 } from '../components/Icons'
+import {
+  buildInvoiceWhatsAppShareText,
+  exportOrderInvoicePdf,
+  generateOrderInvoiceHtml,
+  getInvoiceNumber,
+} from '../lib/invoice-pdf'
 import { LeadEditorModal } from '../components/LeadModal'
 import { canViewMargins } from '../lib/auth-session'
 import { authFetch } from '../lib/client-auth'
@@ -111,6 +119,7 @@ export default function OrdersPage() {
   const [updatingOrderId, setUpdatingOrderId] = useState(null)
   const [collectMethodByOrder, setCollectMethodByOrder] = useState({})
   const [dispatchModalOpen, setDispatchModalOpen] = useState(false)
+  const [invoiceModalOrder, setInvoiceModalOrder] = useState(null)
 
   const [createOpen, setCreateOpen] = useState(false)
   const [createError, setCreateError] = useState('')
@@ -415,6 +424,17 @@ export default function OrdersPage() {
     const url = cleanPhone ? `https://wa.me/${cleanPhone}?text=${encoded}` : `https://wa.me/?text=${encoded}`
     if (typeof window !== 'undefined') {
       window.open(url, '_blank', 'noopener,noreferrer')
+    }
+  }
+
+  function handleExportInvoice(order) {
+    if (!order) return
+    const success = exportOrderInvoicePdf(order)
+    if (!success) {
+      setInvoiceModalOrder(order)
+      flash('Aperçu de la facture affiché (autorisez les fenêtres pop-up pour l’impression directe).')
+    } else {
+      flash(`Facture ${getInvoiceNumber(order)} générée. Choisissez « Enregistrer au format PDF » à l'impression.`)
     }
   }
 
@@ -778,6 +798,17 @@ export default function OrdersPage() {
                               >
                                 Détails
                               </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleExportInvoice(order)}
+                                title="Exporter / Imprimer la facture PDF"
+                                aria-label={`Facture PDF pour ${order.order_number}`}
+                                className="h-8 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-700 hover:text-slate-950 hover:bg-white inline-flex items-center gap-1 shrink-0"
+                              >
+                                <PrinterIcon className="w-3.5 h-3.5 text-slate-600" />
+                                <span className="hidden sm:inline">Facture</span>
+                              </button>
                             </div>
 
                             {!isDelivered ? (
@@ -1089,6 +1120,16 @@ export default function OrdersPage() {
                               <div className="inline-flex items-center gap-1">
                                 <button
                                   type="button"
+                                  onClick={() => handleExportInvoice(order)}
+                                  title="Exporter / Imprimer la facture PDF"
+                                  aria-label={`Facture PDF pour ${order.order_number}`}
+                                  className="h-7 px-2 rounded-lg liquid-glass-pill text-[11px] font-medium text-slate-700 hover:text-slate-950 hover:bg-white inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <PrinterIcon className="w-3.5 h-3.5 text-slate-600" />
+                                  <span>Facture</span>
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => setDrawerOrderId(order.id)}
                                   className="h-7 px-2.5 rounded-lg liquid-glass-pill text-[11.5px] font-medium text-slate-800 hover:bg-white whitespace-nowrap"
                                 >
@@ -1319,6 +1360,54 @@ export default function OrdersPage() {
               </button>
             </div>
 
+            {/* Facture PDF & Reçu officiel de vente */}
+            <div className="p-4 rounded-2xl liquid-glass-card space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
+                    <DocumentTextIcon className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <div className="text-[12.5px] font-semibold text-slate-900">
+                      Facture officielle ({getInvoiceNumber(drawerOrder)})
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Format A4 / PDF officiel Maryline avec récapitulatif
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleExportInvoice(drawerOrder)}
+                  className="h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors shadow-sm"
+                >
+                  <PrinterIcon className="w-3.5 h-3.5" />
+                  <span>Exporter PDF</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setInvoiceModalOrder(drawerOrder)}
+                  className="h-9 px-3 rounded-xl liquid-glass-pill hover:bg-white text-slate-800 text-[12px] font-medium inline-flex items-center justify-center gap-1.5"
+                >
+                  <DocumentTextIcon className="w-3.5 h-3.5 text-slate-600" />
+                  <span>Aperçu</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => openWhatsAppMessage(buildInvoiceWhatsAppShareText(drawerOrder), drawerOrder.customer_phone)}
+                className="w-full h-8 px-3 rounded-lg bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200/80 text-[11.5px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <WhatsappIcon className="w-3.5 h-3.5" />
+                <span>Partager le récapitulatif sur WhatsApp</span>
+              </button>
+            </div>
+
             <div className="pt-2 flex justify-end">
               <button
                 type="button"
@@ -1392,6 +1481,83 @@ export default function OrdersPage() {
               >
                 <WhatsappIcon className="w-4 h-4" />
                 <span>Envoyer au coursier</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Invoice PDF In-App Preview Modal */}
+      {invoiceModalOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/40 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Aperçu facture ${getInvoiceNumber(invoiceModalOrder)}`}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setInvoiceModalOrder(null)
+          }}
+        >
+          <div className="w-full max-w-4xl max-h-[92vh] flex flex-col liquid-glass-modal rounded-2xl overflow-hidden shadow-2xl border border-white/80">
+            <div className="px-5 py-3.5 border-b border-white/80 bg-white/40 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
+                  <PrinterIcon className="w-4 h-4" />
+                </span>
+                <div>
+                  <h2 className="text-[15px] font-semibold text-slate-900">
+                    Facture {getInvoiceNumber(invoiceModalOrder)} · {invoiceModalOrder.customer_name}
+                  </h2>
+                  <p className="text-[11.5px] text-slate-500">
+                    Document officiel pour commande et encaissement boutique
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => exportOrderInvoicePdf(invoiceModalOrder)}
+                  className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-semibold inline-flex items-center gap-1.5 shadow-sm"
+                >
+                  <PrinterIcon className="w-3.5 h-3.5" />
+                  <span>Imprimer / PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openWhatsAppMessage(buildInvoiceWhatsAppShareText(invoiceModalOrder), invoiceModalOrder.customer_phone)}
+                  className="h-8 px-3 rounded-lg liquid-glass-pill hover:bg-white text-slate-800 text-[12px] font-medium inline-flex items-center gap-1.5"
+                >
+                  <WhatsappIcon className="w-3.5 h-3.5 text-emerald-600" />
+                  <span className="hidden sm:inline">WhatsApp</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInvoiceModalOrder(null)}
+                  aria-label="Fermer l'aperçu facture"
+                  className="p-1.5 rounded-lg liquid-glass-pill text-slate-600 hover:text-slate-950"
+                >
+                  <CloseIcon className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-[500px] max-h-[70vh] p-3 bg-slate-100/60 overflow-hidden">
+              <iframe
+                srcDoc={generateOrderInvoiceHtml(invoiceModalOrder)}
+                title={`Facture ${getInvoiceNumber(invoiceModalOrder)}`}
+                className="w-full h-full rounded-xl bg-white shadow-sm border border-slate-200"
+              />
+            </div>
+
+            <div className="px-5 py-2.5 border-t border-white/80 bg-white/30 flex items-center justify-between text-[11.5px] text-slate-600">
+              <span>💡 Pour enregistrer en PDF : cliquez sur <strong>Imprimer / PDF</strong> puis sélectionnez <strong>« Enregistrer au format PDF »</strong>.</span>
+              <button
+                type="button"
+                onClick={() => setInvoiceModalOrder(null)}
+                className="px-3 py-1 rounded-lg liquid-glass-pill hover:bg-white text-slate-700 font-medium"
+              >
+                Fermer
               </button>
             </div>
           </div>

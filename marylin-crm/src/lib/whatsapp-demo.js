@@ -320,12 +320,14 @@ export function createWhatsAppDemoStore(now = () => Date.now()) {
     return order
   }
 
-  function createScheduledMessage({ customerId, body, scheduledFor, memberId }) {
+  function createScheduledMessage({ customerId, body, scheduledFor, memberId, audio = null }) {
     const customer = requireCustomer(customerId)
     const text = String(body || '').trim()
     const scheduleTime = new Date(scheduledFor).getTime()
     const window = getWhatsAppCustomerServiceWindow(customer.last_inbound_at, now())
-    if (!text || text.length > 4096) throw new Error('Le message programmé doit contenir entre 1 et 4 096 caractères.')
+    if ((!text && !audio) || (text && text.length > 4096)) {
+      throw new Error('Le message programmé doit contenir du texte ou un vocal valide.')
+    }
     if (!window.open || !Number.isFinite(scheduleTime) || scheduleTime <= now()) {
       throw new Error('Choisis une heure future pendant la fenêtre client de 24 h.')
     }
@@ -336,7 +338,7 @@ export function createWhatsAppDemoStore(now = () => Date.now()) {
     const message = {
       id: randomUUID(),
       customer_id: customerId,
-      body: text,
+      body: text || (audio ? `Message vocal (${audio.duration || 0}s)` : ''),
       scheduled_for: new Date(scheduleTime).toISOString(),
       status: 'pending',
       sent_at: null,
@@ -344,6 +346,7 @@ export function createWhatsAppDemoStore(now = () => Date.now()) {
       created_by: memberId || 'demo-member',
       created_at: timestamp,
       updated_at: timestamp,
+      audio: audio || null,
     }
     state.scheduledMessages.push(message)
     return message
@@ -404,7 +407,12 @@ export function createWhatsAppDemoStore(now = () => Date.now()) {
     )
     for (const scheduled of due) {
       try {
-        sendMessage({ customerId: scheduled.customer_id, memberId: scheduled.created_by, body: scheduled.body })
+        sendMessage({
+          customerId: scheduled.customer_id,
+          memberId: scheduled.created_by,
+          body: scheduled.body,
+          audio: scheduled.audio,
+        })
         scheduled.status = 'sent'
         scheduled.sent_at = new Date(now()).toISOString()
         scheduled.error_message = null

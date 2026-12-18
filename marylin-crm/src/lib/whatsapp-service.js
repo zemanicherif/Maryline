@@ -439,13 +439,13 @@ export async function getWhatsAppScheduledMessages(customerId) {
   return supabaseTableRequest('whatsapp_scheduled_messages', 'GET', params)
 }
 
-export async function createWhatsAppScheduledMessage({ customerId, body, scheduledFor, memberId }) {
+export async function createWhatsAppScheduledMessage({ customerId, body, scheduledFor, memberId, audio = null }) {
   const customer = await getWhatsAppCustomer(customerId)
   if (!customer) throw new Error('Le client WhatsApp sélectionné est introuvable.')
 
   const messageBody = String(body || '').trim()
-  if (!messageBody || messageBody.length > 4096) {
-    throw new Error('Le message programmé doit contenir entre 1 et 4 096 caractères.')
+  if ((!messageBody && !audio) || (messageBody && messageBody.length > 4096)) {
+    throw new Error('Le message programmé doit contenir du texte ou un vocal valide.')
   }
   const scheduleTime = new Date(scheduledFor).getTime()
   const serviceWindow = getWhatsAppCustomerServiceWindow(customer.last_inbound_at)
@@ -456,15 +456,31 @@ export async function createWhatsAppScheduledMessage({ customerId, body, schedul
     throw new Error('Cette heure dépasse la fenêtre de 24 h. Le message ne peut pas être programmé.')
   }
 
+  let mediaPath = null
+  let mimeType = null
+  let mediaBytes = null
+  let duration = null
+
+  if (audio && audio.bytes && audio.bytes.length) {
+    mediaPath = await uploadOutgoingAudioToStorage(customer.id, audio.bytes, audio.mimeType, audio.fileName)
+    mimeType = audio.mimeType
+    mediaBytes = audio.bytes.length
+    duration = audio.duration || 0
+  }
+
   const rows = await supabaseTableRequest(
     'whatsapp_scheduled_messages',
     'POST',
     {},
     {
       customer_id: customerId,
-      body: messageBody,
+      body: messageBody || (audio ? `Message vocal (${duration}s)` : ''),
       scheduled_for: new Date(scheduleTime).toISOString(),
       status: 'pending',
+      media_path: mediaPath,
+      mime_type: mimeType,
+      media_bytes: mediaBytes,
+      duration,
       created_by: String(memberId || '').slice(0, 120),
     },
     'return=representation'
@@ -793,10 +809,30 @@ export async function processDueWhatsAppMessages() {
 
   for (const scheduled of rows || []) {
     try {
+      let audio = null
+      if (scheduled.media_path) {
+        const config = getSupabaseConfig()
+        const storageUrl = `${config.url}/storage/v1/object/maryline-whatsapp-media/${scheduled.media_path}`
+        const res = await fetch(storageUrl, {
+          headers: { apikey: config.serviceKey, Authorization: `Bearer ${config.serviceKey}` },
+          cache: 'no-store',
+        })
+        if (res.ok) {
+          const bytes = Buffer.from(await res.arrayBuffer())
+          audio = {
+            bytes,
+            mimeType: scheduled.mime_type || 'audio/wav',
+            fileName: 'vocal.wav',
+            duration: scheduled.duration || 0,
+          }
+        }
+      }
+
       await sendWhatsAppMessage({
         customerId: scheduled.customer_id,
         memberId: scheduled.created_by,
         body: scheduled.body,
+        audio,
       })
       await updateScheduledMessage(scheduled.id, {
         status: 'sent',

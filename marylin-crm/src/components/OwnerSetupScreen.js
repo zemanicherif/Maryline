@@ -104,7 +104,7 @@ export default function OwnerSetupScreen({
             </div>
           )}
           <h1 className="font-display text-[24px] sm:text-[28px] font-bold tracking-tight text-slate-950 text-balance">
-            Lancer votre espace boutique (sans code)
+            Lancer votre espace boutique
           </h1>
           <p className="mt-1.5 text-[13.5px] text-slate-600 max-w-lg leading-relaxed">
             Configurez votre enseigne en une fois, sans données fictives. Lors de vos prochaines visites, vous vous connecterez avec votre prénom et votre code PIN.
@@ -113,18 +113,18 @@ export default function OwnerSetupScreen({
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           {replaceDemo && !previewOnly && (
-            <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/80 p-4">
-              <p className="text-[12.5px] leading-relaxed text-amber-950">
+            <div className="space-y-3 rounded-2xl border-2 border-amber-400 bg-amber-100/90 p-4 shadow-sm">
+              <p className="text-[13.5px] font-bold leading-relaxed text-black">
                 La validation créera l’espace Maryline à zéro et remplacera les données de démonstration actuelles : prospects, produits, commandes, messages et autres contenus du CRM.
               </p>
-              <label className="flex items-start gap-2 text-[12px] font-medium text-amber-950">
+              <label className="flex items-start gap-2.5 text-[13px] font-extrabold text-black cursor-pointer">
                 <input
                   type="checkbox"
                   checked={confirmReplaceDemo}
                   onChange={(event) => setConfirmReplaceDemo(event.target.checked)}
-                  className="mt-0.5 accent-amber-700"
+                  className="w-4 h-4 mt-0.5 accent-amber-600 shrink-0 cursor-pointer"
                 />
-                <span>Je confirme l’effacement des données de démonstration et la création de l’espace Maryline.</span>
+                <span className="text-black font-extrabold">Je confirme l’effacement des données de démonstration et la création de l’espace Maryline.</span>
               </label>
             </div>
           )}

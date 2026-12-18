@@ -133,7 +133,7 @@ export default function LaunchAssistantModal({
             </span>
             <div className="min-w-0">
               <h2 id="launch-assistant-title" className="text-[17px] font-display font-bold text-slate-950">
-                Assistant de lancement boutique (sans code)
+                Assistant de lancement boutique
               </h2>
               <p className="text-[12.5px] text-slate-600">
                 Vérifiez les 5 points essentiels pour ouvrir votre espace entreprise sans données fictives.
